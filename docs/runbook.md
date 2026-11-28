@@ -477,7 +477,10 @@ missing ping is the alarm for "nothing runs"; `run_failure_alarm` calls its
 the check goes down at once. Configure these checks in its console:
 
 - One check per environment, `lagom-usgs-staging` and `lagom-usgs-prod`.
-- Schedule: *Cron*, `*/30 * * * *`, time zone UTC, the `usgs` schedule.
+- Schedule: *Cron*, `0 * * * *`, time zone UTC, the `usgs` schedule
+  ([ADR-0057](adr/0057-usgs-runs-hourly.md)). When the schedule changes,
+  edit the checks before the change syncs if the interval grows, and after
+  it syncs if it shrinks: extra pings are harmless, missing ones alarm.
 - Grace: 20 minutes. Review duration in Dagster if normal runs approach it.
 - Integration: e-mail to the operator.
 
@@ -937,7 +940,7 @@ available before provisioning.
 
 **When:** first power it off in the Hetzner Console to stop its jobs and pings.
 Power off is reversible. After the new cluster is operational, wait
-**24 hours**, in which both Healthchecks.io checks must stay *up* (48 pings
+**24 hours**, in which both Healthchecks.io checks must stay *up* (24 pings
 each, all from the new node). Delete only after that.
 
 **What to remove**, in this order:

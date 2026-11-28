@@ -1,6 +1,6 @@
 """DuckLake maintenance: compaction and file cleanup (ADR-0023, ADR-0026).
 
-Each 30-minute run writes a few small Parquet files. Merging adjacent files
+Each hourly run writes a few small Parquet files. Merging adjacent files
 keeps reads fast and the R2 operation count low; expiring old snapshots and
 deleting the files only they referenced keeps the bucket from growing with
 history nobody reads.

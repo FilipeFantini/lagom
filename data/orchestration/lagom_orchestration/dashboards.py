@@ -105,7 +105,7 @@ _WATERMARK = re.compile(rf"{WATERMARK}(\d{{4}}-\d{{2}}-\d{{2}} \d{{2}}:\d{{2}}) 
 WATERMARK_MAX_AGE = timedelta(minutes=15)
 WATERMARK_MAX_AHEAD = timedelta(minutes=2)
 
-# Short: a page is rebuilt every 30 minutes at most, and the reader should see
+# Short: a page is rebuilt once an hour at most, and the reader should see
 # the new one soon. Nothing the pages load is hashed: each page is one file
 # that loads nothing from outside (the CI job `dashboards (render)` checks it),
 # so there are no assets to cache for longer or to upload before the HTML.

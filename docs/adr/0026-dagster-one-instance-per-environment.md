@@ -4,6 +4,8 @@
 - **Date:** 2026-10-28
 - **Decided by:** the operator, on 2026-10-28, choosing one instance per
   environment over a single instance for both.
+- **Amended by:** [ADR-0057](0057-usgs-runs-hourly.md): the `usgs` job and
+  its check run every hour (`0 * * * *`).
 - **Amended by:** [ADR-0033](0033-dagster-alerts-through-healthchecks.md):
   Dagster takes over the alarm, and the CronJobs retire with it, without the
   week in prod or ADR-0023's acceptance.

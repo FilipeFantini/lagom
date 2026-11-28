@@ -63,7 +63,7 @@ def test_jobs_and_schedules(defs) -> None:  # type: ignore[no-untyped-def]
         "dashboards",
     }
     crons = {s.job_name: s.cron_schedule for s in defs.schedules}  # type: ignore[union-attr]
-    assert crons == {"usgs": "*/30 * * * *", "lake_maintenance": "15 4 * * *"}
+    assert crons == {"usgs": "0 * * * *", "lake_maintenance": "15 4 * * *"}
 
 
 def test_the_alarm_sensors_are_registered_and_running(defs) -> None:  # type: ignore[no-untyped-def]

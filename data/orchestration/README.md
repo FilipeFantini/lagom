@@ -16,7 +16,7 @@ One image, `lagom-orchestration`, runs both the code server and every run Pod.
 
 **Jobs.**
 
-- `usgs`, every 30 minutes: `usgs/events` (dlt into DuckLake), then `dbt build`
+- `usgs`, every hour: `usgs/events` (dlt into DuckLake), then `dbt build`
   on the warehouse's `lake` target.
 - `lake_maintenance`, daily at 04:15 UTC: merge small files, expire snapshots
   older than 7 days, and delete the files nothing references; and, as a step of

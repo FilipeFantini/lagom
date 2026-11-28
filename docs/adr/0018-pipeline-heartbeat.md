@@ -2,6 +2,8 @@
 
 - **Status:** Accepted
 - **Date:** 2026-10-27
+- **Amended by:** [ADR-0057](0057-usgs-runs-hourly.md): the `usgs` job and
+  its check run every hour (`0 * * * *`).
 - **Amended by:** [ADR-0033](0033-dagster-alerts-through-healthchecks.md):
   the check and the Secret pass to Dagster's sensors, which add an immediate
   `/fail`; the CronJob's `heartbeat` container goes with the CronJob.
