@@ -62,6 +62,7 @@ decision, consequences, and how to reverse it.
 | [0052](0052-streaming-leaves-the-platform.md) | The streaming showcase leaves the platform | Accepted; supersedes [0045](0045-streaming-from-a-raspberry-pi-outside-the-cluster.md), [0047](0047-streaming-without-a-stream-processor-and-staging-on-or-off.md) and [0050](0050-the-pi-streaming-runtime-and-private-hub-link.md), amends [0046](0046-memory-for-streaming-staging-on-demand-and-one-run-slot.md) and [0042](0042-the-dashboards-return-to-dbt-charts.md) (decision 6) |
 | [0055](0055-superset-spike.md) | Superset 6.1.0 is rejected for Lagom's dashboards | Rejected |
 | [0056](0056-the-data-console.md) | The data console: one static entry point built by the pipeline | Accepted; amends [0044](0044-per-job-credentials-and-the-dashboards-publishing-path.md) (stale pages are deleted only under the producer's prefix) |
+| [0057](0057-outdoor-endurance-monitor.md) | The Outdoor Endurance Monitor: a second data project on the batch stack | Accepted, not built; amends [0042](0042-the-dashboards-return-to-dbt-charts.md) decision 2 for this project's interactive pages (stlite) |
 
 ## Ways of working
 
