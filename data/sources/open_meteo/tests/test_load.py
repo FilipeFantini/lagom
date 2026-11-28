@@ -511,6 +511,47 @@ def test_extending_the_window_loads_only_the_new_days(
     assert len(sent()) - asked == 6
 
 
+def test_a_pair_with_too_few_days_pending_waits_for_a_later_run(
+    serve: Serve, sent: Sent, destination: Destination[Any, Any], make_config: MakeConfig
+) -> None:
+    serve()
+    config = make_config(history__min_days=3)
+    history(destination, config, until=HISTORY_FIRST_DAY + timedelta(days=2))
+    loaded = counts(destination)
+    asked = len(sent())
+
+    # One more day is pending for each of the 6 pairs, fewer than 3: nothing is asked for.
+    waiting = history(destination, config, until=HISTORY_LAST_DAY)
+
+    assert counts(destination) == loaded
+    assert len(sent()) == asked
+    assert (waiting.requests, waiting.waiting_pairs) == (0, 6)
+    assert (waiting.remaining_requests, waiting.remaining_weighted_calls) == (0, 0.0)
+
+    # An operator who wants the day now says so; the rest of the history is unchanged.
+    forced = history(destination, config, until=HISTORY_LAST_DAY, min_days=1)
+
+    assert forced.requests == 6
+    assert forced.waiting_pairs == 0
+    assert counts(destination) == HISTORY_COUNTS
+
+
+def test_a_fresh_history_is_loaded_whatever_its_length_when_it_owes_enough(
+    serve: Serve, destination: Destination[Any, Any], make_config: MakeConfig
+) -> None:
+    serve()
+
+    report = history(destination, make_config(history__min_days=4))
+
+    assert counts(destination) == HISTORY_COUNTS
+    assert report.waiting_pairs == 0
+
+
+def test_min_days_must_be_positive(destination: Destination[Any, Any], config_path: Path) -> None:
+    with pytest.raises(ValueError, match="min_days must be at least 1"):
+        history(destination, config_path, min_days=0)
+
+
 def test_a_history_started_from_another_day_is_refused(
     serve: Serve, destination: Destination[Any, Any], config_path: Path
 ) -> None:

@@ -71,13 +71,15 @@ def destination(tmp_path: Path) -> Destination[Any, Any]:
 
 @pytest.fixture
 def make_config(tmp_path: Path) -> Callable[..., Path]:
-    """source.yaml with short windows, no waiting between retries, and any edit a test asks for."""
+    """source.yaml with short windows, no minimum window, no retry waits, and a test's edits."""
 
     def build(**changes: Any) -> Path:
         raw = yaml.safe_load(pipeline.CONFIG_PATH.read_text())
         raw["resources"]["forecast"]["forecast_days"] = 2
         raw["resources"]["air_quality"]["forecast_days"] = 2
         raw["history"]["chunk_days"] = 2
+        # The recorded windows are a few days long; the rule has tests of its own.
+        raw["history"]["min_days"] = 1
         raw["http"]["backoff_seconds"] = 0
         for dotted, value in changes.items():
             node = raw

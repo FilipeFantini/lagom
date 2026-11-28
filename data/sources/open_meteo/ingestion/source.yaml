@@ -26,6 +26,11 @@ history:
   since: 2024-02-01
   # Days one request may span; longer requests count as several calls.
   chunk_days: 14
+  # A request costs the same for one day as for fourteen, so a (resource, city) with
+  # fewer days pending than this waits for a later run. The daily history run then
+  # pays one request a week per city and resource, as the call budget plans, not one a
+  # day. A backfill owes far more, so it is never held back.
+  min_days: 7
   # Weighted calls per pipeline run during a history run, so a failure keeps
   # everything loaded by the batches before it.
   batch_weighted_calls: 500

@@ -206,9 +206,10 @@ def plan(through: dict[tuple[str, str], date] | None = None, **kwargs: Any) -> l
         "since": date(2026, 11, 14),
         "ends": ends,
         "chunk_days": 14,
-        "through": lambda name, city_id: through.get((name, city_id), date(2026, 11, 14)),
+        "min_days": 1,
     }
     options.update(kwargs)
+    options["through"] = lambda name, city_id: through.get((name, city_id), options["since"])
     return list(pipeline.plan_history(**options))
 
 
@@ -245,6 +246,69 @@ def test_a_plan_of_a_finished_history_is_empty() -> None:
     }
 
     assert plan(done) == []
+
+
+def test_a_pair_with_fewer_days_pending_than_min_days_waits() -> None:
+    first, second = CITIES[0].city_id, CITIES[1].city_id
+    # previous_runs ends 11-27: the first city has 6 days pending (11-22..11-27), the second 7.
+    through = {
+        ("previous_runs", first): date(2026, 11, 22),
+        ("previous_runs", second): date(2026, 11, 21),
+    }
+    done = {
+        (name, city): date(2026, 11, 28)
+        for name in ("air_quality", "era5")
+        for city in (first, second)
+    }
+
+    tasks = plan({**done, **through}, min_days=7)
+
+    assert [(t.resource, t.city.city_id, t.start, t.end) for t in tasks] == [
+        ("previous_runs", second, date(2026, 11, 21), date(2026, 11, 27))
+    ]
+    assert plan({**done, **through}, min_days=6)[0].city.city_id == first
+
+
+def test_a_backfill_is_never_held_back_by_min_days_not_even_its_last_days() -> None:
+    # 20 days owed from 11-01 to 11-20: a chunk of 14 days, then 6, below the minimum of 7.
+    ends = {name: date(2026, 11, 20) for name in pipeline.HISTORY_RESOURCES}
+
+    tasks = plan(min_days=7, since=date(2026, 11, 1), ends=ends)
+
+    one = [(t.start, t.end) for t in tasks if t.resource == "era5" and t.city == CITIES[0]]
+    assert one == [
+        (date(2026, 11, 1), date(2026, 11, 14)),
+        (date(2026, 11, 15), date(2026, 11, 20)),
+    ]
+
+
+def test_a_window_that_fits_one_request_is_not_cut_at_a_chunk_boundary() -> None:
+    # Chunks from 11-14 end on 11-27. A week from 11-24 to 11-30 would be two requests
+    # of 4 and 3 days, at the full price each; it is one.
+    ends = {name: date(2026, 11, 30) for name in pipeline.HISTORY_RESOURCES}
+
+    tasks = plan(
+        {("previous_runs", CITIES[0].city_id): date(2026, 11, 24)},
+        min_days=7,
+        ends=ends,
+        resources=["previous_runs"],
+        cities=CITIES[:1],
+    )
+
+    assert [(t.start, t.end) for t in tasks] == [(date(2026, 11, 24), date(2026, 11, 30))]
+
+
+def test_a_longer_window_is_still_cut_into_chunks_of_at_most_chunk_days() -> None:
+    ends = {name: date(2026, 12, 31) for name in pipeline.HISTORY_RESOURCES}
+
+    tasks = plan(ends=ends, resources=["era5"], cities=CITIES[:1])
+
+    assert all((t.end - t.start).days + 1 <= 14 for t in tasks)
+    assert [(t.start, t.end) for t in tasks][:2] == [
+        (date(2026, 11, 14), date(2026, 11, 27)),
+        (date(2026, 11, 28), date(2026, 12, 11)),
+    ]
+    assert tasks[-1].end == date(2026, 12, 31)
 
 
 def test_ends_are_yesterday_and_era5s_delay_behind_today() -> None:
