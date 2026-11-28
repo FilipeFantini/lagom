@@ -4,6 +4,8 @@
 --   ev_a    two revisions: silver must keep the later one (automatic -> reviewed)
 --   ev_b..  one event per magnitude class and per depth class
 --   ev_blast  a quarry blast: in silver, not in gold
+--   ev_nomag  a reviewed earthquake with no magnitude, as USGS has published:
+--             in silver, not in gold; the warning test counts it (WARN 1)
 --   ev_upper  status in capitals, as network pt sends it
 --   ev_d    'Fiji region', a place with no comma: the region is the whole place
 --   ev_late   after midnight UTC: a second day in the daily aggregate
@@ -52,6 +54,8 @@ insert into bronze.usgs_events values
         '[-150.1, 61.1, 2.0]', 'automatic', 0, 5, null, null, 'ak', 'https://example.test/ev_h', 'M 0.5 - Alaska'),
     ('ev_blast', 'quarry blast', 1.0, 'ml', '1 km N of Quarry, Texas', 1760008000000, 1760008000000,
         '[-98.0, 30.0, 0.0]', 'reviewed', 0, 10, null, null, 'tx', 'https://example.test/ev_blast', 'M 1.0 - Texas'),
+    ('ev_nomag', 'earthquake', null, null, '19 km W of Town, Alaska', 1760008500000, 1760008500000,
+        '[-151.9, 60.7, 50.0]', 'reviewed', 0, 0, null, null, 'ak', 'https://example.test/ev_nomag', 'EQ - Alaska'),
     ('ev_upper', 'earthquake', 2.5, 'ml', '8 km W of Town, Portugal', 1760009000000, 1760009000000,
         '[-9.0, 38.0, 15.0]', 'REVIEWED', 0, 90, null, null, 'pt', 'https://example.test/ev_upper', 'M 2.5 - Portugal'),
     ('ev_late', 'earthquake', 4.0, 'mb', '7 km S of Town, Alaska', 1760054400000, 1760054400000,

@@ -8,7 +8,7 @@ reads bronze, which dlt loads, and builds silver and gold in the same Postgres
 |---|---|---|---|
 | bronze | `bronze` | none: declared as a `source` | raw, typed, every revision of an event |
 | silver | `silver` | `models/staging/usgs/stg_usgs__events` | one row per event, its latest revision, typed and renamed, times in UTC `timestamptz`; every event type |
-| gold | `gold` | `models/marts/seismic/fct_earthquakes`, `agg_earthquakes_daily_region` | the earthquakes only, with magnitude and depth classes; and per UTC day and region counts. **Contract enforced** |
+| gold | `gold` | `models/marts/seismic/fct_earthquakes`, `agg_earthquakes_daily_region` | the earthquakes that have a magnitude, with magnitude and depth classes; and per UTC day and region counts. **Contract enforced** |
 
 Models are tables, rebuilt whole on each run: at about 300 000 events a year
 that costs seconds, and it makes a re-run give the same result by construction
@@ -20,13 +20,22 @@ that costs seconds, and it makes a re-run give the same result by construction
 - **Latest revision.** Bronze keeps every revision of an event. Silver ranks
   them by `updated` and keeps the first, so a revised magnitude or a change from
   `automatic` to `reviewed` replaces the older row.
+- **Earthquakes without a magnitude.** USGS now and then publishes an
+  earthquake with none (`aka2026xhqfom`, reviewed, 2026-11-24: `mag` null).
+  A class and every magnitude figure need one, so gold keeps such an event out
+  and silver keeps it. Gold's two filters are `event_type = 'earthquake'` and
+  `magnitude is not null`. The warning test below counts what the second one
+  leaves out, on every build. If USGS revises the event with a magnitude,
+  silver holds that latest revision and the event enters gold on the next
+  build, with no manual step.
 - **Region** is the text after the last comma of `place`, trimmed; a place with
   no comma is its own region (`Fiji region`).
 - **Classes.** Magnitude: below 2 micro, 4 minor, 5 light, 6 moderate, 7 strong,
   8 major, from 8 great. Lower bounds are inclusive. Depth: below 70 km shallow,
   up to 300 km intermediate, deeper deep. A null stays null, so the not-null
   tests on magnitude, depth, and both classes fail instead of filing it under a
-  class. A place ending in a comma gives a null region, not an empty one.
+  class; for magnitude the filter above keeps a null out of gold, so those
+  tests now guard the filter. A place ending in a comma gives a null region, not an empty one.
 - **Time.** `to_timestamp` reads epoch milliseconds as UTC; no timestamp is
   naive. The daily aggregate cuts the day explicitly at UTC. No SQL here reads
   the clock; only the freshness check below compares with `now`, because that
@@ -63,7 +72,8 @@ fails.
 |---|---|---|
 | Contract | `_seismic__models.yml` | both gold models: column names and types are compared with the SQL before the table is written |
 | Generic | the `_*__models.yml` files | `unique`, `not_null`, `accepted_values` on keys and classes; `value_between` (`tests/generic/`) on latitude and longitude |
-| Reconciliation | `tests/reconcile_*.sql` | silver rows equal distinct ids in bronze; gold rows equal silver earthquakes; the daily counts add up to gold rows; no gold id is missing from silver |
+| Reconciliation | `tests/reconcile_*.sql` | silver rows equal distinct ids in bronze; gold rows equal silver rows that pass gold's two filters (`event_type = 'earthquake'` and `magnitude is not null`), so a row gold drops or adds for any other reason fails; the daily counts add up to gold rows |
+| Warning | `tests/warn_silver_earthquakes_without_magnitude.sql` | lists the silver earthquakes with no magnitude (id, origin time, revision time, place). Severity `warn`: `dbt build` logs `WARN <n>` and still succeeds, and in Dagster the result is a check of severity WARN, not a failed run |
 | Privileges | `tests/gold_reader_privileges.sql` | `gold_reader` can read every gold relation and use the `gold` schema, reads nothing in bronze or silver, and writes nowhere — checked in the database's catalogue, after both gold models are built |
 | Unit | `unit_tests:` in the model files | given rows and expected rows: latest revision, region parsing, type conversion, class boundaries, UTC day boundary |
 | Freshness | `_usgs__sources.yml` | newest `updated` in bronze: warn after 13 hours, error after 25. **Run separately**, `dbt source freshness`; `dbt build` does not |
@@ -73,14 +83,15 @@ and the test, it fails for a reason that is not a defect: run the build again.
 
 **In CI**, every pull request runs `dbt build` on the `lake` target over a
 hand-made bronze table, [`ci/bronze_usgs_events.sql`](ci/bronze_usgs_events.sql):
-14 rows, no real data, in a DuckLake on the runner's disk, loaded by
+15 rows, no real data, in a DuckLake on the runner's disk, loaded by
 [`ci/load_fixture.py`](ci/load_fixture.py). No credential, no R2, no Postgres.
 It runs the models, the contracts, the unit tests, the data tests and the
-reconciliations (`PASS=33` on 2026-11-07), with the same dbt and DuckDB
+reconciliations (`PASS=34 WARN=1` on 2026-11-28), with the same dbt and DuckDB
 versions as the image, since dbt-duckdb is locked in
 [`data/orchestration/`](../orchestration/pyproject.toml). The rows are
 chosen to reach each rule: two revisions of one event, every magnitude and
-depth class, a quarry blast (silver, not gold), a status in capitals, a place
+depth class, a quarry blast and an earthquake with no magnitude (silver, not gold; the
+latter makes the warning test report `WARN 1`), a status in capitals, a place
 with no comma, an event after midnight UTC, and the two seconds either side of
 the edge of the dashboards' 30-day window
 ([`data/dashboards/`](../dashboards/README.md)). A fixture row that breaks a

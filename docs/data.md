@@ -57,6 +57,10 @@ contracts, which specify column names and types. USGS publishes
 `fct_earthquakes` and `agg_earthquakes_daily_region`. See the
 [warehouse decisions and tests](../data/warehouse/README.md#what-the-models-decide).
 
+Gold holds earthquakes that have a magnitude. USGS now and then publishes
+one without; it stays in silver, and a warning test counts it on every build
+(see [what the models decide](../data/warehouse/README.md#what-the-models-decide)).
+
 Reconciliation checks expected relationships between layers. For example,
 the number of silver rows equals the number of distinct bronze event IDs,
 and the sum of daily earthquake counts equals the number of gold facts.
