@@ -1,13 +1,21 @@
--- Gold: one row per earthquake, for the globe and for aggregation.
+-- Gold: one row per earthquake that has a magnitude, for the globe and for
+-- aggregation.
 -- Other event types (quarry blasts, explosions, ...) stay in silver: they are
 -- not earthquakes, and counting them would inflate every figure downstream.
--- The one filter is event_type = 'earthquake'; the reconciliation test
--- reconcile_fct_vs_silver proves it drops nothing else.
+-- So do earthquakes without a magnitude: a class and every magnitude figure
+-- need one, and USGS now and then publishes a reviewed earthquake with none
+-- (aka2026xhqfom, 2026-11-24). They stay in silver, and the warning test
+-- warn_silver_earthquakes_without_magnitude counts them on every build. If
+-- USGS revises the event with a magnitude, silver keeps that latest revision
+-- and the event enters here on the next build, with no manual step.
+-- The two filters are event_type = 'earthquake' and magnitude is not null; the
+-- reconciliation test reconcile_fct_vs_silver proves they drop nothing else.
 --
 -- Class bands are the usual USGS/Richter ones. Lower bounds are inclusive, so
--- a magnitude of exactly 2.0 is minor. There is no `else`: a null magnitude
--- gets a null class, which the not_null tests turn into a failure, instead of
--- being filed under "great".
+-- a magnitude of exactly 2.0 is minor. There is no `else`: the filter keeps a
+-- null magnitude out, but if one ever got through it would get a null class,
+-- which the not_null tests turn into a failure, instead of being filed under
+-- "great".
 
 select
     event_id,
@@ -45,4 +53,6 @@ select
     url,
     title
 from {{ ref('stg_usgs__events') }}
-where event_type = 'earthquake'
+where
+    event_type = 'earthquake'
+    and magnitude is not null

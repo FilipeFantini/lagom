@@ -7,8 +7,10 @@ version: 2
 models:
   - name: fct_earthquakes
     description: >
-      Gold. One row per earthquake (event_type = 'earthquake'), latest
-      revision, with magnitude and depth classes. Feeds the globe.
+      Gold. One row per earthquake (event_type = 'earthquake') with a
+      magnitude, latest revision, with magnitude and depth classes. An
+      earthquake USGS published without a magnitude stays in silver until a
+      revision gives it one. Feeds the globe.
     config:
       contract: {enforced: true}
       meta: {owner: FilipeFantini}
@@ -150,6 +152,25 @@ unit_tests:
       rows:
         - {event_id: a}
 
+  - name: fct_earthquakes_keeps_out_earthquakes_without_magnitude
+    description: >
+      An earthquake with no magnitude (USGS publishes one now and then) stays
+      in silver and out of gold, whatever its other columns say; a magnitude of
+      zero is a magnitude and stays in. Another event type with a magnitude is
+      still out.
+    model: fct_earthquakes
+    given:
+      - input: ref('stg_usgs__events')
+        rows:
+          - {event_id: with_mag, event_type: earthquake, magnitude: 3.0}
+          - {event_id: zero_mag, event_type: earthquake, magnitude: 0.0}
+          - {event_id: no_mag, event_type: earthquake, magnitude: null, status: reviewed}
+          - {event_id: blast, event_type: quarry blast, magnitude: 1.5}
+    expect:
+      rows:
+        - {event_id: with_mag, magnitude_class: minor}
+        - {event_id: zero_mag, magnitude_class: micro}
+
   - name: fct_earthquakes_magnitude_class_boundaries
     description: >
       Each band includes its lower bound; negative magnitudes are micro.
@@ -179,16 +200,18 @@ unit_tests:
         - {event_id: m_800, magnitude_class: great}
 
   - name: fct_earthquakes_depth_class_boundaries
-    description: 70 km is intermediate, 300 km is still intermediate, 300.1 is deep.
+    description: >
+      70 km is intermediate, 300 km is still intermediate, 300.1 is deep. The
+      rows carry a magnitude, since gold keeps no earthquake without one.
     model: fct_earthquakes
     given:
       - input: ref('stg_usgs__events')
         rows:
-          - {event_id: d_neg, event_type: earthquake, depth_km: -1.5}
-          - {event_id: d_699, event_type: earthquake, depth_km: 69.9}
-          - {event_id: d_700, event_type: earthquake, depth_km: 70}
-          - {event_id: d_3000, event_type: earthquake, depth_km: 300}
-          - {event_id: d_3001, event_type: earthquake, depth_km: 300.1}
+          - {event_id: d_neg, event_type: earthquake, magnitude: 3.0, depth_km: -1.5}
+          - {event_id: d_699, event_type: earthquake, magnitude: 3.0, depth_km: 69.9}
+          - {event_id: d_700, event_type: earthquake, magnitude: 3.0, depth_km: 70}
+          - {event_id: d_3000, event_type: earthquake, magnitude: 3.0, depth_km: 300}
+          - {event_id: d_3001, event_type: earthquake, magnitude: 3.0, depth_km: 300.1}
     expect:
       rows:
         - {event_id: d_neg, depth_class: shallow}
