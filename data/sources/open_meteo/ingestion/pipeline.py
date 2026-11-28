@@ -709,6 +709,9 @@ def plan_history(
                     finished.add(pair)
                 else:
                     end = chunk_end
+                # A pair loaded past this chunk, by an earlier batch: nothing left in it.
+                if start > end:
+                    continue
                 yield Task(name, city, start, end)
         chunk_start += timedelta(days=chunk_days)
 

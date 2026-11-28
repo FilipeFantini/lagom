@@ -238,6 +238,26 @@ def test_a_plan_resumes_from_the_first_day_not_loaded() -> None:
     assert (CITIES[1].city_id, date(2026, 11, 14), date(2026, 11, 18)) in era5
 
 
+def test_a_plan_never_asks_for_a_window_that_ends_before_it_starts() -> None:
+    """Later batches resume pairs at different days: a pair past a chunk has nothing in it.
+
+    Found at prod size: a second batch reached a city its first batch had loaded through the
+    first chunk, and asked for 2024-02-15..2024-02-14.
+    """
+    ends = {name: date(2026, 12, 31) for name in pipeline.HISTORY_RESOURCES}
+    first = CITIES[0].city_id
+    for loaded_through in (date(2026, 11, 15), date(2026, 11, 28), date(2026, 12, 1)):
+        through = {(name, first): loaded_through for name in pipeline.HISTORY_RESOURCES}
+
+        tasks = plan(through, ends=ends, min_days=1)
+
+        assert tasks
+        assert all(task.start <= task.end for task in tasks), loaded_through
+        mine = [(t.start, t.end) for t in tasks if t.city.city_id == first and t.resource == "era5"]
+        assert mine[0][0] == loaded_through
+        assert all(a[1] < b[0] for a, b in zip(mine, mine[1:], strict=False))
+
+
 def test_a_plan_of_a_finished_history_is_empty() -> None:
     done = {
         (name, city.city_id): date(2026, 11, 28)
