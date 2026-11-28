@@ -1,15 +1,21 @@
-"""DuckLake maintenance: compaction and file cleanup (ADR-0023, ADR-0026).
+"""DuckLake maintenance: retention, compaction and file cleanup (ADR-0023, ADR-0026).
 
 Each `usgs` run writes a few small Parquet files. Merging adjacent files
 keeps reads fast and the R2 operation count low; expiring old snapshots and
 deleting the files only they referenced keeps the bucket from growing with
 history nobody reads.
 
+The Open-Meteo forecasts are kept as fetched, one issue every two hours, and only
+for a retention that depends on the environment (ADR-0057, decision 4): the rows
+older than it are deleted first, so that the expiry and the cleanup that follow
+can release their files.
+
 The same module gives the read-only catalog role its privileges (ADR-0044), as
 the catalog's owner, because the owner is the one who creates the tables.
 """
 
 import os
+from datetime import UTC, datetime, timedelta
 
 import duckdb
 import psycopg
@@ -19,6 +25,12 @@ from lagom_orchestration.redact import redact_secrets
 # Snapshots younger than this stay, so a recent version of any table can
 # still be read (time travel) and a reader in flight never loses its files.
 SNAPSHOT_RETENTION = "7 days"
+
+# The Open-Meteo forecasts as issued (data/sources/open_meteo/ingestion/source.yaml,
+# resources.forecast.table), and the column that dates each issue.
+FORECAST_SCHEMA = "bronze"
+FORECAST_TABLE = "open_meteo_forecast"
+FORECAST_ISSUED_COLUMN = "issued_at"
 
 # The catalog's read-only login (ADR-0044). CloudNativePG creates it from
 # `spec.managed.roles` in postgres-<env>/cluster.yaml; the grants below are
@@ -37,7 +49,7 @@ def maintenance_statements(alias: str = "lake") -> list[str]:
     ]
 
 
-def _execute(connection: duckdb.DuckDBPyConnection, statement: str) -> None:
+def _execute(connection: duckdb.DuckDBPyConnection, statement: str) -> duckdb.DuckDBPyConnection:
     """Run `statement`. An error that contains a credential is rewritten without it.
 
     DuckDB includes the catalog URI in an attach failure. Re-raising that
@@ -45,7 +57,7 @@ def _execute(connection: duckdb.DuckDBPyConnection, statement: str) -> None:
     in the alarm body. The rewritten error is not chained to the original.
     """
     try:
-        connection.execute(statement)
+        return connection.execute(statement)
     except Exception as error:
         message = redact_secrets(str(error))
         if message == str(error):
@@ -53,9 +65,82 @@ def _execute(connection: duckdb.DuckDBPyConnection, statement: str) -> None:
         raise RuntimeError(message) from None
 
 
+def forecast_retention_statements(
+    retention_days: int, now: datetime, alias: str = "lake"
+) -> tuple[str, str]:
+    """The SQL that counts, and the SQL that deletes, the forecast issues past the retention.
+
+    Both read one cut-off, `retention_days` before `now`, written into the statements
+    as a literal, so the count of the first is exactly the number of rows the second
+    removes. The column is the issue's time, not the hour forecast: an issue is kept or
+    deleted whole.
+    """
+    if (
+        isinstance(retention_days, bool)
+        or not isinstance(retention_days, int)
+        or retention_days < 1
+    ):
+        raise ValueError(f"retention_days must be a positive integer, got {retention_days!r}")
+    if now.tzinfo is None:
+        raise ValueError(f"now must be timezone-aware (UTC); got naive {now.isoformat()}")
+    cutoff = (now - timedelta(days=retention_days)).astimezone(UTC).isoformat()
+    table = f"{_identifier(alias)}.{_identifier(FORECAST_SCHEMA)}.{_identifier(FORECAST_TABLE)}"
+    where = f"{_identifier(FORECAST_ISSUED_COLUMN)} < {_literal(cutoff)}::TIMESTAMPTZ"
+    return f"SELECT count(*) FROM {table} WHERE {where}", f"DELETE FROM {table} WHERE {where}"
+
+
+def forecast_table_exists(connection: duckdb.DuckDBPyConnection, alias: str = "lake") -> bool:
+    """Whether a live run has loaded the forecast table yet: asked of the catalog, not guessed."""
+    row = connection.execute(
+        "SELECT count(*) FROM information_schema.tables "
+        "WHERE table_catalog = ? AND table_schema = ? AND table_name = ?",
+        [alias, FORECAST_SCHEMA, FORECAST_TABLE],
+    ).fetchone()
+    return row is not None and row[0] > 0
+
+
+def delete_expired_forecasts(
+    connection: duckdb.DuckDBPyConnection, retention_days: int, now: datetime, alias: str = "lake"
+) -> int:
+    """Delete the forecast issues older than `retention_days` before `now`; return the rows.
+
+    The table must exist (`forecast_table_exists`): a missing one raises, as any
+    other failure does. Running it again deletes nothing more, because the cut-off
+    only moves forward. The deleted rows' files are released later, when
+    `ducklake_expire_snapshots` drops the snapshots that still see them.
+    """
+    count_sql, delete_sql = forecast_retention_statements(retention_days, now, alias)
+    row = _execute(connection, count_sql).fetchone()
+    if row is None:
+        raise RuntimeError(f"no count returned by: {count_sql}")
+    _execute(connection, delete_sql)
+    return int(row[0])
+
+
 def run_maintenance(connection: duckdb.DuckDBPyConnection, alias: str = "lake") -> None:
     for statement in maintenance_statements(alias):
         _execute(connection, statement)
+
+
+def retain_and_compact(
+    connection: duckdb.DuckDBPyConnection,
+    retention_days: int,
+    now: datetime,
+    alias: str = "lake",
+) -> int | None:
+    """The nightly maintenance: the forecast retention first, then compaction, expiry, cleanup.
+
+    The expired forecasts go first so that the expiry and the cleanup that follow can
+    release their files. Returns the rows deleted, or None when no live run has loaded the
+    forecast table yet, which is not an error: the compaction runs either way.
+    """
+    deleted = (
+        delete_expired_forecasts(connection, retention_days, now, alias)
+        if forecast_table_exists(connection, alias)
+        else None
+    )
+    run_maintenance(connection, alias)
+    return deleted
 
 
 def reader_grant_statements(schema: str, role: str = READER_ROLE) -> list[str]:

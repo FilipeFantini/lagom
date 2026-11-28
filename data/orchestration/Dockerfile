@@ -32,6 +32,9 @@ WORKDIR /app
 COPY data/orchestration/lagom_orchestration/ data/orchestration/lagom_orchestration/
 COPY data/sources/usgs/ingestion/ data/sources/usgs/ingestion/
 COPY data/sources/usgs/assets/ data/sources/usgs/assets/
+COPY data/sources/open_meteo/ingestion/ data/sources/open_meteo/ingestion/
+COPY data/sources/open_meteo/assets/ data/sources/open_meteo/assets/
+COPY data/sources/open_meteo/cities.csv data/sources/open_meteo/cities.csv
 COPY data/warehouse/dbt_project.yml data/warehouse/profiles.yml data/warehouse/
 COPY data/warehouse/macros/ data/warehouse/macros/
 COPY data/warehouse/models/ data/warehouse/models/

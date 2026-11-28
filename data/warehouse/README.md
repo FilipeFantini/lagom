@@ -170,7 +170,7 @@ bronze tables, [`ci/bronze_usgs_events.sql`](ci/bronze_usgs_events.sql) (15 rows
 10, 12 and 6 rows), no real data, in a DuckLake on the runner's disk, loaded by
 [`ci/load_fixture.py`](ci/load_fixture.py). No credential, no R2, no Postgres.
 It runs the models, the contracts, the unit tests, the data tests and the
-reconciliations (`PASS=106 WARN=1` on 2026-11-28), with the same dbt and DuckDB
+reconciliations (`PASS=110 WARN=1` on 2026-11-28), with the same dbt and DuckDB
 versions as the image, since dbt-duckdb is locked in
 [`data/orchestration/`](../orchestration/pyproject.toml). The rows are
 chosen to reach each rule: two revisions of one event, every magnitude and

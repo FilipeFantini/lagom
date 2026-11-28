@@ -1,16 +1,18 @@
 """The platform's Dagster code location (ADR-0026).
 
 Every source's assets plus the dbt project, whose models become assets
-downstream of the sources they read. One job loads and builds, twice
-a day; another keeps DuckLake compact, daily; a third renders the
-dashboards and publishes them, with dbt's documentation, after each successful
-pipeline run (lagom_orchestration/dashboards.py). Two sensors raise the alarm through
-Healthchecks.io (lagom_orchestration/alarm.py).
+downstream of the sources they read. One job loads and builds the earthquakes,
+twice a day; two load and build the Open-Meteo weather, one every two hours and one
+daily for its history (ADR-0057); another keeps DuckLake compact, daily; and a last
+renders the dashboards and publishes them, with dbt's documentation, after each
+successful earthquake run (lagom_orchestration/dashboards.py). Two sensors raise the
+alarm through Healthchecks.io (lagom_orchestration/alarm.py).
 
 Paths are relative to the repository layout, which the image keeps under /app.
 """
 
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +29,8 @@ from dagster import (
     job,
     op,
 )
-from dagster_dbt import DbtCliResource, DbtProject, dbt_assets
+from dagster_dbt import DbtCliResource, DbtProject, build_dbt_asset_selection, dbt_assets
+from data.sources.open_meteo.assets import open_meteo_history_bronze, open_meteo_live_bronze
 from data.sources.usgs.assets import usgs_events
 
 from lagom_orchestration.alarm import build_alarm_sensors
@@ -37,7 +40,8 @@ from lagom_orchestration.dashboards import (
     run_docs,
     run_reports,
 )
-from lagom_orchestration.lake import attach_lake, grant_reader_access, run_maintenance
+from lagom_orchestration.environment import open_meteo_policy
+from lagom_orchestration.lake import attach_lake, grant_reader_access, retain_and_compact
 
 REPO = Path(__file__).resolve().parents[3]
 WAREHOUSE = REPO / "data" / "warehouse"
@@ -113,6 +117,44 @@ usgs_job = define_asset_job(
     "usgs", selection=AssetSelection.groups("usgs").downstream(), tags=RUN_TAGS
 )
 
+# The Open-Meteo jobs (ADR-0057) have a tag value of their own, `open_meteo`, limited to
+# one run in each environment's run queue like `usgs`: the live and the history run
+# both read dlt's pipeline state of the same pipeline and save it back, so they must
+# not overlap either. The one-run-at-a-time limit of the whole queue still holds, so
+# they take turns with `usgs` in the same slot and the node's budget does not change.
+# The same resources and credentials as `usgs`: they write the same lake.
+OPEN_METEO_TAGS = {**RUN_TAGS, "lagom/pipeline": "open_meteo"}
+
+# The dbt models each Open-Meteo job builds, selected by what they read (dbt's `+model`
+# adds a model's ancestors), so the `usgs` job, which selects what is downstream of its
+# own source, never builds them, nor they it. Silver is a view and costs nothing to
+# rebuild; the gold tables are not, so a job builds only the gold it changes:
+#   live     the cities and the newest forecasts: dim_endurance_city, fct_forecast_hourly
+#   history  the past days: fct_conditions_hourly (millions of rows, rewritten whole, and
+#            DuckLake keeps the replaced files for 7 days), and the ERA5 view
+# Both build the city dimension, which each gold fact joins, so that a job never reads a
+# dimension it has not made, and its tests find what they read among what it builds.
+OPEN_METEO_LIVE_MODELS = build_dbt_asset_selection(
+    [warehouse], dbt_select="+fct_forecast_hourly +dim_endurance_city"
+)
+OPEN_METEO_HISTORY_MODELS = build_dbt_asset_selection(
+    [warehouse], dbt_select="+fct_conditions_hourly +dim_endurance_city stg_open_meteo__era5"
+)
+
+# Every two hours: the newest forecasts, then the models. The history job runs on its own.
+open_meteo_live_job = define_asset_job(
+    "open_meteo_live",
+    selection=AssetSelection.assets(open_meteo_live_bronze) | OPEN_METEO_LIVE_MODELS,
+    tags=OPEN_METEO_TAGS,
+)
+# Once a day: the past days, within the daily budget of weighted calls, and the models only
+# when it loaded something (the asset yields nothing otherwise, and Dagster skips the step).
+open_meteo_history_job = define_asset_job(
+    "open_meteo_history",
+    selection=AssetSelection.assets(open_meteo_history_bronze) | OPEN_METEO_HISTORY_MODELS,
+    tags=OPEN_METEO_TAGS,
+)
+
 
 # What the dashboards' render holds (ADR-0044, decisions 7 to 9): read-only
 # credentials for the lake, and a write token for the dashboards bucket alone.
@@ -186,11 +228,20 @@ dashboards_job = define_asset_job(
 
 @op
 def compact_lake(context: OpExecutionContext) -> None:
+    # The retention is the environment's: a missing LAGOM_ENVIRONMENT fails here, before
+    # the lake is touched.
+    retention_days = open_meteo_policy().forecast_retention_days
     connection = attach_lake()
     try:
-        run_maintenance(connection)
+        deleted = retain_and_compact(connection, retention_days, datetime.now(UTC))
     finally:
         connection.close()
+    if deleted is None:
+        context.log.info("no Open-Meteo forecast table yet: nothing to delete")
+    else:
+        context.log.info(
+            f"deleted {deleted} Open-Meteo forecast rows issued more than {retention_days} days ago"
+        )
     context.log.info("DuckLake merged, expired and cleaned")
 
 
@@ -210,7 +261,14 @@ def lake_maintenance() -> None:
 
 
 defs = Definitions(
-    assets=[usgs_events, warehouse, pages, docs],
+    assets=[
+        usgs_events,
+        open_meteo_live_bronze,
+        open_meteo_history_bronze,
+        warehouse,
+        pages,
+        docs,
+    ],
     # Every step in the run's own process. The default executor starts each
     # step in a new Python process beside the run's, which holds Dagster, dlt
     # and dbt's imports a second time. The steps run one after the other
@@ -218,6 +276,8 @@ defs = Definitions(
     executor=in_process_executor,
     jobs=[
         usgs_job,
+        open_meteo_live_job,
+        open_meteo_history_job,
         lake_maintenance,
         dashboards_job,
     ],
@@ -236,6 +296,25 @@ defs = Definitions(
         ScheduleDefinition(
             job=lake_maintenance,
             cron_schedule="15 4 * * *",
+            execution_timezone="UTC",
+            default_status=DefaultScheduleStatus.RUNNING,
+        ),
+        # Every two hours, 20 minutes past: clear of usgs at 06:00 and 18:00 and of the
+        # maintenance at 04:15. The slot takes one run at a time, so a run that lasts past
+        # the next start queues it. Two hours is the operator's choice of coverage over
+        # refresh (ADR-0057, decision 3).
+        ScheduleDefinition(
+            job=open_meteo_live_job,
+            cron_schedule="20 */2 * * *",
+            execution_timezone="UTC",
+            default_status=DefaultScheduleStatus.RUNNING,
+        ),
+        # Once a day, between the live runs of 02:20 and 04:20 and ahead of the maintenance
+        # at 04:15: a run is stopped after 25 minutes (activeDeadlineSeconds), so it is over
+        # by 04:05.
+        ScheduleDefinition(
+            job=open_meteo_history_job,
+            cron_schedule="40 3 * * *",
             execution_timezone="UTC",
             default_status=DefaultScheduleStatus.RUNNING,
         ),
