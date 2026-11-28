@@ -102,7 +102,7 @@ into columns whichever way this is set.
 
 In staging and prod Dagster runs it: the asset `usgs/events`
 ([`assets/__init__.py`](assets/__init__.py)) calls `run("ducklake", ...)`
-every 30 minutes, and a run on demand is *Launch run* on the `usgs` job.
+at 06:00 and 18:00 UTC, and a run on demand is *Launch run* on the `usgs` job.
 By hand, everything runs from the repository root, because dlt reads `.dlt/`
 from the working directory.
 

@@ -79,7 +79,7 @@ warehouse project into one image.
 
 | Job | Trigger (UTC) | Work |
 |---|---|---|
-| `usgs` | Every 30 minutes | Ingest USGS revisions, then build and test silver and gold |
+| `usgs` | At 06:00 and 18:00 | Ingest USGS revisions, then build and test silver and gold |
 | `lake_maintenance` | Daily at 04:15 | Compact small files, expire snapshots older than seven days, delete unreferenced files and refresh the catalog reader's grants |
 | `dashboards` | After a successful `usgs` run | Render, reconcile and publish reports, then dbt's documentation |
 
