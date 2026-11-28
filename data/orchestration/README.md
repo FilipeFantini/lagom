@@ -21,7 +21,8 @@ One image, `lagom-orchestration`, runs both the code server and every run Pod.
   on the warehouse's `lake` target.
 - `open_meteo_live`, every two hours at :20 UTC (`20 */2 * * *`): the asset
   `open_meteo_live_bronze` loads the cities and the newest weather forecasts, and the air
-  quality at 10:20 and 22:20 only (CAMS updates every 12 hours), for the environment's
+  quality at 10:20 and 22:20 only (CAMS updates every 12 hours) and in any run while its table
+  has no row (an environment's first, so the models after it find the table), for the environment's
   cities (staging 5, prod 203); then `dbt build` of the cities' and the forecast's models
   (`+fct_forecast_hourly +dim_endurance_city`). Every key is reported on every run, air
   quality with `rows_loaded` 0 outside its hours, because Dagster skips the models after
@@ -29,7 +30,9 @@ One image, `lagom-orchestration`, runs both the code server and every run Pod.
 - `open_meteo_history`, daily at 03:40 UTC: the asset `open_meteo_history_bronze` loads
   past days of previous runs, air quality and ERA5, in that order (ERA5 last), within
   3,000 weighted calls (`--max-weighted-calls`); then `dbt build` of the history models
-  (`+fct_conditions_hourly +dim_endurance_city` and the ERA5 view). The budget spreads the
+  (`+fct_conditions_hourly +dim_endurance_city` and the ERA5 view). `fct_conditions_hourly`
+  is incremental: an hour is rebuilt when a load rewrote either of its inputs, so a day's
+  load rewrites a day's hours, not the table. The budget spreads the
   first backfill from 2024-02-01 (about 126,000 calls) over about six weeks, keeps a day
   under Open-Meteo's 10,000 and a month under its 300,000 beside the live runs, and in
   steady state is a ceiling: a (resource, city) with fewer than 7 days pending waits, so
@@ -72,6 +75,11 @@ about half of what a run needs. Each environment's Application declares
 the same request for the budget check, and the tests fail if they differ.
 Steps run in the run's own process (`in_process_executor`); dbt is still a
 process of its own.
+
+A run launched with the tag `lagom/dbt-full-refresh: true` makes its `dbt build` a
+`--full-refresh`: the one way to rebuild `fct_conditions_hourly` whole, which needs more memory than
+a run has. No job or schedule sets it; the
+[runbook](../../docs/runbook.md#the-open-meteo-jobs) says how to launch it.
 
 **The alarm** ([ADR-0033](../../docs/adr/0033-dagster-alerts-through-healthchecks.md)).
 Two sensors run in the code server, both `RUNNING` from the start (a test
@@ -119,6 +127,7 @@ its own tag, and a run's Pod gets the two lists together
 |---|---|---|
 | `DESTINATION__DUCKLAKE__CREDENTIALS__*` (`DUCKLAKE_NAME`, `METADATA_SCHEMA`, `STORAGE__BUCKET_URL`, `REGION_NAME`) | the environment's values | dlt's DuckLake destination: what is not secret |
 | `LAGOM_LAKE_DATA_PATH`, `LAGOM_LAKE_METADATA_SCHEMA`, `PGSSLMODE` | the environment's values | the lake's bucket and schema, for dbt and maintenance |
+| `LAGOM_DUCKDB_MEMORY_LIMIT` | a run's `dagster-k8s/config` tag, for a full refresh only | DuckDB's memory limit in dbt's builds; 256MB when unset ([warehouse](../warehouse/README.md#the-open-meteo-models)) |
 | `LAGOM_ENVIRONMENT` | the environment's values (`staging` or `prod`) | the environment's name, which no other variable gives: the Open-Meteo asset and the maintenance step read it, and fail naming it if it is missing or unknown. The code location loads without it, so `usgs` is unaffected |
 | `HEARTBEAT_URL` | the environment's values, from the Secret `pipeline-heartbeat` | the check's ping URL (a secret): required by the code location, so every run Pod holds it (ADR-0033 decision 5, still true) |
 | `LAGOM_DASHBOARDS_BUCKET` | the environment's values | the bucket the pages are published to (`lagom-<env>-dashboards`) |

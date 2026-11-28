@@ -261,7 +261,7 @@ Two assets in [`assets/__init__.py`](assets/__init__.py), one per job
 
 | Job | When (UTC) | Asset | What |
 |---|---|---|---|
-| `open_meteo_live` | `20 */2 * * *` | `open_meteo_live_bronze` | `live` for the environment's cities: the forecast every run, and air quality at 10:20 and 22:20 only (`AIR_QUALITY_HOURS_UTC`). CAMS updates every 12 hours, so asking more often buys the same values at 1.6 calls a city; these two hours are an assumption to check in staging (the values change between the two fetches) |
+| `open_meteo_live` | `20 */2 * * *` | `open_meteo_live_bronze` | `live` for the environment's cities: the forecast every run, and air quality at 10:20 and 22:20 only (`AIR_QUALITY_HOURS_UTC`), and in any run while the air-quality table has no row (an environment's first run, so the models after it find the table; the asset looks in the lake, read-only). CAMS updates every 12 hours, so asking more often buys the same values at 1.6 calls a city; these two hours are an assumption to check in staging (the values change between the two fetches) |
 | `open_meteo_history` | `40 3 * * *` | `open_meteo_history_bronze` | `history` with `--max-weighted-calls 3000`: previous runs, air quality, ERA5 last |
 
 **The budget.** The history run spends at most 3,000 weighted calls: with the live runs

@@ -930,14 +930,25 @@ image pinned before its environment's values carry the variable makes the mainte
 fail every night.
 
 **First load in an environment.** The jobs read each other's tables only through dbt, so
-the first runs have an order. `open_meteo_live` builds a forecast that joins air quality,
-and the table exists once air quality has loaded: by `open_meteo_history` or by a live run
-at 10:20 or 22:20. A live run before that fails at its dbt step with a `Catalog Error` and
-raises the alarm, and the run after the next air-quality hour succeeds. So after the image
-reaches an environment, **run `open_meteo_history` first** (prod: the job's page, *Launchpad*;
-staging has no UI, so its first history run is the 03:40 schedule, and its live runs fail
-until then or until 10:20 or 22:20, expected). Check that the history run ends `PASS=` and
-with no error, then that a live run does.
+the first runs have an order. `open_meteo_live` builds a forecast that joins air quality, so
+it fetches air quality at 10:20 and 22:20 **and on any run while the air-quality table has no
+rows**: the first live run in an environment creates the table itself, and no run waits for
+10:20 or 22:20. `open_meteo_history` builds the history models, which the live job's models
+do not read. So after the image reaches an environment either job may run first; check that
+a history run ends `PASS=` with no error, then that a live run does.
+
+**Rebuild `fct_conditions_hourly` whole (`--full-refresh`).** The table is incremental: a
+normal run touches only the keys loaded since the last build. A change to its columns (the
+contract fails the build loudly) or to its logic needs it rebuilt whole, and that is the one
+operation that does not fit a run's 1 GiB: at prod size it took about 1.6 to 1.8 GiB of
+anonymous memory (measured on synthetic data, so allow more). **Never in the normal run
+Pod.** In prod, from the Launchpad of `open_meteo_history`, set the run tag
+`lagom/dbt-full-refresh: true` and a `dagster-k8s/config` tag with a memory limit of `2Gi` and
+the env `LAGOM_DUCKDB_MEMORY_LIMIT=1000MB` (the limit is the burst the budget does not count:
+check the node has room first, `kubectl top node`). Staging has no UI: it has 5 cities, so
+the table is small, and a full refresh there is `dbt build --full-refresh` from a
+workstation attached to its lake. The table is rebuilt in one statement, so a run killed
+midway leaves the old table.
 
 **Watch the backfill.** The history job loads from 2024-02-01, within 3,000 weighted calls a
 day: for 203 cities about 126,000 calls, six weeks; for the 5 staging cities about 3,100,

@@ -99,6 +99,26 @@ def forecast_table_exists(connection: duckdb.DuckDBPyConnection, alias: str = "l
     return row is not None and row[0] > 0
 
 
+def table_has_rows(
+    connection: duckdb.DuckDBPyConnection, schema: str, table: str, alias: str = "lake"
+) -> bool:
+    """Whether `schema.table` exists in the lake and holds at least one row.
+
+    A table not made yet and an empty one are both "no": the question is whether a first
+    load is still to come. Any other failure raises.
+    """
+    present = connection.execute(
+        "SELECT count(*) FROM information_schema.tables "
+        "WHERE table_catalog = ? AND table_schema = ? AND table_name = ?",
+        [alias, schema, table],
+    ).fetchone()
+    if present is None or present[0] == 0:
+        return False
+    name = f"{_identifier(alias)}.{_identifier(schema)}.{_identifier(table)}"
+    row = _execute(connection, f"SELECT EXISTS (SELECT 1 FROM {name})").fetchone()
+    return bool(row and row[0])
+
+
 def delete_expired_forecasts(
     connection: duckdb.DuckDBPyConnection, retention_days: int, now: datetime, alias: str = "lake"
 ) -> int:

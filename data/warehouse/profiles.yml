@@ -62,6 +62,8 @@ lagom:
       # directory, which is read-only there. `config_options` are given when the
       # connection opens; dbt-duckdb's `settings` run on each cursor, and DuckDB
       # refuses to move its temporary directory once it is used.
+      # LAGOM_DUCKDB_MEMORY_LIMIT raises the limit for the one run that needs more
+      # (`--full-refresh` of fct_conditions_hourly, docs/runbook.md); no run sets it otherwise.
       config_options:
-        memory_limit: 384MB
+        memory_limit: "{{ env_var('LAGOM_DUCKDB_MEMORY_LIMIT', '256MB') }}"
         temp_directory: /tmp/duckdb

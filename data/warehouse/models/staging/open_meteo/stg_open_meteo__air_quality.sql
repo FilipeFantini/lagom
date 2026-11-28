@@ -3,6 +3,8 @@
 -- the older one, and `fetched_at` says when. Pollen is null outside Europe, which
 -- is expected, and is kept null.
 --
+-- `dlt_load_id` is the load that last wrote the row (see stg_open_meteo__previous_runs).
+--
 -- The air-quality model's UV index is `uv_index_cams`, so it cannot be mistaken
 -- for the weather model's `uv_index`.
 
@@ -10,6 +12,7 @@ select
     city_id::text as city_id,
     valid_at::timestamptz as valid_at,
     fetched_at::timestamptz as fetched_at,
+    _dlt_load_id::numeric(20, 8) as dlt_load_id,
     pm10::double precision as pm10_ugm3,
     pm2_5::double precision as pm2_5_ugm3,
     carbon_monoxide::double precision as carbon_monoxide_ugm3,

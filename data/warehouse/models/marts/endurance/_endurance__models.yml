@@ -83,7 +83,8 @@ models:
       variables) with the air quality of the same hour. Hours without an
       air-quality row are kept with null air quality and `is_complete` false.
       Pollen is null outside Europe, which is expected and does not make a row
-      incomplete. History only: the forecast is fct_forecast_hourly.
+      incomplete. History only: the forecast is fct_forecast_hourly. Built incrementally:
+      an hour is rebuilt when a load rewrote either of its inputs.
     config:
       contract: {enforced: true}
       meta: {owner: FilipeFantini}
@@ -218,6 +219,18 @@ models:
       - name: air_quality_fetched_at
         data_type: timestamp with time zone
         description: When the air-quality values were fetched, UTC. Null when no air-quality row exists for the hour.
+      - name: previous_runs_load_id
+        data_type: numeric(20,8)
+        description: >
+          The dlt load that last wrote the day-0 previous-runs row this hour was built
+          from. Bookkeeping of the incremental build: the next build reads the newest one
+          back, and rebuilds the hours whose input has a newer load.
+        data_tests: [not_null]
+      - name: air_quality_load_id
+        data_type: numeric(20,8)
+        description: >
+          The dlt load that last wrote the air-quality row this hour was built from; null
+          when there was none. Bookkeeping, as previous_runs_load_id.
       - name: is_complete
         data_type: boolean
         description: True when the 17 weather variables, the air-quality row and its 10 non-pollen variables are all present. Pollen is null outside Europe, which is expected and does not count.
@@ -421,6 +434,53 @@ unit_tests:
         - {city_id: delhi, valid_at: "2026-11-28 13:00:00+00", issued_at: "2026-11-28 12:00:00+00", temperature_c: 4.0, pm2_5_ugm3: null, air_quality_fetched_at: null}
         - {city_id: madrid, valid_at: "2026-11-28 10:00:00+00", issued_at: "2026-11-28 10:00:00+00", temperature_c: 6.0, pm2_5_ugm3: null, air_quality_fetched_at: null}
 
+  - name: fct_conditions_hourly_rebuilds_only_what_a_load_rewrote
+    description: >
+      The table holds hours 01 to 03, built from previous-runs load 5 and air-quality
+      load 6. Since then a load 7 rewrote the weather of hour 02, and a load 8 the air
+      quality of hour 03, and a load 9 delivered the weather of hour 04, whose air quality
+      came earlier (load 6). Those three are rebuilt, with their new load ids; hour 01,
+      untouched, is not read again, and hour 05, whose air quality arrived with no weather
+      yet, is not a row.
+    model: fct_conditions_hourly
+    overrides:
+      macros:
+        is_incremental: true
+    given:
+      # The table as the last build left it. SQL, not rows: the table does not exist in a
+      # lake where `dbt build` is making it for the first time, and rows would ask the
+      # database for its columns. The build reads two of them, from the three hours.
+      - input: this
+        format: sql
+        rows: |
+          select 5::numeric(20, 8) as previous_runs_load_id, 6::numeric(20, 8) as air_quality_load_id
+          union all
+          select 5::numeric(20, 8), 6::numeric(20, 8)
+          union all
+          select 5::numeric(20, 8), 6::numeric(20, 8)
+      - input: ref('dim_endurance_city')
+        rows:
+          - {city_id: delhi}
+      - input: ref('stg_open_meteo__previous_runs')
+        rows:
+          - {city_id: delhi, valid_at: "2026-11-20 01:00:00+00", lead_day: 0, dlt_load_id: 5, temperature_c: 1.0}
+          - {city_id: delhi, valid_at: "2026-11-20 02:00:00+00", lead_day: 0, dlt_load_id: 7, temperature_c: 2.0}
+          - {city_id: delhi, valid_at: "2026-11-20 03:00:00+00", lead_day: 0, dlt_load_id: 5, temperature_c: 3.0}
+          - {city_id: delhi, valid_at: "2026-11-20 04:00:00+00", lead_day: 0, dlt_load_id: 9, temperature_c: 4.0}
+          - {city_id: delhi, valid_at: "2026-11-20 03:00:00+00", lead_day: 1, dlt_load_id: 12, temperature_c: 99.0}
+      - input: ref('stg_open_meteo__air_quality')
+        rows:
+          - {city_id: delhi, valid_at: "2026-11-20 01:00:00+00", dlt_load_id: 6, pm2_5_ugm3: 10.0}
+          - {city_id: delhi, valid_at: "2026-11-20 02:00:00+00", dlt_load_id: 6, pm2_5_ugm3: 11.0}
+          - {city_id: delhi, valid_at: "2026-11-20 03:00:00+00", dlt_load_id: 8, pm2_5_ugm3: 12.0}
+          - {city_id: delhi, valid_at: "2026-11-20 04:00:00+00", dlt_load_id: 6, pm2_5_ugm3: 13.0}
+          - {city_id: delhi, valid_at: "2026-11-20 05:00:00+00", dlt_load_id: 9, pm2_5_ugm3: 14.0}
+    expect:
+      rows:
+        - {city_id: delhi, valid_at: "2026-11-20 02:00:00+00", temperature_c: 2.0, pm2_5_ugm3: 11.0, previous_runs_load_id: 7, air_quality_load_id: 6}
+        - {city_id: delhi, valid_at: "2026-11-20 03:00:00+00", temperature_c: 3.0, pm2_5_ugm3: 12.0, previous_runs_load_id: 5, air_quality_load_id: 8}
+        - {city_id: delhi, valid_at: "2026-11-20 04:00:00+00", temperature_c: 4.0, pm2_5_ugm3: 13.0, previous_runs_load_id: 9, air_quality_load_id: 6}
+
   - name: fct_conditions_hourly_keeps_lead_zero_and_flags_what_is_missing
     description: >
       Only lead 0 is history. Pollen null does not make an hour incomplete; a
@@ -428,6 +488,9 @@ unit_tests:
       air-quality variable does, and the hour stays, flagged. A lead 1 row for the
       same hour is not an hour of its own.
     model: fct_conditions_hourly
+    overrides:
+      macros:
+        is_incremental: false
     given:
       - input: ref('dim_endurance_city')
         rows:

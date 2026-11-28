@@ -11,7 +11,7 @@ alarm through Healthchecks.io (lagom_orchestration/alarm.py).
 Paths are relative to the repository layout, which the image keeps under /app.
 """
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -51,10 +51,23 @@ DBT_TARGET_PATH = Path("/tmp/dbt-target")
 warehouse_project = DbtProject(project_dir=WAREHOUSE, profiles_dir=WAREHOUSE, target="lake")
 
 
+# A run tagged with this set to "true" rebuilds the incremental models whole
+# (`dbt build --full-refresh`), the one operation that needs more memory than a run has. No job
+# or schedule sets it: it is for a run launched by hand with a larger limit.
+FULL_REFRESH_TAG = "lagom/dbt-full-refresh"
+
+
+def dbt_build_args(tags: Mapping[str, str]) -> list[str]:
+    """The arguments of the `dbt build` a run makes: whole only if the run is tagged so."""
+    return ["build", "--full-refresh"] if tags.get(FULL_REFRESH_TAG) == "true" else ["build"]
+
+
 @dbt_assets(manifest=warehouse_project.manifest_path, project=warehouse_project)
 def warehouse(context: AssetExecutionContext, dbt: DbtCliResource) -> Iterator[Any]:
     """`dbt build`: silver and gold with their tests and reconciliations."""
-    yield from dbt.cli(["build"], context=context, target_path=DBT_TARGET_PATH).stream()
+    yield from dbt.cli(
+        dbt_build_args(context.run.tags), context=context, target_path=DBT_TARGET_PATH
+    ).stream()
 
 
 # Two runs of this job must never overlap: both would read dlt's cursor and
@@ -154,7 +167,6 @@ open_meteo_history_job = define_asset_job(
     selection=AssetSelection.assets(open_meteo_history_bronze) | OPEN_METEO_HISTORY_MODELS,
     tags=OPEN_METEO_TAGS,
 )
-
 
 # What the dashboards' render holds (ADR-0044, decisions 7 to 9): read-only
 # credentials for the lake, and a write token for the dashboards bucket alone.

@@ -100,7 +100,7 @@ warehouse project into one image.
 | Job | Trigger (UTC) | Work |
 |---|---|---|
 | `usgs` | At 06:00 and 18:00 | Ingest USGS revisions, then build and test silver and gold |
-| `open_meteo_live` | Every two hours at :20 (`20 */2 * * *`) | Load the newest weather forecasts for the environment's cities, and air quality at 10:20 and 22:20; then build the cities' and the forecast's models |
+| `open_meteo_live` | Every two hours at :20 (`20 */2 * * *`) | Load the newest weather forecasts for the environment's cities, and air quality at 10:20 and 22:20 (and on any run while its table has no rows); then build the cities' and the forecast's models |
 | `open_meteo_history` | Daily at 03:40 | Load past days within 3,000 weighted calls (a six-week backfill from 2024-02-01, then about one request a week per city); then build the history models, only if it loaded something |
 | `lake_maintenance` | Daily at 04:15 | Delete the Open-Meteo forecast issues past the environment's retention (7 days in staging, 30 in prod), compact small files, expire snapshots older than seven days, delete unreferenced files and refresh the catalog reader's grants |
 | `dashboards` | After a successful `usgs` run | Render, reconcile and publish reports, then dbt's documentation |
@@ -219,13 +219,16 @@ after the reports and still 736 MiB after the documentation: the
 documentation step, catalog generation included, stayed below the render
 ([#152](https://github.com/FilipeFantini/lagom/issues/152)).
 
-The Open-Meteo history build is the largest in the platform: about 5 million rows by 37
-columns in prod. Measured against synthetic bronze at that size in a container limited to
-1 GiB (2026-11-28), with DuckDB limited to 384 MiB and spilling to `/tmp`, it passes in
-33 s with a dbt peak of 745 MiB, beside the Dagster process's 230 MiB and about 0.96 GB of
-spill in the 1 GiB `/tmp`: no margin, and not yet measured on real data
-([warehouse](../data/warehouse/README.md#the-open-meteo-models)). Staging, with 5 cities, is
-40 times smaller.
+The Open-Meteo history table is the largest in the platform: about 5 million rows by 37
+columns in prod, and incremental, so a run builds only the keys loaded since the last
+build. Measured against synthetic bronze at prod size in a container limited to 1 GiB, running
+the Dagster job (2026-11-28; HTTP mocked, local lake, not R2): one day's history batch peaks at
+791 MiB of anonymous memory with DuckDB limited to 256 MiB and 188 MiB of spill under `/tmp`,
+and the live job at 735 MiB. The margin is about 230 to 290 MiB and not yet measured on real
+data. A full refresh of the table needs about 1.6 to 1.8 GiB and is not run in a run Pod
+([runbook](runbook.md#the-open-meteo-jobs),
+[warehouse](../data/warehouse/README.md#the-open-meteo-models)). Staging, with 5 cities, is 40
+times smaller.
 
 ## Add a source
 

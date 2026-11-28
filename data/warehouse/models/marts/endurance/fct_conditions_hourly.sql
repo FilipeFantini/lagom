@@ -17,6 +17,56 @@
 -- join also makes the dimension a parent, which the job that builds this table builds
 -- first, so the table never reads a dimension a job has not made.
 
+-- Incremental, because the table is about 5 million rows by 37 columns in prod and
+-- rebuilding it whole needs more memory than a run has (README, "The Open-Meteo
+-- models"). A key (city, hour) is rebuilt when either input row for it, the day-0
+-- previous-runs row or the air-quality row, was loaded after the newest one this table
+-- has already read: dlt's merge writes the id of its load into each row it loads, again
+-- or for the first time, and the table keeps the id of each input row it used. A time
+-- window would miss what the backfill delivers late (air quality for older dates after
+-- the weather of later ones), and leave those hours incomplete for good. The predicate
+-- reads each input's own newest id back from this table; a key whose air quality
+-- arrives before its weather is rebuilt when the weather does.
+-- `dbt run --full-refresh --select fct_conditions_hourly` rebuilds it whole, and is the
+-- operation that needs the memory.
+
+{{
+    config(
+        materialized='incremental',
+        unique_key=['city_id', 'valid_at'],
+        incremental_strategy='delete+insert',
+        on_schema_change='fail'
+    )
+}}
+
+{% if is_incremental() %}
+
+    with changed as (
+
+        select
+            city_id,
+            valid_at
+        from {{ ref('stg_open_meteo__previous_runs') }}
+        where
+            lead_day = 0
+            and dlt_load_id > (
+                select coalesce(max(built.previous_runs_load_id), 0) from {{ this }} as built
+            )
+
+        union
+
+        select
+            city_id,
+            valid_at
+        from {{ ref('stg_open_meteo__air_quality') }}
+        where dlt_load_id > (
+            select coalesce(max(built.air_quality_load_id), 0) from {{ this }} as built
+        )
+
+    )
+
+{% endif %}
+
 select
     w.city_id,
     w.valid_at,
@@ -54,6 +104,8 @@ select
     a.olive_pollen_grains_m3,
     a.ragweed_pollen_grains_m3,
     a.fetched_at as air_quality_fetched_at,
+    w.dlt_load_id as previous_runs_load_id,
+    a.dlt_load_id as air_quality_load_id,
     (
         w.temperature_c is not null
         and w.relative_humidity_pct is not null
@@ -85,6 +137,10 @@ select
         and a.european_aqi is not null
     ) as is_complete
 from {{ ref('stg_open_meteo__previous_runs') }} as w
+{% if is_incremental() %}
+    inner join changed
+        on w.city_id = changed.city_id and w.valid_at = changed.valid_at
+{% endif %}
 inner join {{ ref('dim_endurance_city') }} as c
     on w.city_id = c.city_id
 left join {{ ref('stg_open_meteo__air_quality') }} as a

@@ -74,6 +74,11 @@ insert into bronze.open_meteo_previous_runs values
     ('delhi', '2026-11-20 02:00:00+00', 0, 25.0, 100.0, 16.0, 1013.0, 0.0, 100.0, 0.0, 180.0, 0.0, 200.0, 120.0, 80.0, 1.0, 1.0, 20.0, 0.8, 2400.0),
     ('delhi', '2026-11-20 02:00:00+00', 1, 26.0, 100.0, null, null, 0.0, null, 0.0, null, 0.0, null, null, null, null, null, null, null, null);
 
+-- dlt writes the id of the load that last wrote each row, as text with a varying number of
+-- decimals.
+alter table bronze.open_meteo_previous_runs add column _dlt_load_id varchar;
+update bronze.open_meteo_previous_runs set _dlt_load_id = '1764300000.123456';
+
 create or replace table bronze.open_meteo_era5 (
     city_id varchar,
     valid_at timestamp with time zone,
@@ -136,6 +141,11 @@ insert into bronze.open_meteo_air_quality values
     ('delhi', '2026-11-20 02:00:00+00', '2026-11-21 00:30:00+00', 0.0, 0.0, 220.0, 18.0, 4.0, 55.0, 2.0, 0.8, 55.0, 38.0, null, null, null, null, null, null),
     ('delhi', '2026-11-28 12:00:00+00', '2026-11-28 10:30:00+00', 32.0, 17.0, 220.0, 18.0, 4.0, 55.0, 2.0, 0.8, 55.0, 38.0, null, null, null, null, null, null),
     ('delhi', '2026-11-28 13:00:00+00', '2026-11-28 10:30:00+00', 33.0, 18.0, 220.0, 18.0, 4.0, 55.0, 2.0, 1.2000000000000002, 55.0, 38.0, null, null, null, null, null, null);
+
+-- dlt writes the id of the load that last wrote each row, as text with a varying number of
+-- decimals.
+alter table bronze.open_meteo_air_quality add column _dlt_load_id varchar;
+update bronze.open_meteo_air_quality set _dlt_load_id = '1764300001.5';
 
 create or replace table bronze.open_meteo_forecast (
     city_id varchar,

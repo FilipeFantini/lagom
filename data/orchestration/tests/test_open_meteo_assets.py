@@ -10,14 +10,32 @@ from data.sources.open_meteo import assets
 from lagom_orchestration.environment import ENVIRONMENT_VAR
 
 
+def never_asked() -> bool:
+    raise AssertionError("the lake was looked at")
+
+
 @pytest.mark.parametrize("hour", range(24))
-def test_air_quality_is_asked_for_only_at_its_two_hours(hour: int) -> None:
-    resources = assets.live_resources(datetime(2026, 11, 28, hour, 20, tzinfo=UTC))
+def test_air_quality_is_asked_for_only_at_its_two_hours_once_it_has_rows(hour: int) -> None:
+    resources = assets.live_resources(datetime(2026, 11, 28, hour, 20, tzinfo=UTC), lambda: True)
 
     if hour in (10, 22):
         assert tuple(resources) == ("forecast", "air_quality")
     else:
         assert tuple(resources) == ("forecast",)
+
+
+@pytest.mark.parametrize("hour", [0, 8, 9, 11, 23])
+def test_air_quality_is_asked_for_at_any_hour_while_its_table_has_no_rows(hour: int) -> None:
+    """The first live run of an environment: the models after it join a table that must exist."""
+    resources = assets.live_resources(datetime(2026, 11, 28, hour, 20, tzinfo=UTC), lambda: False)
+
+    assert tuple(resources) == ("forecast", "air_quality")
+
+
+def test_the_lake_is_not_looked_at_in_an_air_quality_hour() -> None:
+    resources = assets.live_resources(datetime(2026, 11, 28, 10, 20, tzinfo=UTC), never_asked)
+
+    assert tuple(resources) == ("forecast", "air_quality")
 
 
 def test_the_two_air_quality_hours_are_half_a_day_apart_and_on_the_schedule() -> None:
@@ -71,6 +89,7 @@ def test_a_live_run_in_staging_loads_the_staging_cities_at_an_ordinary_hour(
 ) -> None:
     monkeypatch.setenv(ENVIRONMENT_VAR, "staging")
     monkeypatch.setattr(assets, "_now", lambda: datetime(2026, 11, 28, 8, 20, tzinfo=UTC))
+    monkeypatch.setattr(assets, "_air_quality_loaded", lambda: True)
 
     results = _results(assets.open_meteo_live_bronze(build_asset_context()))
 
@@ -102,12 +121,26 @@ def test_a_live_run_in_prod_at_an_air_quality_hour_loads_all_cities_and_air_qual
 ) -> None:
     monkeypatch.setenv(ENVIRONMENT_VAR, "prod")
     monkeypatch.setattr(assets, "_now", lambda: datetime(2026, 11, 28, 10, 20, tzinfo=UTC))
+    monkeypatch.setattr(assets, "_air_quality_loaded", never_asked)
 
     results = _results(assets.open_meteo_live_bronze(build_asset_context()))
 
     (_, call) = calls[0]
     assert call["subset"] == "all"
     assert call["resources"] == ("forecast", "air_quality")
+    assert results[AssetKey(["open_meteo", "air_quality"])]["rows_loaded"] == 600
+
+
+def test_the_first_live_run_of_an_environment_asks_for_air_quality_at_an_ordinary_hour(
+    monkeypatch: pytest.MonkeyPatch, calls: list[tuple[str, dict[str, Any]]]
+) -> None:
+    monkeypatch.setenv(ENVIRONMENT_VAR, "staging")
+    monkeypatch.setattr(assets, "_now", lambda: datetime(2026, 11, 28, 8, 20, tzinfo=UTC))
+    monkeypatch.setattr(assets, "_air_quality_loaded", lambda: False)
+
+    results = _results(assets.open_meteo_live_bronze(build_asset_context()))
+
+    assert calls[0][1]["resources"] == ("forecast", "air_quality")
     assert results[AssetKey(["open_meteo", "air_quality"])]["rows_loaded"] == 600
 
 

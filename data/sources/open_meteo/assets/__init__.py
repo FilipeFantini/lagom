@@ -24,7 +24,7 @@ loaded from its file under a name of its own, as the USGS assets do.
 
 import importlib.util
 import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
@@ -32,6 +32,7 @@ from typing import Any
 
 from dagster import AssetExecutionContext, AssetKey, AssetSpec, MaterializeResult, multi_asset
 from lagom_orchestration.environment import open_meteo_policy
+from lagom_orchestration.lake import attach_lake, table_has_rows
 
 PIPELINE_PATH = Path(__file__).resolve().parents[1] / "ingestion" / "pipeline.py"
 
@@ -71,9 +72,27 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def live_resources(now: datetime) -> Sequence[str]:
-    """What a live run at `now` asks for: the forecast always, air quality at two hours a day."""
-    if now.hour in AIR_QUALITY_HOURS_UTC:
+def _air_quality_loaded() -> bool:
+    """Whether the air-quality table holds a row yet, asked of the lake the run writes to."""
+    settings = pipeline.load_config(pipeline.CONFIG_PATH)
+    connection = attach_lake(read_only=True)
+    try:
+        return table_has_rows(
+            connection, settings.dataset_name, settings.endpoints["air_quality"].table
+        )
+    finally:
+        connection.close()
+
+
+def live_resources(now: datetime, air_quality_loaded: Callable[[], bool]) -> Sequence[str]:
+    """What a live run at `now` asks for: the forecast always, air quality at two hours a day.
+
+    Air quality is also asked for while the table has no row. The models after a run join it,
+    so a first run of an environment at any other hour would fail on a table that is not
+    there; asking for it once costs 1.6 calls a city. The lake is looked at only outside the
+    two hours, which is what the answer depends on.
+    """
+    if now.hour in AIR_QUALITY_HOURS_UTC or not air_quality_loaded():
         return ("forecast", "air_quality")
     return ("forecast",)
 
@@ -122,7 +141,7 @@ def open_meteo_live_bronze(context: AssetExecutionContext) -> Iterator[Materiali
     """
     policy = open_meteo_policy()
     now = _now()
-    resources = live_resources(now)
+    resources = live_resources(now, _air_quality_loaded)
     report = pipeline.run_live("ducklake", now=now, subset=policy.cities, resources=resources)
     context.log.info(
         f"loaded {sum(report.rows.values())} rows for {', '.join(resources)} "

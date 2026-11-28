@@ -586,3 +586,27 @@ def test_the_maintenance_op_passes_the_environments_retention_and_the_clock(  # 
     assert seen["connection"] is connection and seen["retention_days"] == 30
     assert abs((datetime.now(UTC) - seen["now"]).total_seconds()) < 60
     connection.close.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("tags", "expected"),
+    [
+        ({}, ["build"]),
+        ({"lagom/pipeline": "open_meteo"}, ["build"]),
+        ({"lagom/dbt-full-refresh": "false"}, ["build"]),
+        ({"lagom/dbt-full-refresh": "yes"}, ["build"]),
+        ({"lagom/dbt-full-refresh": "true"}, ["build", "--full-refresh"]),
+    ],
+)
+def test_only_a_run_tagged_for_it_rebuilds_the_incremental_models_whole(
+    defs, tags, expected
+) -> None:  # type: ignore[no-untyped-def]
+    from lagom_orchestration.definitions import dbt_build_args
+
+    assert dbt_build_args(tags) == expected
+
+
+def test_no_job_or_schedule_carries_the_full_refresh_tag(defs) -> None:  # type: ignore[no-untyped-def]
+    from lagom_orchestration.definitions import FULL_REFRESH_TAG
+
+    assert not [j.name for j in defs.resolve_all_job_defs() if FULL_REFRESH_TAG in j.tags]

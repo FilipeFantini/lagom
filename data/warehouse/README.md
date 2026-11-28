@@ -15,7 +15,7 @@ which reads Open-Meteo.
 | silver | `silver` | `models/staging/open_meteo/stg_open_meteo__{cities,forecast,air_quality,previous_runs,era5}` | one **view** per bronze table, row for row, typed and renamed with units in the names; the forecast keeps every issue |
 | gold | `gold` | `models/marts/endurance/dim_endurance_city`, `fct_conditions_hourly`, `fct_forecast_hourly` | the cities; the conditions each had, hour by hour; and what the newest forecast says. **Contract enforced** |
 
-Models are tables, rebuilt whole on each run: at about 300 000 events a year
+Models are tables, rebuilt whole on each run (except `fct_conditions_hourly`, incremental): at about 300 000 events a year
 that costs seconds, and it makes a re-run give the same result by construction
 (protocol 16.1). The Open-Meteo silver models are the exception, views: see
 [below](#the-open-meteo-models). `macros/generate_schema_name.sql` makes the schemas exactly
@@ -83,9 +83,14 @@ reads (`+model`). The `usgs` job never builds them, nor they it.
   of season. A warning test counts the incomplete hours per city on every build (during the
   first backfill the air-quality history can trail the weather's by a chunk). **Scale:** the
   table is about 5 million rows by 37 columns in prod (203 cities, hourly, since 2024-02-01)
-  and is rewritten whole when the history loads, which is daily during the backfill and
-  weekly after it ([orchestration](../orchestration/README.md)); the history job runs this
-  build under the memory sizing described under Memory, below.
+  and is **incremental**: each build deletes and inserts only the (city, hour) keys whose
+  lead-0 previous-runs row or air-quality row was loaded since the table was last built.
+  A row's dlt load id (`_dlt_load_id`, carried by the silver views as `dlt_load_id`) says
+  when; the table stores the largest ones it has seen (`previous_runs_load_id`,
+  `air_quality_load_id`), so late air quality for older days is picked up, which a
+  `valid_at` lookback would miss. A test builds the table after loads in different orders
+  and checks it equals a full rebuild, row for row. Only `dbt build --full-refresh` rebuilds
+  it whole, and that needs more memory than a run has (under Memory, below).
 - **`fct_forecast_hourly` is the future.** One row per city and hour, from the city's own
   newest issue (not the table's: a city whose last run failed keeps its last forecast),
   from the issue's own hour on. No SQL reads the clock, so "future" is relative to the issue:
@@ -106,22 +111,26 @@ reads (`+model`). The `usgs` job never builds them, nor they it.
 - **Retention reaches silver.** `lake_maintenance` deletes the forecast issues older than
   the environment's retention ([runbook](../../docs/runbook.md#the-open-meteo-jobs)), so
   `stg_open_meteo__forecast` holds the issues of the last 7 days in staging and 30 in prod.
-- **Memory.** `profiles.yml` gives DuckDB `memory_limit: 384MB` and a temporary directory,
-  `/tmp/duckdb`, through `config_options` (not `settings`: dbt-duckdb runs those on every
-  cursor, and DuckDB refuses to move its temporary directory once it is in use). Without
-  them DuckDB takes 80 % of the Pod's memory, which the Dagster process and dbt's own Python
-  (about 230 MiB and 370 MiB) share the 1 GiB of, and its default spill directory is `.tmp`
-  in the working directory, which is read-only in a run. Measured against synthetic bronze at
-  prod size (203 cities, 2024-02-01 to 2026-11-27, 40 million previous-runs rows) in a
-  container limited to 1 GiB: at the default or 512 MiB the history build is killed; at
-  384 MiB it passes (53 tests, 33 s, dbt peak 745 MiB, up to 0.96 GB of spill under
-  `/tmp/duckdb`); at 320 MiB it runs out of memory. That is **a margin of about nothing**
-  beside the Dagster process, and the spill nearly fills the 1 GiB `/tmp`: staging, with 5
-  cities, is 40 times smaller and fine, but prod's first history build needs measuring
-  (the run logs its container's peak). `unique_combination` is not run on previous runs'
-  40 million rows for that reason; the key is unique in bronze (merge key) and the
-  conditions table, built from lead 0, is tested on its own. The dashboards' profile has no
-  such limit: its queries are small.
+- **Memory.** `profiles.yml` gives DuckDB `memory_limit` (256MB, or what
+  `LAGOM_DUCKDB_MEMORY_LIMIT` says) and a temporary directory, `/tmp/duckdb`, through
+  `config_options` (not `settings`: dbt-duckdb runs those on every cursor, and DuckDB refuses
+  to move its temporary directory once it is in use). Without them DuckDB takes 80 % of the
+  Pod's memory, which the Dagster process and dbt's own Python share, and its default spill
+  directory is `.tmp` in the working directory, which is read-only in a run. Measured
+  against synthetic bronze at prod size (203 cities, 2024-02-01 to 2026-11-27, 40 million
+  previous-runs rows, a local lake, not R2) in a container limited to 1 GiB, running the
+  Dagster job itself (`execute_in_process`, HTTP mocked): one day's history batch (1,139
+  requests) peaks at 791 MiB of anonymous memory at 256MB (855 to 891 MiB at 384MB) with
+  188 MiB of spill, and the live job (406 requests) at 735 MiB with 571 MiB under `/tmp`.
+  The container's `memory.peak` reads the limit because of the page cache of local files;
+  the anonymous figure is the one that kills. The margin is about 230 to 290 MiB. A **full
+  refresh** of `fct_conditions_hourly` needs about 1.6 to 1.8 GiB (measured at 1500MB of
+  DuckDB in a 3 GiB container, and 1539 MiB of anonymous memory at 1000MB in a 2 GiB one),
+  so it does not fit a run and is launched with a larger limit ([runbook](../../docs/runbook.md#the-open-meteo-jobs)). The synthetic data
+  compresses better than real data, so the real figures may be higher.
+  `unique_combination` is not run on previous runs' 40 million rows; the key is unique in
+  bronze (merge key) and the conditions table, built from lead 0, is tested on its own. The
+  dashboards' profile has no such limit: its queries are small.
 
 ## Metadata contract
 
@@ -170,7 +179,7 @@ bronze tables, [`ci/bronze_usgs_events.sql`](ci/bronze_usgs_events.sql) (15 rows
 10, 12 and 6 rows), no real data, in a DuckLake on the runner's disk, loaded by
 [`ci/load_fixture.py`](ci/load_fixture.py). No credential, no R2, no Postgres.
 It runs the models, the contracts, the unit tests, the data tests and the
-reconciliations (`PASS=110 WARN=1` on 2026-11-28), with the same dbt and DuckDB
+reconciliations (`PASS=112 WARN=1` on 2026-11-28), with the same dbt and DuckDB
 versions as the image, since dbt-duckdb is locked in
 [`data/orchestration/`](../orchestration/pyproject.toml). The rows are
 chosen to reach each rule: two revisions of one event, every magnitude and

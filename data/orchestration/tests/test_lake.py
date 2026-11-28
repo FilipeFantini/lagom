@@ -15,6 +15,7 @@ from lagom_orchestration.lake import (
     maintenance_statements,
     reader_grant_statements,
     retain_and_compact,
+    table_has_rows,
 )
 
 
@@ -416,3 +417,31 @@ def test_the_nightly_maintenance_still_compacts_when_no_forecast_table_exists_ye
     assert retain_and_compact(connection, 7, NOW) is None
     assert connection.execute("SELECT count(*) FROM lake.main.t").fetchone() == (1,)
     connection.close()
+
+
+def test_a_table_has_rows_only_once_something_is_in_it(local_lake) -> None:  # type: ignore[no-untyped-def]
+    connection = attach_lake()
+    assert not table_has_rows(connection, "bronze", "open_meteo_air_quality")  # no schema
+    connection.execute("CREATE SCHEMA lake.bronze")
+    assert not table_has_rows(connection, "bronze", "open_meteo_air_quality")  # no table
+    connection.execute("CREATE TABLE lake.bronze.open_meteo_air_quality (city_id VARCHAR)")
+    assert not table_has_rows(connection, "bronze", "open_meteo_air_quality")  # no row
+    connection.execute("INSERT INTO lake.bronze.open_meteo_air_quality VALUES ('delhi')")
+    assert table_has_rows(connection, "bronze", "open_meteo_air_quality")
+    connection.close()
+
+
+def test_the_asset_asks_the_lake_it_writes_to_whether_air_quality_has_rows(  # type: ignore[no-untyped-def]
+    local_lake,
+) -> None:
+    """The real lookup, on a DuckLake on disk, with the pipeline's own table name."""
+    from data.sources.open_meteo import assets
+
+    attach_lake().close()  # the catalog of an environment exists long before its first load
+    assert assets._air_quality_loaded() is False
+    connection = attach_lake()
+    connection.execute("CREATE SCHEMA lake.bronze")
+    connection.execute("CREATE TABLE lake.bronze.open_meteo_air_quality (city_id VARCHAR)")
+    connection.execute("INSERT INTO lake.bronze.open_meteo_air_quality VALUES ('delhi')")
+    connection.close()
+    assert assets._air_quality_loaded() is True
