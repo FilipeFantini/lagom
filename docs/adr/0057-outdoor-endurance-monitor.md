@@ -10,6 +10,13 @@
   decision 2 (every page is drawn by `dct render`), for this project's
   interactive pages only (decision 8 below). The earthquakes boards and this
   project's static boards stay on `dct render`.
+  [ADR-0056](0056-the-data-console.md), decision 3, and the publication rule
+  of [ADR-0044](0044-per-job-credentials-and-the-dashboards-publishing-path.md)
+  (a publication lists and deletes only `.html` keys under its prefix), for
+  the stlite pages' own prefix (decision 8).
+- **Revisits:** the outcome of [ADR-0043](0043-the-dashboards-filter-in-the-browser.md)
+  (rejected: no in-page filters), for this project's interactive pages only.
+  The rejection stands for the earthquakes boards.
 
 ## Context and problem
 
@@ -53,8 +60,11 @@ training.
   [ADR-0046](0046-memory-for-streaming-staging-on-demand-and-one-run-slot.md)
   left to be deleted by hand.
 - The operator prefers coverage and history over refresh frequency.
-- Every recommendation is reproducible: the data version, the fitted model
-  and the rule set it came from are recorded with it.
+- Every recommendation is reproducible: the input values, the fitted model
+  and the rule set it came from are recorded with it. DuckLake snapshots
+  older than seven days are expired by `lake_maintenance`
+  ([data.md](../data.md#orchestration--dagster-jobs)), so a snapshot id cannot
+  be the only record of the data a fit or a recommendation used.
 - Methodological agreement, meteorological accuracy and physiological
   validity are reported apart. Agreement with model B is never presented as
   proof of safety or performance.
@@ -129,8 +139,9 @@ forecasts as known at the time", at 3–7 GB a year in prod alone. Previous Runs
 already keeps, at the source, what was forecast one to seven days ahead, so
 only the recent forecasts and the recommendations need to be ours.
 
-**Hourly refresh.** Fits about 135 cities in the quota. Two-hourly fits 200
-with room; the operator prefers coverage.
+**Hourly refresh.** Planning to 70 % of the quota (decision 3's arithmetic),
+hourly fits about 130 cities and two-hourly about 245; the operator prefers
+coverage, so two-hourly with about 200.
 
 **PCA on the whole matrix.** Fits only when scaled in place by our own code,
 at two thirds of the limit before Dagster and dbt are counted. `IncrementalPCA`
@@ -155,10 +166,12 @@ access channel, memory on the node, and an attack surface. stlite gives the
 same interaction from a static page. It stays the fallback if stlite fails its
 requirements.
 
-**A static page filtering with Vega-Lite** ([ADR-0043](0043-the-dashboards-filter-in-the-browser.md)).
-About 300 KB rather than 30 MiB, but the page code and its gate are ours to
-write, and the planner and the labs need Python (PCA and the rules) in the
-page.
+**A static page filtering with Vega-Lite** ([ADR-0043](0043-the-dashboards-filter-in-the-browser.md),
+rejected for the earthquakes boards, whose tooltips were enough). About
+300 KB rather than 30 MiB, but the page code and its gate are ours to write,
+and the planner and the labs need Python (PCA and the rules) in the page.
+These pages are interactive by purpose, which is why decision 8 revisits that
+outcome for this project.
 
 ## Decision
 
@@ -172,11 +185,26 @@ page.
    chosen for variety of climate (Köppen), altitude, hemisphere and air
    quality; a city lacking a variable (pollen outside Europe) keeps it null,
    and the pages say so.
-3. **Cadence inside the quota.** Prod: about 200 cities, weather every two
-   hours, air quality twice a day (CAMS updates every 12 hours), previous runs
-   and ERA5 once a day. About 5,300 weighted calls a day, under 55 % of the
-   quota. Staging: three to five contrasting cities, so prod keeps the quota.
-   The backfill is spread over days, below the daily limit.
+3. **Cadence inside the quota, planned to 70 % of it.** Prod: about 200
+   cities, weather every two hours, air quality twice a day (CAMS updates
+   every 12 hours), previous runs and ERA5 once a week, seven days per request.
+   Staging: three to five contrasting cities, so prod keeps the quota. The
+   arithmetic, by Open-Meteo's weighting (variables ÷ 10, at least 1, for up
+   to two weeks of one location):
+
+   | Request, per city | Variables | Weight | Calls a day, 200 cities |
+   |---|---|---|---|
+   | Weather forecast, 12 a day | 17 | 2.0 (rounded up) | 4,800 |
+   | Air quality, 2 a day | 16 | 1.6 | 640 |
+   | Previous runs, weekly: 5 core variables × day 0 to 7 | 40 | 4.0 | 114 |
+   | ERA5, weekly | 16 | 1.6 | 46 |
+   | Staging, 5 cities, the same cadence | | | about 140 |
+   | **Total** | | | **about 5,740, 57 % of 10,000** |
+
+   A city costs about 28 calls a day, so 70 % of the quota holds about 245.
+   The backfill is spread over days below the daily limit, and the first runs
+   measure the real weights, which the pages Open-Meteo publishes give only by
+   example.
 4. **Retention by purpose.** The forecasts as fetched stay 30 days in prod and
    7 in staging, then are deleted by maintenance. The recommendations, with
    the forecast values each was made from, are kept. Forecast reliability
@@ -193,9 +221,11 @@ page.
    variance.
 6. **PCA fitted incrementally, frozen, and promoted by a gate.** A Dagster
    asset fits `IncrementalPCA` one city at a time on a training window and
-   writes the fit as tables: `fit_id`, window, variables, scaling, components,
-   explained variance, the DuckLake snapshot it read, the image's commit, and
-   `rule_version`. A refit is a *candidate* and becomes *active* only if it
+   writes the fit as tables: `fit_id`, the window's bounds, variables,
+   scaling, components, explained variance, the image's commit, and
+   `rule_version`. The window's bounds over the history tables, which keep
+   every hour, are what reproduces a fit; the DuckLake snapshot id is recorded
+   too, but is readable only until maintenance expires it after seven days. A refit is a *candidate* and becomes *active* only if it
    meets agreement and reconstruction-error limits on a later holdout window.
    New observations are projected into the active fit; drift is a gold metric
    that can raise a candidate. Every recommendation names the `fit_id` and
@@ -213,13 +243,21 @@ page.
    with their types, reading Parquet files the pipeline exports from gold. The
    Global Endurance Atlas and the Data Observatory are `dct render` boards. The
    operator accepts a first visit of about 30 MiB and 10–30 s; the page says
-   it is loading. Lineage is kept: each stlite page is a dbt exposure of type
-   `application` on the gold models it reads, under the existing metadata
-   contract, and the export is a Dagster asset downstream of gold. Before the
-   first stlite page is published, CI's browser check must observe the page
-   until Python has loaded and fail on any request to another origin, and a
-   check must compare the exported files with gold, as `check_boards.py` does
-   for the boards.
+   it is loading. Lineage is kept by declaring each stlite page as a dbt
+   exposure of type `application` on the gold models it reads, and by making
+   the export a Dagster asset downstream of gold. Before the first stlite page
+   is published, four things must exist, none of which does today:
+   - **the metadata contract extended** to require an exposure for every
+     stlite page, with its url and owner, depending on exactly the models the
+     page's export reads (today it walks only the `dct` boards);
+   - **CI's browser check** observing the page until Python has loaded, and
+     failing on any request to another origin;
+   - **a check comparing the exported files with gold,** as `check_boards.py`
+     does for the boards;
+   - **a publishing path for many files:** one prefix per page in the
+     dashboards bucket, every file uploaded with its content type, and stale
+     files of any extension deleted under that prefix only, which amends the
+     `.html`-only rule of ADR-0044 and ADR-0056 for these prefixes.
 9. **Observed data where it adds evidence** (phase 4). ERA5 and CAMS are
    models, so "observed versus modelled" needs observations: OpenAQ (stations,
    a free key the operator seals) and NOAA's Integrated Surface Database
@@ -250,9 +288,10 @@ interactive pages add no server and no access channel.
   1.
 - **stlite pages are heavy on a first visit,** and a second engine renders
   pages beside `dct`. Its pinned versions are ours to upgrade.
-- **The browser check must be extended,** and CI runs it from
-  `.github/workflows/`, a guarded path, so the change needs the operator's
-  approval.
+- **Four gates and paths to build before the first stlite page** (decision 8):
+  the contract extension, the browser check, the export check and the
+  many-file publication. CI runs the browser check from `.github/workflows/`,
+  a guarded path, so that change needs the operator's approval.
 - **Forecasts older than 30 days are not ours to replay;** Previous Runs is
   the record of forecasts by lead time, at daily rather than two-hourly
   issuance.
