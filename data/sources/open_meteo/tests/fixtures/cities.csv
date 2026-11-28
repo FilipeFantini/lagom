@@ -1,0 +1,3 @@
+city_id,name,country_code,continent,latitude,longitude,elevation_m,timezone,population,in_staging,selection_note
+delhi,Delhi,IN,Asia,28.65195,77.23149,227,Asia/Kolkata,11034555,true,"polluted subtropical megacity, monsoon climate"
+madrid,Madrid,ES,Europe,40.4165,-3.70256,665,Europe/Madrid,3255944,false,"about 650 m plateau, hot dry summers, pollen"

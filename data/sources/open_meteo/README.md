@@ -1,0 +1,330 @@
+# open_meteo — weather and air quality
+
+Extraction and load of hourly weather and air quality for about 200 cities into
+the `bronze` schema. The source of the Outdoor Endurance Monitor
+([ADR-0057](../../../docs/adr/0057-outdoor-endurance-monitor.md)), phase 1. This
+directory holds the ingestion code and the city list; the Dagster assets, the
+dbt models and the schedules arrive in the next parts of the phase, so nothing
+runs it on a timer yet.
+
+| | |
+|---|---|
+| **Source** | Four free Open-Meteo APIs, no key: Forecast (`api.open-meteo.com`), Air Quality (`air-quality-api.open-meteo.com`), Previous Runs (`previous-runs-api.open-meteo.com`) and Historical Weather, which serves ERA5 (`archive-api.open-meteo.com`). The cities' coordinates come from Open-Meteo's Geocoding API once, and are committed. |
+| **Destination** | dlt `ducklake` destination in staging and prod, dataset `bronze`, tables `open_meteo_*`. The command line takes the destination as a required argument, as USGS's does |
+| **Freshness** | Set with the dbt models, in the next part of the phase |
+| **Volume** | one forecast run is about 34,000 rows (203 cities × 168 hours); history is about 0.4–0.5 GB for 200 cities over three years ([ADR-0057](../../../docs/adr/0057-outdoor-endurance-monitor.md), the spike) |
+
+## The resources
+
+One dlt source, `open_meteo`, with two resources: `cities`, and `open_meteo`,
+which writes to four tables. Everything about the source lives in
+[`ingestion/source.yaml`](ingestion/source.yaml): URLs, variables, windows, the
+quota pacing and the retry. The Python contains none of them.
+
+| Table | API | Variables | Key | Write disposition |
+|---|---|---|---|---|
+| `open_meteo_cities` | the city list | 11 columns of [`cities.csv`](cities.csv) | `city_id` | `replace` |
+| `open_meteo_forecast` | Forecast, 7 days, hourly | 17 weather variables | `(city_id, valid_at, issued_at)` | `merge` |
+| `open_meteo_air_quality` | Air Quality, 5 days, hourly | 16: PM10, PM2.5, CO, NO₂, SO₂, ozone, dust, UV, US and European AQI, six pollens | `(city_id, valid_at)` | `merge`, latest wins |
+| `open_meteo_previous_runs` | Previous Runs, by window | the 17 weather variables at day 0, and 5 of them at 1 to 7 days earlier | `(city_id, valid_at, lead_day)` | `merge` |
+| `open_meteo_era5` | Historical Weather (ERA5), by window | 16 weather variables: no UV index | `(city_id, valid_at)` | `merge` |
+
+The 17 weather variables are `temperature_2m`, `relative_humidity_2m`,
+`dew_point_2m`, `surface_pressure`, `precipitation`, `cloud_cover`,
+`wind_speed_10m`, `wind_direction_10m`, `wind_gusts_10m`, `shortwave_radiation`,
+`direct_radiation`, `diffuse_radiation`, `uv_index`, `is_day`,
+`wet_bulb_temperature_2m`, `vapour_pressure_deficit` and `sunshine_duration`.
+The five that come at earlier leads are temperature, relative humidity,
+precipitation, wind speed and wind gusts.
+
+**Time is UTC.** Every request sends `timezone=GMT`, and a response whose
+`utc_offset_seconds` is not 0 is rejected, so `valid_at` is always an instant in
+UTC, stored as `TIMESTAMP WITH TIME ZONE`. Every measure is `DOUBLE`, `is_day`
+(0 or 1) and the AQIs included, so a value that arrives as `1` today and `1.5`
+tomorrow cannot change a column's type.
+
+**Forecasts are kept as issued.** `forecast` has `issued_at`, the run's time
+floored to the hour in UTC, in its key: each hourly run adds the rows of a new
+issue, and a rerun in the same hour merges onto the same rows. Retention (30
+days in prod, 7 in staging) is the next part's job. `air_quality` has no issue
+in its key: the newest forecast replaces the older one for the same hour, and
+`fetched_at` says when.
+
+**`previous_runs` is long.** One row per city, hour and `lead_day` 0 to 7. Day 0
+is the model's own value for that hour, with all 17 variables, and is the
+project's history. Leads 1 to 7 are what the forecast issued that many days
+earlier said, with the five core variables; the other twelve columns are null on
+those rows. Open-Meteo keeps these runs complete from 2024-01-19.
+
+**Schema contract.** Each table declares every column and its type, and
+`schema_contract` freezes data types and columns: a new column or a changed type
+fails the run instead of evolving the table. The rows are built from the
+declared names, so what protects against a surprise in the API is the response
+check below.
+
+## The call budget
+
+Open-Meteo's free tier allows fewer than 600 weighted calls a minute, 5,000 an
+hour and 10,000 a day ([terms](https://open-meteo.com/en/terms)). The pricing
+page also lists 300,000 a month, which ADR-0057 does not mention. The limit is
+per IP address, so staging and prod share one quota.
+
+A request counts as `max(1, variables / 10) × max(1, days / 14)` calls
+(`weighted_calls` in `pipeline.py`). That formula is inferred, not published: the
+pricing page gives only examples, 2 weeks of 15 variables as 1.5 calls and 4
+weeks as 3.0. The formula reproduces both, which requires the 4-week example to
+have 15 variables as well; the page does not say. The first runs compare it with
+the quota's real fall, as the ADR plans.
+
+| Request, per city | Variables | Weight | Calls a day, 200 cities |
+|---|---|---|---|
+| Weather forecast, 12 a day | 17 | 1.7 by the formula, planned at 2.0 | 4,800 planned |
+| Air quality, 2 a day | 16 | 1.6 | 640 |
+| Previous runs, weekly, 7 days | 17 + 5 × 7 = 52 | 5.2 | 149 |
+| ERA5, weekly, 7 days | 16 | 1.6 | 46 |
+| Staging, 5 cities, the same cadence | | | about 140 |
+| **Total** | | | **about 5,775, 58 % of 10,000** |
+
+The ADR's first table costed the weekly previous-runs request at 40 variables,
+114 a day; the 17 day-0 variables make it 52 and 149 (amendment of 2026-11-28).
+By the formula the forecast weighs 1.7, which would bring the total to about
+5,040.
+
+**The monthly limit.** At 5,775 a day, a month is about 173,000 calls, 58 % of
+300,000. The backfill is not free: from 2024-02-01 it is 74 requests of 14 days
+for each city and resource, and 8.4 calls per city per chunk (5.2 + 1.6 + 1.6),
+so **about 126,000 weighted calls for 203 cities** (78,000 of them previous runs,
+24,000 each air quality and ERA5). That fits the free tier only if spread over
+more than a month beside the live runs. The staging backfill, 5 cities, is about
+3,100.
+
+**Pacing.** `Pacer` spaces the requests so that their weight stays at or below
+300 a minute, half the limit: a request of weight w books `w × 0.2` s before the
+next one. A full forecast run of 200 cities (340 calls) takes about 70 s. The
+clock and the sleep are injected, so no test waits.
+
+**The total of each run is logged**, `open_meteo live run: 4 requests, 6.6
+weighted calls`, and printed by the command line. Retries are not counted: a
+request counts once, by its weight.
+
+## Failing loudly
+
+- **Retry, and what happens when it is spent.** The HTTP calls go through dlt's
+  `dlt.sources.helpers.requests.Client` (dlt 1.31.0, which uses `tenacity`; the
+  `rest_api` source USGS uses is the same client). It retries a response with
+  status **429 or any 5xx**, and a **connection error, a timeout or a truncated
+  body**, for `max_attempts` attempts **in all**, waiting `backoff × 2^(n−1)`
+  seconds before retry n, never more than `max_retry_delay`; a `Retry-After`
+  header (seconds or a date) replaces the computed wait, within the same cap. Any
+  other status (400, 403, 404) is not retried. When the attempts are spent the
+  last response is raised as an HTTP error. This pipeline sets 4 attempts, a
+  backoff of 10 s and a cap of 60 s: waits of 10, 20 and 40 s, 70 s in all, enough
+  to outlast a spent per-minute limit and short of a spent day. The error is then
+  `OpenMeteoError`, which names the endpoint and the city and carries the API's
+  own `reason`, which says which limit is spent:
+  `forecast (https://api.open-meteo.com/v1/forecast) for city 'delhi': HTTP 429
+  after 4 attempts: Daily API request limit exceeded. Please try again
+  tomorrow.` Nothing catches it: the run fails. dlt's defaults (5 attempts, 1 s,
+  300 s) would sit for minutes on a spent day.
+- **A response is checked before a row is built.** It is rejected, naming the
+  endpoint and the city, when: the body is an error; `utc_offset_seconds` is not
+  0; the hourly variables are not exactly those requested; an array differs in
+  length from `time`; the hours are not consecutive, not the number asked for, or
+  do not start where the request did; a value is not a number or null; the
+  variable named `required_variable` in the YAML (temperature or PM2.5) is null
+  for the whole window; or a live forecast does not start today in UTC. There is
+  no coercion and no default.
+- **Nulls stay nulls.** Pollen is null outside Europe, a forecast lead can be
+  null; they load as null and the models decide.
+- **A history that cannot be continued fails.** See below.
+- **A failure never half-loads a batch,** and keeps the batches before it.
+
+## History: the backfill and the weekly runs
+
+`previous_runs`, `air_quality` and `era5` have a past. One mechanism loads it,
+for the backfill from 2024-02-01 and for the weekly runs alike. Only the budget
+differs.
+
+**What a run asks for.** For each (resource, city) dlt's state holds `through`,
+the first day not loaded yet, and the day the history started, `since`. A run
+asks for the days from `through` up to the last day the API has settled:
+yesterday, or for ERA5 5 days behind today (its documented delay; a request for
+that day returned complete data on 2026-11-28). Requests span at most 14 days
+(`chunk_days`); a longer one weighs more. They are made in time order: a chunk
+for every resource and city before the next chunk, so the lake holds the same
+days of every resource whenever a run stops.
+
+**The budget.** `--max-weighted-calls` is the most this invocation may spend. The
+run stops before the first request that would pass it, prints what remains and
+exits normally; the next invocation continues from the state. Work is committed in
+batches of `batch_weighted_calls` (500), each its own pipeline run, so a failure
+(a spent quota, an outage) keeps everything before the failing batch, and the
+rerun starts there.
+
+**Idempotent.** Loading a day twice merges onto the same key. A finished window
+makes no request at all: the second invocation reports 0 requests and loads
+nothing new.
+
+**State.** dlt keeps it in its pipeline state, which it saves to the destination
+with each load (`_dlt_pipeline_state`), so a Dagster run Pod, which starts with no
+disk, restores it from DuckLake, and it can be read with SQL. A different
+`--since` from the one a history started with fails with `HistoryStateError`:
+moving the start would leave a gap or load a day twice. Starting again from
+another day is a decision, not a flag: the state is reset by hand.
+
+**Replay limits.** Open-Meteo holds these forecasts and analyses, and is the
+only record of them; this pipeline cannot replay a forecast it did not fetch.
+
+| Data | From |
+|---|---|
+| Previous Runs, leads 1 to 7 | 2024-01-19 (a gap from 2023-12-30) |
+| Air quality | 2022-08-04 outside Europe, 2013 in Europe |
+| ERA5 | 1940, with a 5-day delay |
+
+ERA5's newest days are preliminary (ERA5T) and may be revised when the final
+reanalysis replaces them. The pipeline loads a day once, 5 days after it, and does
+not fetch it again.
+
+## Running it
+
+By hand, everything runs from the repository root, because dlt reads `.dlt/` from
+the working directory. In staging and prod Dagster will run it, with the
+destination from dlt's environment variables
+([USGS README](../usgs/README.md#running-it) explains both).
+
+```sh
+uv run --project data/sources/open_meteo python data/sources/open_meteo/ingestion/pipeline.py --help
+```
+
+`--destination` and `--cities` have no default, so a run never writes somewhere,
+or for a number of cities, nobody chose. `--cities staging` selects the five
+`in_staging` cities; `all` the whole list.
+
+dlt sends anonymous usage telemetry unless `RUNTIME__DLTHUB_TELEMETRY=false` is
+set. The tests set it; set it wherever the pipeline runs.
+
+**The newest forecasts**, for the five staging cities, into a local DuckDB file
+named `open_meteo.duckdb` in the current directory (git-ignored):
+
+```sh
+uv run --project data/sources/open_meteo python data/sources/open_meteo/ingestion/pipeline.py \
+  live --destination duckdb --cities staging
+```
+
+**History**, 500 weighted calls at most; run it again to continue. With the five
+staging cities, all of it is about 3,100 calls:
+
+```sh
+uv run --project data/sources/open_meteo python data/sources/open_meteo/ingestion/pipeline.py \
+  history --destination duckdb --cities staging --max-weighted-calls 500
+```
+
+It prints the rows handed to dlt for each table, the weighted calls spent, and
+`remaining: N requests, W weighted calls; run again to continue`. `--resources`
+picks some of the resources, `--until` stops earlier than the API has settled, and
+`--since` is the first day of the history (default `history.since`, 2024-02-01).
+
+**Try DuckLake locally**, as in the [USGS README](../usgs/README.md#running-it):
+the same command with `--destination ducklake` from `data/orchestration`'s
+environment, and the catalog and files in a temporary directory.
+
+## The city list
+
+[`cities.csv`](cities.csv) has 203 rows, the seed of the project. Columns:
+`city_id` (a stable lowercase slug), `name`, `country_code`, `continent`,
+`latitude`, `longitude`, `elevation_m`, `timezone`, `population`, `in_staging`
+and `selection_note` (why the city is in the list). There is no climate column:
+the climate regimes are what the project finds in the data, not what it assumes.
+
+**The criterion** is variety, for a broad analysis: 6 continents (58 cities in
+Asia, 39 in Europe, 34 in Africa, 32 in North America, 26 in South America, 14 in
+Oceania; Antarctica has no city), 114 countries; 50 cities in the southern
+hemisphere, latitudes from 54.8° S to 78.2° N, 26 within 10° of the equator and 10
+beyond 60° N; 49 at sea level (under 20 m) and 17 above 2,000 m, up to La Paz at
+3,782 m; coastal and continental, humid and arid; and air quality from the
+heavily polluted (Delhi, Lahore, Dhaka, Kathmandu, Ulaanbaatar, Mexico City,
+Tehran) to the very clean (Reykjavik, Hobart, Perth, Auckland, Honolulu).
+Istanbul, Baku, Tbilisi and Nicosia are left out because their continent is a
+matter of convention; Honolulu is assigned to Oceania.
+
+**How it was built.** The names were chosen first, by hand, for those criteria.
+Each was then resolved with Open-Meteo's
+[Geocoding API](https://open-meteo.com/en/docs/geocoding-api), one request per
+city, at least a second apart, filtered by country so that a homonym is not
+taken, taking the populated place with the largest population among the results
+named like the query. 205 requests in all. The coordinates, elevation, time zone
+and population are the geocoder's, which are
+[GeoNames](https://www.geonames.org/)' (CC BY 4.0). Four cities needed a decision:
+
+- Sankt Moritz resolves to a hamlet with an elevation of 2,270 m; St. Moritz,
+  the town, is 1,845 m and is the one in the list.
+- Tromsø, Punta Arenas and Suva have no GeoNames elevation (-9999); their 14, 12
+  and 7 m come from Open-Meteo's Elevation API.
+- Marrakech and Tamanrasset were not found under those spellings and were
+  resolved as Marrakesh and Tamanghasset.
+
+The script and the raw responses are not in the repository; the CSV is the
+artefact, and a test checks that it stays varied.
+
+**The staging subset** is five strongly contrasting cities: Delhi (polluted
+subtropical megacity), La Paz (3,782 m, southern hemisphere), Singapore
+(equatorial, humid), Madrid (Mediterranean plateau, pollen) and Fairbanks
+(subarctic, continental, the coldest). Staging holds only these so that prod
+keeps the quota.
+
+## Tests
+
+```sh
+uv run --project data/sources/open_meteo pytest data/sources/open_meteo
+```
+
+The tests load recorded JSON through the real dlt pipeline into a DuckDB file in
+a temporary directory, with HTTP answered by `requests-mock`. No test can reach
+the live API: an unregistered URL raises. `now` is passed in, and so are the
+pacer's clock and sleep. The fixtures in `tests/fixtures/` were recorded from the
+four APIs on 2026-11-28 for Delhi and Madrid, and cut to 48 or 96 hours
+(`tests/conftest.py` says how). They cover each resource's parsing and keys; a
+rerun in the same hour and in the next; `issued_at` flooring; the staging subset;
+the weights, including the published examples; the budget's stop and resume; the
+batches, and a failure between them; a response that is not in UTC, ragged, with
+a missing, extra, null or non-numeric value; and the retry, its exhaustion for a
+429, a 5xx and a timeout, and a 400 that is not retried. A test of the committed
+city list asserts its variety.
+
+Checks as CI runs them:
+
+```sh
+uv run --project data/sources/open_meteo --locked ruff format --check data/sources/open_meteo
+uv run --project data/sources/open_meteo --locked ruff check data/sources/open_meteo
+uv run --project data/sources/open_meteo --locked mypy --config-file data/sources/open_meteo/pyproject.toml data/sources/open_meteo
+uv run --project data/sources/open_meteo --locked pytest data/sources/open_meteo
+```
+
+## Attribution
+
+Weather data by [Open-Meteo.com](https://open-meteo.com/), CC BY 4.0
+([licence](https://open-meteo.com/en/license)). Air quality is
+[CAMS](https://atmosphere.copernicus.eu/) data, Copernicus Atmosphere Monitoring
+Service information, modified by Open-Meteo. Place names, coordinates, elevations
+and populations are from [GeoNames](https://www.geonames.org/), CC BY 4.0, through
+Open-Meteo's geocoding. The free tier is for non-commercial use; a change of terms
+or of the quota stops ingestion, loudly. The pages that show the data must carry
+these credits.
+
+## Known limits
+
+- **Pollen is European only.** Outside the CAMS European domain the pollen columns
+  are null; in Madrid they are zero out of season.
+- **ERA5 has no UV index.** Its table has no such column.
+- **Air quality is about 45 km outside Europe** (the global CAMS model; Europe is
+  11 km), and the two domains are not coupled, so a city near the boundary can
+  jump. Its horizon is 5 days.
+- **Each API snaps a city to its own grid cell,** with its own elevation, so
+  temperature can differ between Forecast and ERA5 for the same city. The cell is
+  not recorded in bronze.
+- **The weight formula is inferred,** and the monthly quota is not in the ADR
+  (above).
+- **A quota spent mid-run fails the run,** after the batches already committed;
+  nothing waits for tomorrow.
+- **Forecasts older than the retention are not ours to replay;** Previous Runs is
+  the record by lead time, one issue a day.

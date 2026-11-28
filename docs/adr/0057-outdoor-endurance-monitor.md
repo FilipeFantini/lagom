@@ -18,6 +18,18 @@
   (rejected: no in-page filters), for this project's interactive pages only.
   The rejection stands for the earthquakes boards.
 
+**2026-11-28 amendment.** Decision 3's table costs the weekly previous-runs
+request at 40 variables (weight 4.0, 114 calls a day). The request asks for the
+17 weather variables at day 0 and 5 core variables at leads 1 to 7: 17 + 35 =
+52 variables, weight 5.2, about 149 calls a day, and the total becomes about
+5,775 a day, 58 % of 10,000. The table in decision 3 is left as accepted;
+the [source README](../../data/sources/open_meteo/README.md#the-call-budget)
+carries the corrected one. Open-Meteo's pricing page also caps the free tier
+at 300,000 calls a month, which this record's requirements omitted: the
+steady load is about 173,000 a month, so the backfill from 2024-02-01 (about
+126,000 weighted calls for 203 cities) runs under a daily budget over more
+than a month, beside the live runs.
+
 ## Context and problem
 
 Lagom runs one data project, USGS earthquakes. The operator wants a second

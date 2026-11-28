@@ -22,3 +22,8 @@ First source: [`usgs`](usgs/) (earthquakes), in M2. Its `assets/` arrived
 with Dagster in M3 and are loaded by the platform's code location
 ([`data/orchestration/`](../orchestration/README.md)), which also
 type-checks them, since they import Dagster.
+
+Second source: [`open_meteo`](open_meteo/) (weather and air quality for about
+200 cities, [ADR-0057](../../docs/adr/0057-outdoor-endurance-monitor.md)). Its
+ingestion and city list are in place; its assets and models come in the next
+parts of that phase.

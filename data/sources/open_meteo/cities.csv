@@ -1,0 +1,204 @@
+city_id,name,country_code,continent,latitude,longitude,elevation_m,timezone,population,in_staging,selection_note
+delhi,Delhi,IN,Asia,28.65195,77.23149,227,Asia/Kolkata,11034555,true,"polluted subtropical megacity, monsoon climate"
+mumbai,Mumbai,IN,Asia,19.07283,72.88261,8,Asia/Kolkata,12691836,false,coastal megacity with a strong monsoon
+kolkata,Kolkata,IN,Asia,22.56263,88.36304,11,Asia/Kolkata,4631392,false,"humid delta megacity, winter haze"
+bengaluru,Bengaluru,IN,Asia,12.97194,77.59369,920,Asia/Kolkata,8495492,false,"plateau city near 900 m, mild all year"
+chennai,Chennai,IN,Asia,13.08784,80.27847,14,Asia/Kolkata,4681087,false,"hot humid coast, cyclone season"
+leh,Leh,IN,Asia,34.16504,77.58402,3502,Asia/Kolkata,37475,false,"Himalayan cold desert above 3,000 m"
+srinagar,Srinagar,IN,Asia,34.08565,74.80555,1589,Asia/Kolkata,1206419,false,"Himalayan valley near 1,600 m, cold winters"
+dhaka,Dhaka,BD,Asia,23.7104,90.40744,23,Asia/Dhaka,10356500,false,delta megacity among the most polluted
+karachi,Karachi,PK,Asia,24.8608,67.0104,8,Asia/Karachi,11624219,false,"hot arid coast, megacity"
+lahore,Lahore,PK,Asia,31.558,74.35071,216,Asia/Karachi,13004135,false,continental plain with severe winter smog
+kathmandu,Kathmandu,NP,Asia,27.70169,85.3206,1317,Asia/Kathmandu,1442271,false,"Himalayan valley at 1,300 m trapping smog"
+colombo,Colombo,LK,Asia,6.93548,79.84868,7,Asia/Colombo,648034,false,"equatorial coast, humid"
+thimphu,Thimphu,BT,Asia,27.46609,89.64191,2320,Asia/Thimphu,98676,false,"Himalayan capital above 2,000 m, clean air"
+kabul,Kabul,AF,Asia,34.52813,69.17233,1798,Asia/Kabul,4434550,false,"1,800 m basin, cold winters, heavy winter pollution"
+male,Malé,MV,Asia,4.17521,73.50916,8,Indian/Maldives,103693,false,equatorial coral atoll at sea level
+beijing,Beijing,CN,Asia,39.9075,116.39723,49,Asia/Shanghai,18960744,false,"northern megacity, cold dry winters, haze"
+shanghai,Shanghai,CN,Asia,31.22222,121.45806,12,Asia/Shanghai,24874500,false,humid subtropical coast
+chengdu,Chengdu,CN,Asia,30.66667,104.06667,499,Asia/Shanghai,20937757,false,basin with stagnant air and low sun
+xi_an,Xi'an,CN,Asia,34.25833,108.92861,416,Asia/Shanghai,12952907,false,polluted continental basin
+guangzhou,Guangzhou,CN,Asia,23.11667,113.25,15,Asia/Shanghai,18676605,false,humid subtropical river delta
+hong_kong,Hong Kong,HK,Asia,22.27832,114.17469,60,Asia/Hong_Kong,7396076,false,"humid subtropical coast, dense city"
+harbin,Harbin,CN,Asia,45.75,126.65,140,Asia/Shanghai,10009854,false,severe continental winters
+urumqi,Ürümqi,CN,Asia,43.80096,87.60046,862,Asia/Urumqi,4054000,false,"arid interior, far from any ocean"
+lhasa,Lhasa,CN,Asia,29.65,91.1,3651,Asia/Shanghai,867900,false,"plateau at 3,600 m, intense UV"
+kunming,Kunming,CN,Asia,25.03889,102.71833,1895,Asia/Shanghai,5950578,false,"1,900 m plateau city, mild all year"
+tokyo,Tokyo,JP,Asia,35.6895,139.69171,44,Asia/Tokyo,9733276,false,"temperate megacity, humid summers"
+osaka,Osaka,JP,Asia,34.69379,135.50107,4,Asia/Tokyo,2753862,false,"humid summers, warm coastal plain"
+sapporo,Sapporo,JP,Asia,43.06667,141.35,26,Asia/Tokyo,1973832,false,"snowy northern island, cool summers"
+seoul,Seoul,KR,Asia,37.566,126.9784,38,Asia/Seoul,10349312,false,"continental monsoon, fine dust episodes"
+ulaanbaatar,Ulaanbaatar,MN,Asia,47.90771,106.88324,1284,Asia/Ulaanbaatar,844818,false,"coldest capital, 1,300 m, severe winter smog"
+taipei,Taipei,TW,Asia,25.05306,121.52639,5,Asia/Taipei,7871900,false,humid subtropical basin
+singapore,Singapore,SG,Asia,1.28967,103.85007,23,Asia/Singapore,5638700,true,"equatorial, constant heat and humidity"
+jakarta,Jakarta,ID,Asia,-6.21462,106.84513,16,Asia/Jakarta,8540121,false,"equatorial megacity, polluted"
+bangkok,Bangkok,TH,Asia,13.75398,100.50144,12,Asia/Bangkok,5104476,false,hot humid megacity
+chiang_mai,Chiang Mai,TH,Asia,18.79038,98.98468,313,Asia/Bangkok,127240,false,burning-season haze in a mountain valley
+hanoi,Hanoi,VN,Asia,21.0245,105.84117,10,Asia/Bangkok,8053663,false,"humid subtropical, winter pollution"
+ho_chi_minh_city,Ho Chi Minh City,VN,Asia,10.82302,106.62965,7,Asia/Ho_Chi_Minh,14002598,false,tropical monsoon megacity
+manila,Manila,PH,Asia,14.6042,120.9822,13,Asia/Manila,1600000,false,tropical megacity in the typhoon belt
+kuala_lumpur,Kuala Lumpur,MY,Asia,3.1412,101.68653,56,Asia/Kuala_Lumpur,1453975,false,"equatorial, seasonal transboundary haze"
+yangon,Yangon,MM,Asia,16.80528,96.15611,30,Asia/Yangon,4477638,false,tropical monsoon coast
+almaty,Almaty,KZ,Asia,43.25249,76.9115,783,Asia/Almaty,1977011,false,"mountain foothills near 800 m, winter smog"
+astana,Astana,KZ,Asia,51.1801,71.44598,358,Asia/Almaty,1544142,false,"steppe capital, extreme continental"
+tashkent,Tashkent,UZ,Asia,41.26465,69.21627,424,Asia/Tashkent,1978028,false,continental desert margin
+bishkek,Bishkek,KG,Asia,42.87,74.59,767,Asia/Bishkek,900000,false,800 m valley with winter smog
+ashgabat,Ashgabat,TM,Asia,37.95,58.38333,219,Asia/Ashgabat,1030063,false,"Karakum desert edge, very hot summers"
+dubai,Dubai,AE,Asia,25.07725,55.30927,24,Asia/Dubai,3790000,false,"hot arid coast, dust"
+muscat,Muscat,OM,Asia,23.58413,58.40778,14,Asia/Muscat,797000,false,hot humid coast beside mountains
+riyadh,Riyadh,SA,Asia,24.68773,46.72185,612,Asia/Riyadh,4205961,false,hot desert interior
+tehran,Tehran,IR,Asia,35.69439,51.42151,1178,Asia/Tehran,7153309,false,"1,200 m basin under the Alborz, heavy smog"
+baghdad,Baghdad,IQ,Asia,33.34058,44.40088,41,Asia/Baghdad,7216000,false,extreme summer heat and dust
+doha,Doha,QA,Asia,25.28545,51.53096,11,Asia/Qatar,344939,false,hot humid Gulf coast
+ankara,Ankara,TR,Asia,39.91987,32.85427,850,Europe/Istanbul,3517182,false,850 m steppe plateau
+yerevan,Yerevan,AM,Asia,40.17765,44.5126,1002,Asia/Yerevan,1144700,false,"1,000 m continental highland"
+sanaa,Sanaa,YE,Asia,15.35452,44.20646,2253,Asia/Aden,1937451,false,"arid highland above 2,000 m"
+yakutsk,Yakutsk,RU,Asia,62.03114,129.72289,126,Asia/Yakutsk,235600,false,coldest large city on Earth
+novosibirsk,Novosibirsk,RU,Asia,55.02259,82.93175,113,Asia/Novosibirsk,1612833,false,continental Siberia
+norilsk,Noril'sk,RU,Asia,69.3535,88.2027,76,Asia/Krasnoyarsk,140800,false,"industrial Arctic city, heavy emissions"
+vladivostok,Vladivostok,RU,Asia,43.10562,131.87354,40,Asia/Vladivostok,604901,false,cold Pacific coast
+madrid,Madrid,ES,Europe,40.4165,-3.70256,665,Europe/Madrid,3255944,true,"about 650 m plateau, hot dry summers, pollen"
+barcelona,Barcelona,ES,Europe,41.38879,2.15899,15,Europe/Madrid,1686208,false,Mediterranean coast
+seville,Seville,ES,Europe,37.38283,-5.97317,16,Europe/Madrid,686741,false,hottest large European city
+lisbon,Lisbon,PT,Europe,38.72509,-9.1498,68,Europe/Lisbon,517802,false,mild Atlantic-Mediterranean coast
+paris,Paris,FR,Europe,48.85341,2.3488,42,Europe/Paris,2138551,false,"temperate oceanic, ozone episodes"
+lyon,Lyon,FR,Europe,45.74906,4.84789,173,Europe/Paris,520774,false,"river valley, summer ozone"
+london,London,GB,Europe,51.50853,-0.12574,25,Europe/London,8961989,false,cool oceanic
+dublin,Dublin,IE,Europe,53.33306,-6.24889,17,Europe/Dublin,1024027,false,cool windy maritime
+amsterdam,Amsterdam,NL,Europe,52.37403,4.88969,13,Europe/Amsterdam,741636,false,"flat, windy, maritime"
+berlin,Berlin,DE,Europe,52.52437,13.41053,74,Europe/Berlin,3426354,false,temperate continental
+munich,Munich,DE,Europe,48.13743,11.57549,524,Europe/Berlin,1505005,false,"Alpine foreland, 520 m"
+zurich,Zurich,CH,Europe,47.36667,8.55,429,Europe/Zurich,415367,false,Swiss plateau
+davos,Davos,CH,Europe,46.80429,9.83723,1560,Europe/Zurich,10898,false,"Alpine valley at 1,560 m"
+sankt_moritz,St. Moritz,CH,Europe,46.49937,9.84327,1845,Europe/Zurich,4952,false,"1,800 m alpine resort used for altitude training"
+vienna,Vienna,AT,Europe,48.20849,16.37208,171,Europe/Vienna,1691468,false,central European continental
+rome,Rome,IT,Europe,41.89193,12.51133,20,Europe/Rome,2318895,false,"Mediterranean, summer ozone"
+milan,Milan,IT,Europe,45.46427,9.18951,122,Europe/Rome,1371498,false,"Po Valley, severe winter particulates"
+palermo,Palermo,IT,Europe,38.1166,13.3636,14,Europe/Rome,648260,false,"Mediterranean island, hot dry summers"
+athens,Athens,GR,Europe,37.98376,23.72784,70,Europe/Athens,664046,false,"hot Mediterranean, wildfire smoke"
+valletta,Valletta,MT,Europe,35.89968,14.5148,44,Europe/Malta,6794,false,small Mediterranean island
+warsaw,Warsaw,PL,Europe,52.22977,21.01178,113,Europe/Warsaw,1702139,false,temperate continental
+krakow,Krakow,PL,Europe,50.06143,19.93658,219,Europe/Warsaw,816614,false,among the worst winter particulates in the EU
+prague,Prague,CZ,Europe,50.08804,14.42076,202,Europe/Prague,1165581,false,central European basin
+budapest,Budapest,HU,Europe,47.49835,19.04045,104,Europe/Budapest,1741041,false,"Pannonian basin, hot summers"
+bucharest,Bucharest,RO,Europe,44.43225,26.10626,83,Europe/Bucharest,1877155,false,"continental, hot summers cold winters"
+sofia,Sofia,BG,Europe,42.69751,23.32415,562,Europe/Sofia,1152556,false,"550 m basin, winter pollution"
+belgrade,Belgrade,RS,Europe,44.80401,20.46513,120,Europe/Belgrade,1273651,false,"continental, river confluence"
+sarajevo,Sarajevo,BA,Europe,43.84864,18.35644,509,Europe/Sarajevo,696731,false,"valley inversions, winter smog"
+skopje,Skopje,MK,Europe,41.99646,21.43141,247,Europe/Skopje,474889,false,basin with heavy winter pollution
+kyiv,Kyiv,UA,Europe,50.45466,30.5238,187,Europe/Kyiv,2952301,false,"continental, cold winters"
+moscow,Moscow,RU,Europe,55.75204,37.61781,155,Europe/Moscow,10381222,false,cold continental megacity
+saint_petersburg,St Petersburg,RU,Europe,59.93863,30.31413,11,Europe/Moscow,5351935,false,"60 degrees north, white nights"
+tallinn,Tallinn,EE,Europe,59.43696,24.75353,12,Europe/Tallinn,394024,false,Baltic coast
+stockholm,Stockholm,SE,Europe,59.32938,18.06871,17,Europe/Stockholm,1515017,false,"59 degrees north, cold winters"
+oslo,Oslo,NO,Europe,59.91273,10.74609,26,Europe/Oslo,1082575,false,"fjord city, cold winters"
+helsinki,Helsinki,FI,Europe,60.16952,24.93545,26,Europe/Helsinki,658864,false,"Baltic coast, long winters"
+reykjavik,Reykjavik,IS,Europe,64.13548,-21.89541,37,Atlantic/Reykjavik,118918,false,"subpolar oceanic, very clean air"
+tromso,Tromsø,NO,Europe,69.6489,18.95508,14,Europe/Oslo,41915,false,"above the Arctic Circle, polar night"
+longyearbyen,Longyearbyen,SJ,Europe,78.22334,15.64689,1,Arctic/Longyearbyen,2368,false,"78 degrees north, Svalbard"
+cairo,Cairo,EG,Africa,30.06263,31.24967,23,Africa/Cairo,9606916,false,"hot desert megacity, dust and smog"
+lagos,Lagos,NG,Africa,6.45407,3.39467,11,Africa/Lagos,15388000,false,humid equatorial megacity
+kano,Kano,NG,Africa,12.00012,8.51672,484,Africa/Lagos,4910000,false,"Sahel edge, harmattan dust"
+accra,Accra,GH,Africa,5.55602,-0.1969,33,Africa/Accra,1963264,false,tropical coast
+abidjan,Abidjan,CI,Africa,5.35444,-4.00167,50,Africa/Abidjan,6321017,false,humid tropical lagoon city
+freetown,Freetown,SL,Africa,8.48714,-13.2356,38,Africa/Freetown,802639,false,one of the rainiest coasts
+bamako,Bamako,ML,Africa,12.60915,-7.97522,374,Africa/Bamako,4227569,false,"Sahel river city, extreme heat before the rains"
+dakar,Dakar,SN,Africa,14.6937,-17.44406,12,Africa/Dakar,2646503,false,"Atlantic Sahel coast, dust"
+ouagadougou,Ouagadougou,BF,Africa,12.36566,-1.53388,299,Africa/Ouagadougou,2415266,false,"Sahel interior, extreme heat"
+n_djamena,N'Djamena,TD,Africa,12.10672,15.0444,299,Africa/Ndjamena,1359526,false,"Sahel interior, dust and smoke"
+khartoum,Khartoum,SD,Africa,15.55177,32.53241,381,Africa/Khartoum,1974647,false,"extreme heat, dust storms"
+djibouti,Djibouti,DJ,Africa,11.58901,43.14503,6,Africa/Djibouti,626512,false,one of the hottest coastal cities
+addis_ababa,Addis Ababa,ET,Africa,9.02497,38.74689,2405,Africa/Addis_Ababa,3860000,false,"highland capital above 2,300 m"
+asmara,Asmara,ER,Africa,15.33805,38.93184,2334,Africa/Asmara,563930,false,"highland capital above 2,300 m"
+nairobi,Nairobi,KE,Africa,-1.28333,36.81667,1684,Africa/Nairobi,4397073,false,"1,700 m highland near the equator"
+iten,Iten,KE,Africa,0.67028,35.50806,2355,Africa/Nairobi,42000,false,"2,400 m, home of elite distance runners"
+kampala,Kampala,UG,Africa,0.31628,32.58219,1223,Africa/Kampala,1680600,false,"1,200 m hills, traffic and burning pollution"
+kigali,Kigali,RW,Africa,-1.94995,30.05885,1542,Africa/Kigali,1132686,false,"1,500 m hills"
+dar_es_salaam,Dar es Salaam,TZ,Africa,-6.82349,39.26951,24,Africa/Dar_es_Salaam,5383728,false,humid equatorial coast
+kinshasa,Kinshasa,CD,Africa,-4.32758,15.31357,281,Africa/Kinshasa,16000000,false,"equatorial megacity, burning pollution"
+luanda,Luanda,AO,Africa,-8.83682,13.23432,73,Africa/Luanda,2776168,false,arid tropical coast
+lusaka,Lusaka,ZM,Africa,-15.40669,28.28713,1277,Africa/Lusaka,2212301,false,"1,280 m savanna plateau"
+harare,Harare,ZW,Africa,-17.82772,31.05337,1494,Africa/Harare,1542813,false,"1,500 m plateau"
+johannesburg,Johannesburg,ZA,Africa,-26.20227,28.04363,1767,Africa/Johannesburg,9418183,false,"1,750 m highveld, dry winters"
+cape_town,Cape Town,ZA,Africa,-33.92584,18.42322,25,Africa/Johannesburg,4772846,false,"Mediterranean, winter rain"
+windhoek,Windhoek,NA,Africa,-22.55941,17.08323,1700,Africa/Windhoek,386219,false,"1,700 m, arid"
+maputo,Maputo,MZ,Africa,-25.96553,32.58322,70,Africa/Maputo,1254837,false,humid subtropical coast
+antananarivo,Antananarivo,MG,Africa,-18.91368,47.53613,1274,Indian/Antananarivo,1349501,false,"1,300 m highland capital"
+port_louis,Port Louis,MU,Africa,-20.16194,57.49889,3,Indian/Mauritius,155226,false,Indian Ocean island
+casablanca,Casablanca,MA,Africa,33.58831,-7.61138,27,Africa/Casablanca,3665954,false,"Atlantic coast, mild"
+marrakech,Marrakesh,MA,Africa,31.63416,-7.99994,457,Africa/Casablanca,995871,false,hot semi-arid plain under the Atlas
+algiers,Algiers,DZ,Africa,36.73225,3.08746,113,Africa/Algiers,2364230,false,Mediterranean coast
+tunis,Tunis,TN,Africa,36.81897,10.16579,23,Africa/Tunis,693210,false,"Mediterranean coast, hot sirocco days"
+tamanrasset,Tamanghasset,DZ,Africa,22.785,5.52278,1372,Africa/Algiers,81752,false,"central Sahara at 1,400 m"
+new_york_city,New York,US,North America,40.71427,-74.00597,10,America/New_York,8804190,false,humid continental coast
+los_angeles,Los Angeles,US,North America,34.05223,-118.24368,89,America/Los_Angeles,3820914,false,"smog basin, Mediterranean climate"
+chicago,Chicago,US,North America,41.85003,-87.65005,179,America/Chicago,2664452,false,"continental, windy"
+houston,Houston,US,North America,29.76328,-95.36327,12,America/Chicago,2314157,false,hot humid Gulf coast
+miami,Miami,US,North America,25.77427,-80.19366,2,America/New_York,487014,false,subtropical coast
+phoenix,Phoenix,US,North America,33.44838,-112.07404,331,America/Phoenix,1650070,false,hot desert
+albuquerque,Albuquerque,US,North America,35.08449,-106.65114,1511,America/Denver,564559,false,"1,500 m high desert"
+denver,Denver,US,North America,39.73915,-104.9847,1609,America/Denver,729019,false,"1,600 m, dry continental"
+flagstaff,Flagstaff,US,North America,35.19807,-111.65127,2104,America/Phoenix,70320,false,"2,100 m, altitude-training town"
+leadville,Leadville,US,North America,39.25082,-106.29252,3097,America/Denver,2644,false,"3,100 m mountain town, thin air"
+salt_lake_city,Salt Lake City,US,North America,40.76078,-111.89105,1299,America/Denver,215548,false,valley winter inversions
+seattle,Seattle,US,North America,47.60621,-122.33207,56,America/Los_Angeles,780995,false,"cool maritime, wildfire smoke in summer"
+san_francisco,San Francisco,US,North America,37.77493,-122.41942,16,America/Los_Angeles,827526,false,"cool summer fog, Mediterranean"
+anchorage,Anchorage,US,North America,61.21806,-149.90028,31,America/Anchorage,289600,false,subarctic coast
+fairbanks,Fairbanks,US,North America,64.83778,-147.71638,136,America/Anchorage,32325,true,"subarctic interior, extreme cold, winter pollution"
+vancouver,Vancouver,CA,North America,49.24966,-123.11934,70,America/Vancouver,662248,false,mild maritime
+toronto,Toronto,CA,North America,43.70643,-79.39864,161,America/Toronto,2794356,false,"continental, Great Lakes"
+montreal,Montreal,CA,North America,45.50884,-73.58781,216,America/Toronto,1762949,false,"cold snowy winters, humid summers"
+calgary,Calgary,CA,North America,51.05011,-114.08529,1048,America/Edmonton,1306784,false,"1,050 m foothills, dry"
+winnipeg,Winnipeg,CA,North America,49.8844,-97.14704,245,America/Winnipeg,749607,false,extreme continental
+yellowknife,Yellowknife,CA,North America,62.45411,-114.37248,252,America/Edmonton,20340,false,"62 degrees north, polar nights"
+iqaluit,Iqaluit,CA,North America,63.74697,-68.51727,14,America/Iqaluit,7429,false,"63 degrees north, Arctic tundra coast"
+mexico_city,Mexico City,MX,North America,19.42847,-99.12766,2240,America/Mexico_City,12294193,false,"2,240 m, ozone and particulates"
+guadalajara,Guadalajara,MX,North America,20.67738,-103.34749,1546,America/Mexico_City,1385629,false,"1,550 m, wet summers and dry springs"
+monterrey,Monterrey,MX,North America,25.68435,-100.31721,560,America/Monterrey,1135512,false,"industrial, hot semi-arid"
+merida,Mérida,MX,North America,20.967,-89.62318,10,America/Merida,1201000,false,hot humid Yucatan lowland
+havana,Havana,CU,North America,23.13302,-82.38304,41,America/Havana,2163824,false,tropical coast
+kingston,Kingston,JM,North America,17.99702,-76.79358,65,America/Jamaica,937700,false,tropical Caribbean coast
+san_juan,San Juan,PR,North America,18.46633,-66.10572,7,America/Puerto_Rico,418140,false,"tropical island, Saharan dust"
+guatemala_city,Guatemala City,GT,North America,14.64072,-90.51327,1508,America/Guatemala,994938,false,"1,500 m highland, volcanic ash"
+san_jose,San José,CR,North America,9.93388,-84.08489,1133,America/Costa_Rica,335007,false,"1,100 m central valley"
+panama_city,Panama City,PA,North America,8.9936,-79.51973,17,America/Panama,408168,false,humid tropical coast
+sao_paulo,São Paulo,BR,South America,-23.5475,-46.63611,769,America/Sao_Paulo,12400232,false,"760 m megacity, dry winters"
+rio_de_janeiro,Rio de Janeiro,BR,South America,-22.90642,-43.18223,12,America/Sao_Paulo,6747815,false,tropical coast
+salvador,Salvador,BR,South America,-12.97563,-38.49096,4,America/Bahia,2711840,false,tropical Atlantic coast
+brasilia,Brasília,BR,South America,-15.77972,-47.92972,1136,America/Sao_Paulo,2207718,false,"1,150 m savanna, dry-season fires"
+manaus,Manaus,BR,South America,-3.10194,-60.025,20,America/Manaus,2219580,false,"Amazon, burning-season smoke"
+fortaleza,Fortaleza,BR,South America,-3.71722,-38.54306,18,America/Fortaleza,2400000,false,"equatorial coast, steady trade winds"
+porto_alegre,Porto Alegre,BR,South America,-30.03283,-51.23019,46,America/Sao_Paulo,1488252,false,humid subtropical south
+buenos_aires,Buenos Aires,AR,South America,-34.61315,-58.37723,31,America/Argentina/Buenos_Aires,2891082,false,humid temperate plain
+mendoza,Mendoza,AR,South America,-32.88946,-68.84582,853,America/Argentina/Mendoza,114893,false,arid Andean foothills
+ushuaia,Ushuaia,AR,South America,-54.81084,-68.31591,6,America/Argentina/Ushuaia,56825,false,"southernmost city, 55 degrees south"
+santiago,Santiago,CL,South America,-33.45694,-70.64827,556,America/Santiago,4837295,false,winter smog in an Andean basin
+punta_arenas,Punta Arenas,CL,South America,-53.16282,-70.90922,12,America/Punta_Arenas,117430,false,"53 degrees south, windy"
+calama,Calama,CL,South America,-22.45667,-68.92371,2275,America/Santiago,166334,false,"Atacama, 2,300 m, among the driest places"
+lima,Lima,PE,South America,-12.04318,-77.02824,152,America/Lima,7737002,false,desert coast under persistent cloud
+arequipa,Arequipa,PE,South America,-16.39899,-71.53747,2397,America/Lima,1195700,false,"2,400 m desert, strong UV"
+cusco,Cusco,PE,South America,-13.53188,-71.96701,3312,America/Lima,428450,false,"3,300 m Andes"
+la_paz,La Paz,BO,South America,-16.5,-68.15,3782,America/La_Paz,2004652,true,"above 3,500 m, the highest seat of government"
+cochabamba,Cochabamba,BO,South America,-17.38195,-66.15995,2537,America/La_Paz,841276,false,"2,550 m valley"
+santa_cruz_de_la_sierra,Santa Cruz de la Sierra,BO,South America,-17.78629,-63.18117,433,America/La_Paz,1831434,false,"lowland, burning-season smoke"
+bogota,Bogotá,CO,South America,4.60971,-74.08175,2582,America/Bogota,7674366,false,"2,600 m, cool all year"
+medellin,Medellín,CO,South America,6.245,-75.57151,1405,America/Bogota,1999979,false,"1,400 m valley, pollution episodes"
+quito,Quito,EC,South America,-0.22985,-78.52495,2854,America/Guayaquil,2781641,false,"2,850 m on the equator"
+guayaquil,Guayaquil,EC,South America,-2.19616,-79.88621,14,America/Guayaquil,2723665,false,hot humid coast
+caracas,Caracas,VE,South America,10.48801,-66.87919,887,America/Caracas,3000000,false,900 m valley
+asuncion,Asunción,PY,South America,-25.28646,-57.647,113,America/Asuncion,1482200,false,humid subtropical river city
+montevideo,Montevideo,UY,South America,-34.90328,-56.18816,34,America/Montevideo,1270737,false,temperate coast
+sydney,Sydney,AU,Oceania,-33.86785,151.20732,58,Australia/Sydney,5638830,false,"temperate coast, bushfire smoke"
+melbourne,Melbourne,AU,Oceania,-37.814,144.96332,25,Australia/Melbourne,5435590,false,"variable temperate, hot northerlies"
+canberra,Canberra,AU,Oceania,-35.28346,149.12807,571,Australia/Sydney,367752,false,"570 m inland, bushfire smoke"
+brisbane,Brisbane,AU,Oceania,-27.46794,153.02809,27,Australia/Brisbane,2780063,false,humid subtropical coast
+perth,Perth,AU,Oceania,-31.95224,115.8614,34,Australia/Perth,2384371,false,"Mediterranean, clean air"
+darwin,Darwin,AU,Oceania,-12.46113,130.84184,31,Australia/Darwin,139902,false,"tropical monsoon, wet and dry seasons"
+alice_springs,Alice Springs,AU,Oceania,-23.69748,133.88362,583,Australia/Darwin,25912,false,desert interior
+hobart,Hobart,AU,Oceania,-42.87936,147.3294,19,Australia/Hobart,254930,false,"cool maritime, very clean air"
+auckland,Auckland,NZ,Oceania,-36.84853,174.76349,43,Pacific/Auckland,1547200,false,mild maritime
+wellington,Wellington,NZ,Oceania,-41.28664,174.77557,31,Pacific/Auckland,381900,false,windy strait
+christchurch,Christchurch,NZ,Oceania,-43.53333,172.63333,14,Pacific/Auckland,419200,false,"South Island plain, winter smoke"
+port_moresby,Port Moresby,PG,Oceania,-9.47723,147.1509,25,Pacific/Port_Moresby,283733,false,"tropical coast, seasonal dry"
+suva,Suva,FJ,Oceania,-18.13683,178.42531,7,Pacific/Fiji,77366,false,very wet tropical island
+honolulu,Honolulu,US,Oceania,21.30694,-157.85834,5,Pacific/Honolulu,350964,false,"mid-Pacific island, trade winds"

@@ -28,6 +28,13 @@ distinct revisions by source event ID and update timestamp. The
 [source documentation](../data/sources/usgs/README.md) describes the write
 disposition, API window, backfills, input checks and replay limits.
 
+Open-Meteo is the second ([ADR-0057](adr/0057-outdoor-endurance-monitor.md)).
+Its pipeline is a Python loop rather than the REST source, because the API
+answers in columns, and it keeps its backfill progress in dlt's state. Bronze
+holds forecasts as issued, air quality, previous runs by lead time and ERA5. The
+[source documentation](../data/sources/open_meteo/README.md) describes the keys,
+the call budget, the backfill and the replay limits. It is not scheduled yet.
+
 ## Storage — DuckLake on R2
 
 DuckDB is the query engine. DuckLake is the table format. Its catalog in
