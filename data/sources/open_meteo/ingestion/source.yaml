@@ -1,0 +1,115 @@
+# Configuration for the Open-Meteo source. Loaded by pipeline.py with
+# yaml.safe_load. See ../README.md for why each choice was made.
+
+ingestion:
+  dataset_name: bronze
+  # Every request asks for UTC (`timezone=GMT`) and the response must say so:
+  # a response whose utc_offset_seconds is not 0 is rejected.
+  timezone: GMT
+
+http:
+  request_timeout_seconds: 60
+  # dlt's HTTP client retries 429 and 5xx (and connection errors, timeouts)
+  # this many attempts in all, waiting backoff, 2 x backoff, 4 x backoff ...
+  # seconds (a Retry-After header wins), each wait capped at the maximum. Four
+  # attempts waiting 10 + 20 + 40 s outlast a spent per-minute limit; a spent
+  # hourly or daily limit exhausts them and the run fails naming the city.
+  max_attempts: 4
+  backoff_seconds: 10
+  max_retry_delay_seconds: 60
+  # The free tier allows 600 weighted calls a minute; the pacer keeps half.
+  max_weighted_calls_per_minute: 300
+
+# Open-Meteo counts a request by its variables and days (pipeline.weighted_calls).
+history:
+  # Backfill start (ADR-0057): Previous Runs is complete from 2024-01-19.
+  since: 2024-02-01
+  # Days one request may span; longer requests count as several calls.
+  chunk_days: 14
+  # Weighted calls per pipeline run during a history run, so a failure keeps
+  # everything loaded by the batches before it.
+  batch_weighted_calls: 500
+  # The Historical Weather API (ERA5) publishes with a delay of 5 days.
+  era5_delay_days: 5
+
+# Hourly weather variables, requested from every weather API.
+weather_variables:
+  - temperature_2m
+  - relative_humidity_2m
+  - dew_point_2m
+  - surface_pressure
+  - precipitation
+  - cloud_cover
+  - wind_speed_10m
+  - wind_direction_10m
+  - wind_gusts_10m
+  - shortwave_radiation
+  - direct_radiation
+  - diffuse_radiation
+  - uv_index
+  - is_day
+  - wet_bulb_temperature_2m
+  - vapour_pressure_deficit
+  - sunshine_duration
+
+# Variables that also come as forecasts issued 1 to lead_days days earlier.
+previous_runs_variables:
+  - temperature_2m
+  - relative_humidity_2m
+  - precipitation
+  - wind_speed_10m
+  - wind_gusts_10m
+
+air_quality_variables:
+  - pm10
+  - pm2_5
+  - carbon_monoxide
+  - nitrogen_dioxide
+  - sulphur_dioxide
+  - ozone
+  - dust
+  - uv_index
+  - us_aqi
+  - european_aqi
+  - alder_pollen
+  - birch_pollen
+  - grass_pollen
+  - mugwort_pollen
+  - olive_pollen
+  - ragweed_pollen
+
+resources:
+  # The newest forecast, every run. issued_at is the run's time floored to the hour.
+  forecast:
+    table: open_meteo_forecast
+    url: https://api.open-meteo.com/v1/forecast
+    forecast_days: 7
+    primary_key: [city_id, valid_at, issued_at]
+    # A window with no value for this variable is rejected, not loaded.
+    required_variable: temperature_2m
+  # The newest air-quality forecast, every run; the latest value wins.
+  air_quality:
+    table: open_meteo_air_quality
+    url: https://air-quality-api.open-meteo.com/v1/air-quality
+    # CAMS forecasts 5 days (the API's default); a request for 7 returned
+    # 47 trailing hours of nulls (2026-11-28).
+    forecast_days: 5
+    primary_key: [city_id, valid_at]
+    required_variable: pm2_5
+  # What each forecast said 1 to 7 days ahead, and day 0, the history.
+  previous_runs:
+    table: open_meteo_previous_runs
+    url: https://previous-runs-api.open-meteo.com/v1/forecast
+    lead_days: 7
+    primary_key: [city_id, valid_at, lead_day]
+    required_variable: temperature_2m
+  # The ERA5 reanalysis, an independent reference. It returns no UV index.
+  era5:
+    table: open_meteo_era5
+    url: https://archive-api.open-meteo.com/v1/archive
+    exclude_variables: [uv_index]
+    primary_key: [city_id, valid_at]
+    required_variable: temperature_2m
+
+cities:
+  table: open_meteo_cities
