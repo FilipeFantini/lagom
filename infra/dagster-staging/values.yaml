@@ -83,6 +83,11 @@ dagsterDaemon:
           - key: lagom/pipeline
             value: usgs
             limit: 1
+          # The Open-Meteo jobs (live and history) save the same dlt state: one at a
+          # time, and not beside each other (ADR-0057).
+          - key: lagom/pipeline
+            value: open_meteo
+            limit: 1
 
 runLauncher:
   type: K8sRunLauncher
@@ -165,6 +170,13 @@ dagster-user-deployments:
       env:
         - name: PGSSLMODE
           value: require
+        # Which environment this is: no other variable says so, and what the
+        # Open-Meteo source does differs (its cities, how long it keeps forecasts;
+        # lagom_orchestration/environment.py, ADR-0057). Not secret. A value the code
+        # does not know fails the Open-Meteo asset and maintenance, not the code
+        # location's load.
+        - name: LAGOM_ENVIRONMENT
+          value: staging
         # dlt's DuckLake destination, without its credentials.
         - name: DESTINATION__DUCKLAKE__CREDENTIALS__DUCKLAKE_NAME
           value: lagom
