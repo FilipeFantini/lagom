@@ -477,9 +477,15 @@ missing ping is the alarm for "nothing runs"; `run_failure_alarm` calls its
 the check goes down at once. Configure these checks in its console:
 
 - One check per environment, `lagom-usgs-staging` and `lagom-usgs-prod`.
-- Schedule: *Cron*, `*/30 * * * *`, time zone UTC, the `usgs` schedule.
+- Schedule: *Cron*, `0 6,18 * * *`, time zone UTC, the `usgs` schedule.
 - Grace: 20 minutes. Review duration in Dagster if normal runs approach it.
 - Integration: e-mail to the operator.
+
+The check's schedule must match the `usgs` schedule in
+`data/orchestration/lagom_orchestration/definitions.py`. Change it by hand in
+the console **before** a schedule change reaches the environment: until both
+agree, a check on the old cron alarms falsely, or one on a looser cron misses
+an outage.
 
 **Seal the ping URL**, one per namespace. The URL is a secret — whoever has it
 can report a success — so it is pasted when the command waits, never typed on

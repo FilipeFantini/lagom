@@ -1,8 +1,8 @@
 """The platform's Dagster code location (ADR-0026).
 
 Every source's assets plus the dbt project, whose models become assets
-downstream of the sources they read. One job loads and builds, every 30
-minutes; another keeps DuckLake compact, daily; a third renders the
+downstream of the sources they read. One job loads and builds, twice
+a day; another keeps DuckLake compact, daily; a third renders the
 dashboards and publishes them, with dbt's documentation, after each successful
 pipeline run (lagom_orchestration/dashboards.py). Two sensors raise the alarm through
 Healthchecks.io (lagom_orchestration/alarm.py).
@@ -222,14 +222,17 @@ defs = Definitions(
         dashboards_job,
     ],
     schedules=[
-        # Every 30 minutes, as the CronJob: USGS publishes ~9 events an hour.
+        # Twice a day: the dashboards show the last 30 days, which two loads a
+        # day keep current enough, and it leaves the single run slot free
+        # for other jobs. The Healthchecks.io check carries the same cron
+        # (docs/runbook.md, Pipeline heartbeat).
         ScheduleDefinition(
             job=usgs_job,
-            cron_schedule="*/30 * * * *",
+            cron_schedule="0 6,18 * * *",
             execution_timezone="UTC",
             default_status=DefaultScheduleStatus.RUNNING,
         ),
-        # Once a day, away from the half hours.
+        # Once a day, away from the usgs runs at 06:00 and 18:00.
         ScheduleDefinition(
             job=lake_maintenance,
             cron_schedule="15 4 * * *",

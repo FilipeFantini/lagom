@@ -10,10 +10,12 @@ sources:
       - name: events
         identifier: usgs_events
         config:
-          # Freshness is the primary SLI (engineering-protocol 11). The
-          # threshold is the one in data/sources/usgs/README.md. It is checked by
-          # `dbt source freshness`, which `dbt build` does not run.
+          # Freshness is the primary SLI (engineering-protocol 11). It is checked
+          # by `dbt source freshness`, which `dbt build` does not run. The `usgs`
+          # job runs twice a day, 12 hours apart, so the newest `updated` is
+          # legitimately about 12 hours old just before a run: warn above that
+          # with a margin, and error when a whole run has been missed.
           loaded_at_field: to_timestamp(properties__updated / 1000.0)
           freshness:
-            warn_after: {count: 2, period: hour}
-            error_after: {count: 6, period: hour}
+            warn_after: {count: 13, period: hour}
+            error_after: {count: 25, period: hour}

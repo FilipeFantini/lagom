@@ -66,7 +66,7 @@ fails.
 | Reconciliation | `tests/reconcile_*.sql` | silver rows equal distinct ids in bronze; gold rows equal silver earthquakes; the daily counts add up to gold rows; no gold id is missing from silver |
 | Privileges | `tests/gold_reader_privileges.sql` | `gold_reader` can read every gold relation and use the `gold` schema, reads nothing in bronze or silver, and writes nowhere — checked in the database's catalogue, after both gold models are built |
 | Unit | `unit_tests:` in the model files | given rows and expected rows: latest revision, region parsing, type conversion, class boundaries, UTC day boundary |
-| Freshness | `_usgs__sources.yml` | newest `updated` in bronze: warn after 2 hours, error after 6. **Run separately**, `dbt source freshness`; `dbt build` does not |
+| Freshness | `_usgs__sources.yml` | newest `updated` in bronze: warn after 13 hours, error after 25. **Run separately**, `dbt source freshness`; `dbt build` does not |
 
 A reconciliation test reads bronze live. If dlt loads between the silver build
 and the test, it fails for a reason that is not a defect: run the build again.
