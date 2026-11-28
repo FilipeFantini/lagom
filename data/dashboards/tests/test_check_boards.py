@@ -443,8 +443,13 @@ def test_the_dashboards_profile_is_the_warehouses_lake_target_plus_a_scope_and_r
     # change to one connection would miss the other.
     warehouse = yaml.safe_load((REPOSITORY / "data/warehouse/profiles.yml").read_text())
     dashboards = yaml.safe_load((HERE.parent / "profiles.yml").read_text())
-    lake = warehouse["lagom"]["outputs"]["lake"]
+    lake = copy.deepcopy(warehouse["lagom"]["outputs"]["lake"])
+    # The warehouse's build is sized for a run Pod's memory (`config_options`: a limit and a
+    # temporary directory). dct closes file access when it connects and cannot connect with
+    # a temporary directory set, and its reads are small, so this profile has none.
+    assert set(lake.pop("config_options")) == {"memory_limit", "temp_directory"}
     copy_ = copy.deepcopy(dashboards["lagom_dashboards"]["outputs"]["lake"])
+    assert "config_options" not in copy_
     scopes = [secret.pop("scope") for secret in copy_["secrets"] if "scope" in secret]
     assert scopes == ["{{ env_var('LAGOM_LAKE_DATA_PATH') }}"]
     # The writer's profile does not attach read-only; this one must.

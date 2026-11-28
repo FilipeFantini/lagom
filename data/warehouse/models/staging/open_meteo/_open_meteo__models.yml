@@ -7,6 +7,11 @@ models:
     description: >
       Silver. The city list the pipeline last loaded, typed. Bronze replaces it on
       every live run.
+    data_tests:
+      - equals_source_row_count:
+          arguments:
+            source_name: open_meteo
+            table_name: cities
     columns:
       - name: city_id
         description: Stable lowercase slug of the city. The primary key.
@@ -18,6 +23,10 @@ models:
       city, hour forecast and issue. Nothing is dropped: gold serves the newest
       issue and maintenance deletes the issues older than the retention.
     data_tests:
+      - equals_source_row_count:
+          arguments:
+            source_name: open_meteo
+            table_name: forecast
       - unique_combination:
           arguments:
             columns: [city_id, valid_at, issued_at]
@@ -40,6 +49,10 @@ models:
       Silver. The newest air-quality forecast for each city and hour, typed and
       renamed. Pollen is null outside Europe.
     data_tests:
+      - equals_source_row_count:
+          arguments:
+            source_name: open_meteo
+            table_name: air_quality
       - unique_combination:
           arguments:
             columns: [city_id, valid_at]
@@ -60,9 +73,10 @@ models:
       before it. Lead 0 is the model's own value with every variable; leads 1 to 7
       carry five core variables and are null in the other twelve columns.
     data_tests:
-      - unique_combination:
+      - equals_source_row_count:
           arguments:
-            columns: [city_id, valid_at, lead_day]
+            source_name: open_meteo
+            table_name: previous_runs
     columns:
       - name: city_id
         description: City id, as in stg_open_meteo__cities.
@@ -90,6 +104,10 @@ models:
       Silver. The ERA5 reanalysis for each city and hour, an independent reference
       for the weather model. It has no UV index.
     data_tests:
+      - equals_source_row_count:
+          arguments:
+            source_name: open_meteo
+            table_name: era5
       - unique_combination:
           arguments:
             columns: [city_id, valid_at]

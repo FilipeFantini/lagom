@@ -57,3 +57,11 @@ lagom:
       database: lake
       schema: main
       threads: 1
+      # Sized for a run Pod (README, "The Open-Meteo models"): DuckDB otherwise takes 80 %
+      # of the 1 GiB the Dagster process shares, and spills to `.tmp` in the working
+      # directory, which is read-only there. `config_options` are given when the
+      # connection opens; dbt-duckdb's `settings` run on each cursor, and DuckDB
+      # refuses to move its temporary directory once it is used.
+      config_options:
+        memory_limit: 384MB
+        temp_directory: /tmp/duckdb

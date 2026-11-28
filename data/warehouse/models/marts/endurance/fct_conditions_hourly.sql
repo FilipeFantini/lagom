@@ -10,6 +10,12 @@
 -- that are not pollen. A row is flagged, never dropped or filled in.
 --
 -- Leads 1 to 7 stay in silver: they are forecasts, not what the hour was.
+--
+-- Every row joins the city dimension, so no row of this table has a city that is not
+-- in it. A city missing from the dimension would lose its rows here, and the
+-- reconciliation reconcile_conditions_vs_silver fails on the difference, loudly. The
+-- join also makes the dimension a parent, which the job that builds this table builds
+-- first, so the table never reads a dimension a job has not made.
 
 select
     w.city_id,
@@ -79,6 +85,8 @@ select
         and a.european_aqi is not null
     ) as is_complete
 from {{ ref('stg_open_meteo__previous_runs') }} as w
+inner join {{ ref('dim_endurance_city') }} as c
+    on w.city_id = c.city_id
 left join {{ ref('stg_open_meteo__air_quality') }} as a
     on w.city_id = a.city_id and w.valid_at = a.valid_at
 where w.lead_day = 0
