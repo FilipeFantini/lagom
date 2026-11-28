@@ -477,7 +477,11 @@ def test_a_failure_keeps_what_earlier_batches_loaded_and_the_rerun_completes(
         history(destination, config)
 
     message = str(failure.value)
-    assert "era5" in message and "archive-api.open-meteo.com" in message and "'madrid'" in message
+    # The whole prefix, compared from the start: the message names the
+    # resource, its endpoint and the city, in that order.
+    assert message.startswith(
+        "era5 (https://archive-api.open-meteo.com/v1/archive) for city 'madrid'"
+    )
     assert "HTTP 429 after 4 attempts" in message
     committed = counts(destination)
     assert committed["open_meteo_previous_runs"] > 0  # earlier batches are kept
