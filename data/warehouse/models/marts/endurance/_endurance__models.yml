@@ -1,0 +1,428 @@
+version: 2
+
+# Gold: the Outdoor Endurance Monitor's tables (ADR-0057). Column names and types
+# are a published interface (protocol 16.3): `contract.enforced` makes dbt compare
+# them with the SQL and fail the build on any difference. Every gold model declares
+# its owner (`meta.owner`); CI checks it (README, Metadata contract).
+#
+# The value tests are the hard physical limits: a humidity above 100 percent or a
+# negative wind speed is not a measurement, and the build fails on it instead of
+# serving it. They are not a plausibility filter: a hot day or a dirty-air day
+# passes.
+# Anchors for the unit tests: an hour of weather without its UV index and of air
+# quality without its PM2.5, which each row adds or leaves out. (dbt rejects a row
+# that overrides a merged key, so the variable under test is never in the anchor.)
+x-fixtures:
+  weather: &weather {temperature_c: 20.0, relative_humidity_pct: 50.0, dew_point_c: 10.0, surface_pressure_hpa: 1013.0,
+              precipitation_mm: 0.0, cloud_cover_pct: 40.0, wind_speed_kmh: 10.0, wind_direction_deg: 180.0,
+              wind_gusts_kmh: 20.0, shortwave_radiation_wm2: 300.0, direct_radiation_wm2: 200.0,
+              diffuse_radiation_wm2: 100.0, is_day: true, wet_bulb_temperature_c: 14.0,
+              vapour_pressure_deficit_kpa: 1.0, sunshine_duration_s: 3600.0}
+  air: &air {pm10_ugm3: 20.0, carbon_monoxide_ugm3: 200.0, nitrogen_dioxide_ugm3: 15.0,
+              sulphur_dioxide_ugm3: 5.0, ozone_ugm3: 60.0, dust_ugm3: 1.0, uv_index_cams: 3.0, us_aqi: 40.0,
+              european_aqi: 30.0}
+
+models:
+  - name: dim_endurance_city
+    description: >
+      Gold. One row per city the project follows, with its coordinates, elevation
+      and time zone. The cities of the environment: the five staging cities in
+      staging, all of them in prod.
+    config:
+      contract: {enforced: true}
+      meta: {owner: FilipeFantini}
+    columns:
+      - name: city_id
+        data_type: text
+        description: Stable lowercase slug of the city. The primary key.
+        data_tests: [unique, not_null]
+      - name: city_name
+        data_type: text
+        description: Name of the city.
+        data_tests: [not_null]
+      - name: country_code
+        data_type: text
+        description: ISO 3166-1 alpha-2 country code.
+        data_tests: [not_null]
+      - name: continent
+        data_type: text
+        description: One of Africa, Asia, Europe, North America, Oceania, South America.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [Africa, Asia, Europe, North America, Oceania, South America]
+      - name: latitude
+        data_type: double precision
+        description: Degrees, WGS84.
+        data_tests:
+          - not_null
+          - value_between: {arguments: {min_value: -90, max_value: 90}}
+      - name: longitude
+        data_type: double precision
+        description: Degrees, WGS84.
+        data_tests:
+          - not_null
+          - value_between: {arguments: {min_value: -180, max_value: 180}}
+      - name: elevation_m
+        data_type: bigint
+        description: Elevation above sea level in metres, from the geocoder.
+        data_tests: [not_null]
+      - name: timezone
+        data_type: text
+        description: IANA time zone name of the city. Hours in the facts are UTC.
+        data_tests: [not_null]
+      - name: population
+        data_type: bigint
+        description: Population, from GeoNames.
+
+  - name: fct_conditions_hourly
+    description: >
+      Gold. The conditions each city had, one row per city and hour (UTC): the
+      weather model's own value for the hour (Previous Runs, lead 0, 17
+      variables) with the air quality of the same hour. Hours without an
+      air-quality row are kept with null air quality and `is_complete` false.
+      Pollen is null outside Europe, which is expected and does not make a row
+      incomplete. History only: the forecast is fct_forecast_hourly.
+    config:
+      contract: {enforced: true}
+      meta: {owner: FilipeFantini}
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [city_id, valid_at]
+    columns:
+      - name: city_id
+        data_type: text
+        description: City id, as in dim_endurance_city. Part of the key.
+        data_tests:
+          - not_null
+      - name: valid_at
+        data_type: timestamp with time zone
+        description: The hour described, UTC. Part of the key.
+        data_tests:
+          - not_null
+      - name: temperature_c
+        data_type: double precision
+        description: Air temperature at 2 m, degrees Celsius.
+      - name: relative_humidity_pct
+        data_type: double precision
+        description: Relative humidity at 2 m, percent.
+        data_tests:
+          - value_between: {arguments: {min_value: 0, max_value: 100}}
+      - name: dew_point_c
+        data_type: double precision
+        description: Dew point at 2 m, degrees Celsius.
+      - name: surface_pressure_hpa
+        data_type: double precision
+        description: Surface pressure, hectopascals.
+      - name: precipitation_mm
+        data_type: double precision
+        description: Precipitation (rain, showers and snow water) in the hour, millimetres.
+        data_tests:
+          - value_at_least: {arguments: {min_value: 0}}
+      - name: cloud_cover_pct
+        data_type: double precision
+        description: Total cloud cover, percent.
+        data_tests:
+          - value_between: {arguments: {min_value: 0, max_value: 100}}
+      - name: wind_speed_kmh
+        data_type: double precision
+        description: Wind speed at 10 m, kilometres per hour.
+        data_tests:
+          - value_at_least: {arguments: {min_value: 0}}
+      - name: wind_direction_deg
+        data_type: double precision
+        description: Wind direction at 10 m, degrees the wind comes from.
+      - name: wind_gusts_kmh
+        data_type: double precision
+        description: Wind gusts at 10 m in the preceding hour, kilometres per hour.
+        data_tests:
+          - value_at_least: {arguments: {min_value: 0}}
+      - name: shortwave_radiation_wm2
+        data_type: double precision
+        description: Global horizontal irradiance, watts per square metre.
+      - name: direct_radiation_wm2
+        data_type: double precision
+        description: Direct radiation on a horizontal plane, watts per square metre.
+      - name: diffuse_radiation_wm2
+        data_type: double precision
+        description: Diffuse radiation on a horizontal plane, watts per square metre.
+      - name: uv_index
+        data_type: double precision
+        description: UV index, with the cloud cover taken into account.
+      - name: is_day
+        data_type: boolean
+        description: True when the sun is up.
+      - name: wet_bulb_temperature_c
+        data_type: double precision
+        description: Wet-bulb temperature at 2 m, degrees Celsius.
+      - name: vapour_pressure_deficit_kpa
+        data_type: double precision
+        description: Vapour pressure deficit, kilopascals.
+      - name: sunshine_duration_s
+        data_type: double precision
+        description: Seconds of sunshine in the hour.
+      - name: pm10_ugm3
+        data_type: double precision
+        description: Particulate matter below 10 micrometres, micrograms per cubic metre.
+        data_tests:
+          - value_at_least: {arguments: {min_value: 0}}
+      - name: pm2_5_ugm3
+        data_type: double precision
+        description: Particulate matter below 2.5 micrometres, micrograms per cubic metre.
+        data_tests:
+          - value_at_least: {arguments: {min_value: 0}}
+      - name: carbon_monoxide_ugm3
+        data_type: double precision
+        description: Carbon monoxide, micrograms per cubic metre.
+      - name: nitrogen_dioxide_ugm3
+        data_type: double precision
+        description: Nitrogen dioxide, micrograms per cubic metre.
+      - name: sulphur_dioxide_ugm3
+        data_type: double precision
+        description: Sulphur dioxide, micrograms per cubic metre.
+      - name: ozone_ugm3
+        data_type: double precision
+        description: Ozone, micrograms per cubic metre.
+      - name: dust_ugm3
+        data_type: double precision
+        description: Saharan and other desert dust, micrograms per cubic metre.
+      - name: uv_index_cams
+        data_type: double precision
+        description: UV index from the air-quality model (CAMS), not the weather model's.
+      - name: us_aqi
+        data_type: double precision
+        description: United States air quality index.
+      - name: european_aqi
+        data_type: double precision
+        description: European air quality index.
+      - name: alder_pollen_grains_m3
+        data_type: double precision
+        description: Alder pollen, grains per cubic metre. Null outside Europe.
+      - name: birch_pollen_grains_m3
+        data_type: double precision
+        description: Birch pollen, grains per cubic metre. Null outside Europe.
+      - name: grass_pollen_grains_m3
+        data_type: double precision
+        description: Grass pollen, grains per cubic metre. Null outside Europe.
+      - name: mugwort_pollen_grains_m3
+        data_type: double precision
+        description: Mugwort pollen, grains per cubic metre. Null outside Europe.
+      - name: olive_pollen_grains_m3
+        data_type: double precision
+        description: Olive pollen, grains per cubic metre. Null outside Europe.
+      - name: ragweed_pollen_grains_m3
+        data_type: double precision
+        description: Ragweed pollen, grains per cubic metre. Null outside Europe.
+      - name: air_quality_fetched_at
+        data_type: timestamp with time zone
+        description: When the air-quality values were fetched, UTC. Null when no air-quality row exists for the hour.
+      - name: is_complete
+        data_type: boolean
+        description: True when the 17 weather variables, the air-quality row and its 10 non-pollen variables are all present. Pollen is null outside Europe, which is expected and does not count.
+        data_tests:
+          - not_null
+
+  - name: fct_forecast_hourly
+    description: >
+      Gold. What the newest forecast says for each city, one row per city and
+      hour (UTC), from the city's newest issue, from the hour of the issue on,
+      with the newest air-quality forecast of the same hour. The air-quality
+      forecast reaches 5 days and the weather 7, so the last two days have null
+      air quality, and pollen is null outside Europe: both expected.
+    config:
+      contract: {enforced: true}
+      meta: {owner: FilipeFantini}
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [city_id, valid_at]
+    columns:
+      - name: city_id
+        data_type: text
+        description: City id, as in dim_endurance_city. Part of the key.
+        data_tests:
+          - not_null
+      - name: valid_at
+        data_type: timestamp with time zone
+        description: The hour forecast, UTC, at or after the issue's hour. Part of the key.
+        data_tests:
+          - not_null
+      - name: issued_at
+        data_type: timestamp with time zone
+        description: "The hour the forecast was issued, UTC: the city's newest issue."
+        data_tests:
+          - not_null
+      - name: temperature_c
+        data_type: double precision
+        description: Air temperature at 2 m, degrees Celsius.
+      - name: relative_humidity_pct
+        data_type: double precision
+        description: Relative humidity at 2 m, percent.
+        data_tests:
+          - value_between: {arguments: {min_value: 0, max_value: 100}}
+      - name: dew_point_c
+        data_type: double precision
+        description: Dew point at 2 m, degrees Celsius.
+      - name: surface_pressure_hpa
+        data_type: double precision
+        description: Surface pressure, hectopascals.
+      - name: precipitation_mm
+        data_type: double precision
+        description: Precipitation (rain, showers and snow water) in the hour, millimetres.
+        data_tests:
+          - value_at_least: {arguments: {min_value: 0}}
+      - name: cloud_cover_pct
+        data_type: double precision
+        description: Total cloud cover, percent.
+        data_tests:
+          - value_between: {arguments: {min_value: 0, max_value: 100}}
+      - name: wind_speed_kmh
+        data_type: double precision
+        description: Wind speed at 10 m, kilometres per hour.
+        data_tests:
+          - value_at_least: {arguments: {min_value: 0}}
+      - name: wind_direction_deg
+        data_type: double precision
+        description: Wind direction at 10 m, degrees the wind comes from.
+      - name: wind_gusts_kmh
+        data_type: double precision
+        description: Wind gusts at 10 m in the preceding hour, kilometres per hour.
+        data_tests:
+          - value_at_least: {arguments: {min_value: 0}}
+      - name: shortwave_radiation_wm2
+        data_type: double precision
+        description: Global horizontal irradiance, watts per square metre.
+      - name: direct_radiation_wm2
+        data_type: double precision
+        description: Direct radiation on a horizontal plane, watts per square metre.
+      - name: diffuse_radiation_wm2
+        data_type: double precision
+        description: Diffuse radiation on a horizontal plane, watts per square metre.
+      - name: uv_index
+        data_type: double precision
+        description: UV index, with the cloud cover taken into account.
+      - name: is_day
+        data_type: boolean
+        description: True when the sun is up.
+      - name: wet_bulb_temperature_c
+        data_type: double precision
+        description: Wet-bulb temperature at 2 m, degrees Celsius.
+      - name: vapour_pressure_deficit_kpa
+        data_type: double precision
+        description: Vapour pressure deficit, kilopascals.
+      - name: sunshine_duration_s
+        data_type: double precision
+        description: Seconds of sunshine in the hour.
+      - name: pm10_ugm3
+        data_type: double precision
+        description: Particulate matter below 10 micrometres, micrograms per cubic metre.
+        data_tests:
+          - value_at_least: {arguments: {min_value: 0}}
+      - name: pm2_5_ugm3
+        data_type: double precision
+        description: Particulate matter below 2.5 micrometres, micrograms per cubic metre.
+        data_tests:
+          - value_at_least: {arguments: {min_value: 0}}
+      - name: carbon_monoxide_ugm3
+        data_type: double precision
+        description: Carbon monoxide, micrograms per cubic metre.
+      - name: nitrogen_dioxide_ugm3
+        data_type: double precision
+        description: Nitrogen dioxide, micrograms per cubic metre.
+      - name: sulphur_dioxide_ugm3
+        data_type: double precision
+        description: Sulphur dioxide, micrograms per cubic metre.
+      - name: ozone_ugm3
+        data_type: double precision
+        description: Ozone, micrograms per cubic metre.
+      - name: dust_ugm3
+        data_type: double precision
+        description: Saharan and other desert dust, micrograms per cubic metre.
+      - name: uv_index_cams
+        data_type: double precision
+        description: UV index from the air-quality model (CAMS), not the weather model's.
+      - name: us_aqi
+        data_type: double precision
+        description: United States air quality index.
+      - name: european_aqi
+        data_type: double precision
+        description: European air quality index.
+      - name: alder_pollen_grains_m3
+        data_type: double precision
+        description: Alder pollen, grains per cubic metre. Null outside Europe.
+      - name: birch_pollen_grains_m3
+        data_type: double precision
+        description: Birch pollen, grains per cubic metre. Null outside Europe.
+      - name: grass_pollen_grains_m3
+        data_type: double precision
+        description: Grass pollen, grains per cubic metre. Null outside Europe.
+      - name: mugwort_pollen_grains_m3
+        data_type: double precision
+        description: Mugwort pollen, grains per cubic metre. Null outside Europe.
+      - name: olive_pollen_grains_m3
+        data_type: double precision
+        description: Olive pollen, grains per cubic metre. Null outside Europe.
+      - name: ragweed_pollen_grains_m3
+        data_type: double precision
+        description: Ragweed pollen, grains per cubic metre. Null outside Europe.
+      - name: air_quality_fetched_at
+        data_type: timestamp with time zone
+        description: When the air-quality values were fetched, UTC. Null where the air-quality forecast does not reach (the last two days).
+
+unit_tests:
+  - name: fct_forecast_hourly_serves_each_citys_newest_issue_from_its_hour_on
+    description: >
+      Delhi has two issues and Madrid one, older than Delhi's newest. Each city is
+      served from its own newest issue, so Madrid's survives; the older Delhi
+      issue and the hours before an issue's own hour are out. Air quality is
+      joined by city and hour and is null where it has no row.
+    model: fct_forecast_hourly
+    given:
+      - input: ref('stg_open_meteo__forecast')
+        rows:
+          - {city_id: delhi, issued_at: "2026-11-28 10:00:00+00", valid_at: "2026-11-28 10:00:00+00", temperature_c: 1.0}
+          - {city_id: delhi, issued_at: "2026-11-28 12:00:00+00", valid_at: "2026-11-28 11:00:00+00", temperature_c: 2.0}
+          - {city_id: delhi, issued_at: "2026-11-28 12:00:00+00", valid_at: "2026-11-28 12:00:00+00", temperature_c: 3.0}
+          - {city_id: delhi, issued_at: "2026-11-28 12:00:00+00", valid_at: "2026-11-28 13:00:00+00", temperature_c: 4.0}
+          - {city_id: madrid, issued_at: "2026-11-28 10:00:00+00", valid_at: "2026-11-28 09:00:00+00", temperature_c: 5.0}
+          - {city_id: madrid, issued_at: "2026-11-28 10:00:00+00", valid_at: "2026-11-28 10:00:00+00", temperature_c: 6.0}
+      - input: ref('stg_open_meteo__air_quality')
+        rows:
+          - {city_id: delhi, valid_at: "2026-11-28 12:00:00+00", fetched_at: "2026-11-28 10:30:00+00", pm2_5_ugm3: 80.0}
+    expect:
+      rows:
+        - {city_id: delhi, valid_at: "2026-11-28 12:00:00+00", issued_at: "2026-11-28 12:00:00+00", temperature_c: 3.0, pm2_5_ugm3: 80.0, air_quality_fetched_at: "2026-11-28 10:30:00+00"}
+        - {city_id: delhi, valid_at: "2026-11-28 13:00:00+00", issued_at: "2026-11-28 12:00:00+00", temperature_c: 4.0, pm2_5_ugm3: null, air_quality_fetched_at: null}
+        - {city_id: madrid, valid_at: "2026-11-28 10:00:00+00", issued_at: "2026-11-28 10:00:00+00", temperature_c: 6.0, pm2_5_ugm3: null, air_quality_fetched_at: null}
+
+  - name: fct_conditions_hourly_keeps_lead_zero_and_flags_what_is_missing
+    description: >
+      Only lead 0 is history. Pollen null does not make an hour incomplete; a
+      missing air-quality row, a null weather variable or a null non-pollen
+      air-quality variable does, and the hour stays, flagged. A lead 1 row for the
+      same hour is not an hour of its own.
+    model: fct_conditions_hourly
+    given:
+      - input: ref('stg_open_meteo__previous_runs')
+        rows:
+          - {city_id: delhi, valid_at: "2026-11-20 01:00:00+00", lead_day: 0, <<: *weather, uv_index: 3.0}
+          - {city_id: delhi, valid_at: "2026-11-20 01:00:00+00", lead_day: 1, temperature_c: 99.0}
+          - {city_id: delhi, valid_at: "2026-11-20 02:00:00+00", lead_day: 0, <<: *weather, uv_index: 3.0}
+          - {city_id: delhi, valid_at: "2026-11-20 03:00:00+00", lead_day: 0, <<: *weather}
+          - {city_id: delhi, valid_at: "2026-11-20 04:00:00+00", lead_day: 0, <<: *weather, uv_index: 3.0}
+          - {city_id: delhi, valid_at: "2026-11-20 05:00:00+00", lead_day: 0, <<: *weather, uv_index: 3.0}
+      - input: ref('stg_open_meteo__air_quality')
+        rows:
+          - {city_id: delhi, valid_at: "2026-11-20 01:00:00+00", fetched_at: "2026-11-21 00:00:00+00", <<: *air, pm2_5_ugm3: 10.0}
+          - {city_id: delhi, valid_at: "2026-11-20 02:00:00+00", fetched_at: "2026-11-21 00:00:00+00", <<: *air}
+          - {city_id: delhi, valid_at: "2026-11-20 03:00:00+00", fetched_at: "2026-11-21 00:00:00+00", <<: *air, pm2_5_ugm3: 10.0}
+          - {city_id: delhi, valid_at: "2026-11-20 05:00:00+00", fetched_at: "2026-11-21 00:00:00+00", <<: *air, pm2_5_ugm3: 10.0, birch_pollen_grains_m3: 12.0}
+    expect:
+      rows:
+        - {city_id: delhi, valid_at: "2026-11-20 01:00:00+00", is_complete: true, air_quality_fetched_at: "2026-11-21 00:00:00+00"}
+        - {city_id: delhi, valid_at: "2026-11-20 02:00:00+00", is_complete: false, air_quality_fetched_at: "2026-11-21 00:00:00+00"}
+        - {city_id: delhi, valid_at: "2026-11-20 03:00:00+00", is_complete: false, air_quality_fetched_at: "2026-11-21 00:00:00+00"}
+        - {city_id: delhi, valid_at: "2026-11-20 04:00:00+00", is_complete: false, air_quality_fetched_at: null}
+        - {city_id: delhi, valid_at: "2026-11-20 05:00:00+00", is_complete: true, air_quality_fetched_at: "2026-11-21 00:00:00+00"}
