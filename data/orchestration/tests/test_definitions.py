@@ -472,7 +472,7 @@ HISTORY_MODELS = {
 
 
 def test_each_open_meteo_job_loads_its_bronze_then_builds_the_models_it_changes(defs) -> None:  # type: ignore[no-untyped-def]
-    """The gold tables are rewritten whole: each job builds only the gold its load changes."""
+    """Gold costs memory to build: each job builds only the gold its load changes."""
     live = _job(defs, "open_meteo_live")
     history = _job(defs, "open_meteo_history")
 

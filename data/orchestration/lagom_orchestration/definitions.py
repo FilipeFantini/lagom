@@ -143,8 +143,8 @@ OPEN_METEO_TAGS = {**RUN_TAGS, "lagom/pipeline": "open_meteo"}
 # own source, never builds them, nor they it. Silver is a view and costs nothing to
 # rebuild; the gold tables are not, so a job builds only the gold it changes:
 #   live     the cities and the newest forecasts: dim_endurance_city, fct_forecast_hourly
-#   history  the past days: fct_conditions_hourly (millions of rows, rewritten whole, and
-#            DuckLake keeps the replaced files for 7 days), and the ERA5 view
+#   history  the past days: fct_conditions_hourly (millions of rows, incremental: a run
+#            rebuilds only the hours its loads changed), and the ERA5 view
 # Both build the city dimension, which each gold fact joins, so that a job never reads a
 # dimension it has not made, and its tests find what they read among what it builds.
 OPEN_METEO_LIVE_MODELS = build_dbt_asset_selection(
