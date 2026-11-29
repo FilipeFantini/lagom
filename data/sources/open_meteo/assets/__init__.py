@@ -33,6 +33,7 @@ from typing import Any
 from dagster import AssetExecutionContext, AssetKey, AssetSpec, MaterializeResult, multi_asset
 from lagom_orchestration.environment import open_meteo_policy
 from lagom_orchestration.lake import attach_lake, table_has_rows
+from lagom_orchestration.memory import log_memory_peak
 
 PIPELINE_PATH = Path(__file__).resolve().parents[1] / "ingestion" / "pipeline.py"
 
@@ -147,6 +148,7 @@ def open_meteo_live_bronze(context: AssetExecutionContext) -> Iterator[Materiali
         f"loaded {sum(report.rows.values())} rows for {', '.join(resources)} "
         f"({report.requests} requests, {report.weighted_calls:.1f} weighted calls)"
     )
+    log_memory_peak(context)
     yield MaterializeResult(asset_key=_key("cities"), metadata=_metadata(report, "cities"))
     yield MaterializeResult(asset_key=_key("forecast"), metadata=_metadata(report, "forecast"))
     # Reported on every run, `rows_loaded` 0 outside the two air-quality hours: Dagster skips
@@ -201,6 +203,7 @@ def open_meteo_history_bronze(context: AssetExecutionContext) -> Iterator[Materi
         f"{report.remaining_weighted_calls:.1f} weighted calls; "
         f"waiting for more days: {report.waiting_pairs} (resource, city) pairs"
     )
+    log_memory_peak(context)
     metadata = {
         "remaining_requests": report.remaining_requests,
         "remaining_weighted_calls": round(report.remaining_weighted_calls, 1),

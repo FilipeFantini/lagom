@@ -215,7 +215,10 @@ dashboards render peaked at 804 MiB in staging against real data
 ([ADR-0046](adr/0046-memory-for-streaming-staging-on-demand-and-one-run-slot.md)).
 The [publishing procedure](runbook.md#the-dashboards-publishing-path)
 shows how to read the process group's peak from the run log. The run logs the
-container's peak after each step. The peak is a running maximum, so a step
+container's peak (`memory peak of the run's container: N MiB`) after each
+dashboards step, after each Open-Meteo load, and after the dbt step that ends
+every `usgs` and Open-Meteo run, so that last line is the whole run's peak. The
+peak is a running maximum, so a step
 that stays below the earlier one leaves it unchanged. In staging's first run
 with dbt's documentation (2026-11-20, against real data), the peak was 736 MiB
 after the reports and still 736 MiB after the documentation: the
