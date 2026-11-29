@@ -64,7 +64,7 @@ def warehouse(context: AssetExecutionContext, dbt: DbtCliResource) -> Iterator[A
     yield from dbt.cli(
         dbt_build_args(context.run.tags), context=context, target_path=DBT_TARGET_PATH
     ).stream()
-    # The last step of every pipeline run, so this is the run's peak, dbt's process included.
+    # The last step of a usgs or Open-Meteo run that loaded rows: the run's peak, dbt's included.
     log_memory_peak(context)
 
 
