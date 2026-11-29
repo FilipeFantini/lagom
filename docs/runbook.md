@@ -482,8 +482,9 @@ the check goes down at once. Configure these checks in its console:
 - Integration: e-mail to the operator.
 
 The Open-Meteo jobs add no check: `run_failure_alarm` sends their failures to the same
-check, and the freshness checks of their tables
-([warehouse](../data/warehouse/README.md#tests)) cover a silence.
+check. A silence (their schedules stopped while `usgs` runs) alarms nothing; the freshness
+checks of their tables ([warehouse](../data/warehouse/README.md#tests)) show it only when
+`dbt source freshness` is run by hand.
 
 The check's schedule must match the `usgs` schedule in
 `data/orchestration/lagom_orchestration/definitions.py`. Change it by hand in
@@ -942,17 +943,34 @@ normal run touches only the keys loaded since the last build. A change to its co
 contract fails the build loudly) or to its logic needs it rebuilt whole, and that is the one
 operation that does not fit a run's 1 GiB: at prod size it took about 1.6 to 1.8 GiB of
 anonymous memory (measured on synthetic data, so allow more). **Never in the normal run
-Pod.** In prod, from the Launchpad of `open_meteo_history`, set the run tag
-`lagom/dbt-full-refresh: true` and a `dagster-k8s/config` tag with a memory limit of `2Gi` and
-the env `LAGOM_DUCKDB_MEMORY_LIMIT=1000MB` (the limit is the burst the budget does not count:
-check the node has room first, `kubectl top node`). Staging has no UI: it has 5 cities, so
+Pod.** In prod, check the node has room first (`kubectl top node`): the larger limit is a
+burst the budget does not count. Then, on the `open_meteo_history` job page, select the
+asset `gold/fct_conditions_hourly` alone in the graph and open the Launchpad from
+*Materialize selected* ▾. Selecting the model, not the whole job, matters: the job's load
+step yields nothing when it makes no request, which is most days, and Dagster then skips the
+dbt step, so the run would succeed without rebuilding anything. In *Edit tags*, add
+`lagom/dbt-full-refresh` with the value `true`, and give `dagster-k8s/config` this value. A
+run's tag replaces the job's tag of the same key whole, so it repeats the run's request and
+credentials and changes only the memory limit and DuckDB's, which is why it is this long
+(`tests/test_definitions.py` checks it against the code):
+
+```json
+{"container_config": {"resources": {"requests": {"cpu": "50m", "memory": "768Mi"}, "limits": {"memory": "2Gi"}}, "env": [{"name": "PG_URI", "valueFrom": {"secretKeyRef": {"name": "postgres-app", "key": "uri"}}}, {"name": "LAGOM_R2_ACCESS_KEY_ID", "valueFrom": {"secretKeyRef": {"name": "r2-lake", "key": "ACCESS_KEY_ID"}}}, {"name": "LAGOM_R2_SECRET_ACCESS_KEY", "valueFrom": {"secretKeyRef": {"name": "r2-lake", "key": "ACCESS_SECRET_KEY"}}}, {"name": "LAGOM_R2_ENDPOINT", "valueFrom": {"secretKeyRef": {"name": "r2-lake", "key": "ENDPOINT"}}}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__CATALOG", "value": "$(PG_URI)"}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__STORAGE__CREDENTIALS__AWS_ACCESS_KEY_ID", "value": "$(LAGOM_R2_ACCESS_KEY_ID)"}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__STORAGE__CREDENTIALS__AWS_SECRET_ACCESS_KEY", "value": "$(LAGOM_R2_SECRET_ACCESS_KEY)"}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__STORAGE__CREDENTIALS__ENDPOINT_URL", "value": "$(LAGOM_R2_ENDPOINT)"}, {"name": "LAGOM_LAKE_CATALOG", "value": "ducklake:postgres:$(PG_URI)?sslmode=require"}, {"name": "LAGOM_DUCKDB_MEMORY_LIMIT", "value": "1000MB"}]}}
+```
+
+Staging has no UI: it has 5 cities, so
 the table is small, and a full refresh there is `dbt build --full-refresh` from a
 workstation attached to its lake. The table is rebuilt in one statement, so a run killed
 midway leaves the old table.
 
 **Watch the backfill.** The history job loads from 2024-02-01, within 3,000 weighted calls a
 day: for 203 cities about 126,000 calls, six weeks; for the 5 staging cities about 3,100,
-two days. Each run logs its progress:
+two days. **Only one environment backfills at a time.** Both history jobs have the same
+budget, at the same hour, and the quota is per IP address: two backfills together spend
+6,000 calls in minutes beside about 5,900 a day of live runs, past both the hourly (5,000)
+and the daily (10,000) limits, and prod's next live runs fail with a 429. So prod's image,
+which starts its history schedule, is pinned only after staging's backfill logs
+`remaining: 0`. Each run logs its progress:
 
 ```bash
 kubectl -n <env> logs job/dagster-run-<run-id> | grep -E 'loaded .* rows|remaining:|no request made|PASS='
@@ -999,7 +1017,10 @@ is the log before the first live run, and is not an error.
 **Check after a deploy.** In the first live run: the weighted calls it logs against the
 formula in the source README (about 345 for 203 cities, 8.5 for 5); each job's duration and
 memory peak (the run logs its container's); the backfill's `remaining`; and R2's size, in
-Cloudflare, against the 10 GB of the account.
+Cloudflare, against the 10 GB of the account. A history run of a full 3,000-call budget has
+not been timed against the real API: Kubernetes stops a run at 25 minutes, and one stopped
+during the load keeps its committed batches but never reaches dbt. Time staging's first
+backfill run before prod's; if a full budget does not fit, lower `HISTORY_MAX_WEIGHTED_CALLS`.
 
 ## Disaster recovery
 

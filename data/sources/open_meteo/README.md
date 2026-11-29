@@ -266,7 +266,10 @@ Two assets in [`assets/__init__.py`](assets/__init__.py), one per job
 
 **The budget.** The history run spends at most 3,000 weighted calls: with the live runs
 (about 5,775 a day in prod) a day stays under 10,000 and a month under 300,000, and the
-first backfill, about 126,000 calls, takes about six weeks. In steady state a week of
+first backfill, about 126,000 calls, takes about six weeks. Both environments have the same
+budget and share the quota, so only one backfills at a time: staging's (about 3,100 calls,
+two days) finishes before prod's history job first runs. After that, staging adds about 140
+live calls a day and 42 a week of history. In steady state a week of
 history is about 1,700 calls (203 cities × 8.4), and `min_days` makes the daily run ask
 only when a week has built up, so the budget is a ceiling there.
 

@@ -92,10 +92,12 @@ asserts it: a sensor that is off sends nothing):
   cut to 10,000 bytes (Healthchecks.io stores 100 kB). It e-mails at once.
 
 The Open-Meteo jobs have no success ping of their own: `run_failure_alarm` covers a
-failure of any job, and the freshness checks of their tables
-([warehouse](../warehouse/README.md#tests)) cover silence. A second Healthchecks.io check
-per environment would need the operator's console and a second sealed Secret, for a
-signal the first two already give.
+failure of any job, but nothing alarms if they stop running while `usgs` keeps pinging.
+The freshness checks of their tables ([warehouse](../warehouse/README.md#tests)) show such
+a silence only when someone runs `dbt source freshness`: no job or schedule runs it yet.
+A second Healthchecks.io check per
+environment would close that gap, at the cost of the operator's console and a second
+sealed Secret; it is not built.
 
 Each call is tried three times, with a 10-second timeout, and then raises, so
 the sensor's tick fails and shows in the UI. Dagster still moves past the run

@@ -206,11 +206,17 @@ def test_the_daily_budget_fits_the_free_tier() -> None:
     """Open-Meteo allows 10,000 a day and 300,000 a month, from both environments' IP.
 
     The live runs cost about 5,775 a day in prod (the source README's table); the history
-    budget beside them stays under both limits, a month of it included.
+    budget beside them stays under both limits, a month of it included. Only one environment
+    backfills at a time (runbook, Watch the backfill): beside prod's backfill, staging's 5
+    cities add their live runs and a week of history at a time, about 42 calls.
     """
     live_a_day = 5_775
-    assert live_a_day + assets.HISTORY_MAX_WEIGHTED_CALLS < 10_000
-    assert 30 * (live_a_day + assets.HISTORY_MAX_WEIGHTED_CALLS) < 300_000
+    staging_a_day = live_a_day * 5 / 203 + 5 * 8.4
+    day = live_a_day + assets.HISTORY_MAX_WEIGHTED_CALLS + staging_a_day
+    assert day < 10_000
+    assert 30 * day < 300_000
+    # Two backfills at once would not fit: the rule above is needed, not decorative.
+    assert live_a_day + 2 * assets.HISTORY_MAX_WEIGHTED_CALLS + staging_a_day > 10_000
 
 
 @pytest.mark.parametrize("value", [None, "production"])

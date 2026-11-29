@@ -111,6 +111,9 @@ resources and credentials as `usgs`. Open-Meteo's free tier allows 10,000 weight
 day and 300,000 a month, from one IP address shared by staging and prod: the live runs cost
 about 5,775 a day in prod and the history budget adds at most 3,000, so a day stays under
 10,000 and a month under 300,000 ([source](../data/sources/open_meteo/README.md#the-call-budget)).
+That holds while only one environment backfills: staging's backfill (about two days) must
+reach `remaining: 0` before prod's history job first runs, or the two budgets together pass
+the daily limit (runbook, *Watch the backfill*).
 The [runbook](runbook.md#the-open-meteo-jobs) says how to operate them.
 
 The [pipeline heartbeat](runbook.md#pipeline-heartbeat) verifies that runs keep

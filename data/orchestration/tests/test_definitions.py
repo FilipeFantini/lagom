@@ -610,3 +610,32 @@ def test_no_job_or_schedule_carries_the_full_refresh_tag(defs) -> None:  # type:
     from lagom_orchestration.definitions import FULL_REFRESH_TAG
 
     assert not [j.name for j in defs.resolve_all_job_defs() if FULL_REFRESH_TAG in j.tags]
+
+
+def test_the_runbooks_full_refresh_tag_keeps_the_runs_request_and_credentials(defs) -> None:  # type: ignore[no-untyped-def]
+    """A Launchpad tag replaces the job's `dagster-k8s/config` whole, not key by key.
+
+    So the value the runbook gives must repeat the run's request and every writer
+    variable, and change only the memory limit and DuckDB's. A copy that drifted from the
+    code would launch a run without the lake's credentials, or with the normal limit.
+    """
+    import json
+
+    from lagom_orchestration.definitions import RUN_RESOURCES, RUN_TAGS, WRITER_ENV
+
+    runbook = (Path(__file__).resolve().parents[3] / "docs" / "runbook.md").read_text()
+    section = runbook.split("**Rebuild `fct_conditions_hourly` whole", 1)[1]
+    block = re.search(r"```json\n(.+?)\n```", section, re.DOTALL)
+    assert block, "the runbook's full-refresh section has no JSON tag value"
+    expected = {
+        "container_config": {
+            "resources": {"requests": RUN_RESOURCES["requests"], "limits": {"memory": "2Gi"}},
+            "env": [*WRITER_ENV, {"name": "LAGOM_DUCKDB_MEMORY_LIMIT", "value": "1000MB"}],
+        }
+    }
+    assert json.loads(block.group(1)) == expected
+    # It is the history job's own tag with the limit raised, and the asset it names is
+    # one the history job builds.
+    history = _job(defs, "open_meteo_history")
+    assert json.loads(history.tags["dagster-k8s/config"]) == RUN_TAGS["dagster-k8s/config"]
+    assert AssetKey(["gold", "fct_conditions_hourly"]) in history.asset_layer.executable_asset_keys
