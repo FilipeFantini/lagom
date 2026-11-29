@@ -481,6 +481,11 @@ the check goes down at once. Configure these checks in its console:
 - Grace: 20 minutes. Review duration in Dagster if normal runs approach it.
 - Integration: e-mail to the operator.
 
+The Open-Meteo jobs add no check: `run_failure_alarm` sends their failures to the same
+check. A silence (their schedules stopped while `usgs` runs) alarms nothing; the freshness
+checks of their tables ([warehouse](../data/warehouse/README.md#tests)) show it only when
+`dbt source freshness` is run by hand.
+
 The check's schedule must match the `usgs` schedule in
 `data/orchestration/lagom_orchestration/definitions.py`. Change it by hand in
 the console **before** a schedule change reaches the environment: until both
@@ -902,6 +907,120 @@ restarts repeatedly, check `kubectl logs --previous` and the readiness
 of the `dagster` database and code server. If the pipeline runs but the
 alarm is stale, inspect the daemon's sensor ticks as described in
 [Pipeline heartbeat](#pipeline-heartbeat).
+
+### The Open-Meteo jobs
+
+Two jobs load the Open-Meteo weather and air quality and build their models
+([data](data.md#orchestration--dagster-jobs),
+[source](../data/sources/open_meteo/README.md)): `open_meteo_live` every two hours at :20
+and `open_meteo_history` daily at 03:40 (UTC). They take their turn in the run slot, under
+the pipeline tag `open_meteo`, which the run queue limits to one run, and use the same Pod
+resources and credentials as `usgs`. A failure of either calls `run_failure_alarm`; **there
+is no Healthchecks.io check of their own**, because that sensor covers every job's failure
+and the freshness checks cover silence
+([pipeline heartbeat](#pipeline-heartbeat)).
+
+**The environment variable.** Each environment's `infra/dagster-<env>/values.yaml` sets
+`LAGOM_ENVIRONMENT` (`staging` or `prod`) on the code server, and every run inherits it. It
+decides the cities (staging 5, prod 203) and how long forecasts are kept (7 and 30 days). A
+missing or unknown value fails the Open-Meteo asset and the maintenance step with
+`environment variable LAGOM_ENVIRONMENT is not set` (or `is 'x'`), before they touch the lake;
+the code location still loads and `usgs` still runs. **Roll it out in this order:** the
+values first (a variable the image does not read is inert), then the image that reads it. An
+image pinned before its environment's values carry the variable makes the maintenance job
+fail every night.
+
+**First load in an environment.** The jobs read each other's tables only through dbt, so
+the first runs have an order. `open_meteo_live` builds a forecast that joins air quality, so
+it fetches air quality at 10:20 and 22:20 **and on any run while the air-quality table has no
+rows**: the first live run in an environment creates the table itself, and no run waits for
+10:20 or 22:20. `open_meteo_history` builds the history models, which the live job's models
+do not read. So after the image reaches an environment either job may run first; check that
+a history run ends `PASS=` with no error, then that a live run does.
+
+**Rebuild `fct_conditions_hourly` whole (`--full-refresh`).** The table is incremental: a
+normal run touches only the keys loaded since the last build. A change to its columns (the
+contract fails the build loudly) or to its logic needs it rebuilt whole, and that is the one
+operation that does not fit a run's 1 GiB: at prod size it took about 1.6 to 1.8 GiB of
+anonymous memory (measured on synthetic data, so allow more). **Never in the normal run
+Pod.** In prod, check the node has room first (`kubectl top node`): the larger limit is a
+burst the budget does not count. Then, on the `open_meteo_history` job page, select the
+asset `gold/fct_conditions_hourly` alone in the graph and open the Launchpad from
+*Materialize selected* ▾. Selecting the model, not the whole job, matters: the job's load
+step yields nothing when it makes no request, which is most days, and Dagster then skips the
+dbt step, so the run would succeed without rebuilding anything. In *Edit tags*, add
+`lagom/dbt-full-refresh` with the value `true`, and give `dagster-k8s/config` this value. A
+run's tag replaces the job's tag of the same key whole, so it repeats the run's request and
+credentials and changes only the memory limit and DuckDB's, which is why it is this long
+(`tests/test_definitions.py` checks it against the code):
+
+```json
+{"container_config": {"resources": {"requests": {"cpu": "50m", "memory": "768Mi"}, "limits": {"memory": "2Gi"}}, "env": [{"name": "PG_URI", "valueFrom": {"secretKeyRef": {"name": "postgres-app", "key": "uri"}}}, {"name": "LAGOM_R2_ACCESS_KEY_ID", "valueFrom": {"secretKeyRef": {"name": "r2-lake", "key": "ACCESS_KEY_ID"}}}, {"name": "LAGOM_R2_SECRET_ACCESS_KEY", "valueFrom": {"secretKeyRef": {"name": "r2-lake", "key": "ACCESS_SECRET_KEY"}}}, {"name": "LAGOM_R2_ENDPOINT", "valueFrom": {"secretKeyRef": {"name": "r2-lake", "key": "ENDPOINT"}}}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__CATALOG", "value": "$(PG_URI)"}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__STORAGE__CREDENTIALS__AWS_ACCESS_KEY_ID", "value": "$(LAGOM_R2_ACCESS_KEY_ID)"}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__STORAGE__CREDENTIALS__AWS_SECRET_ACCESS_KEY", "value": "$(LAGOM_R2_SECRET_ACCESS_KEY)"}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__STORAGE__CREDENTIALS__ENDPOINT_URL", "value": "$(LAGOM_R2_ENDPOINT)"}, {"name": "LAGOM_LAKE_CATALOG", "value": "ducklake:postgres:$(PG_URI)?sslmode=require"}, {"name": "LAGOM_DUCKDB_MEMORY_LIMIT", "value": "1000MB"}]}}
+```
+
+Staging has no UI: it has 5 cities, so
+the table is small, and a full refresh there is `dbt build --full-refresh` from a
+workstation attached to its lake. The table is rebuilt in one statement, so a run killed
+midway leaves the old table.
+
+**Watch the backfill.** The history job loads from 2024-02-01, within 3,000 weighted calls a
+day: for 203 cities about 126,000 calls, six weeks; for the 5 staging cities about 3,100,
+two days. **Only one environment backfills at a time.** Both history jobs have the same
+budget, at the same hour, and the quota is per IP address: two backfills together spend
+6,000 calls in minutes beside about 5,775 a day of both environments' steady load, past both the hourly (5,000)
+and the daily (10,000) limits, and prod's next live runs fail with a 429. So prod's image,
+which starts its history schedule, is pinned only after staging's backfill logs
+`remaining: 0`. Each run logs its progress:
+
+```bash
+kubectl -n <env> logs job/dagster-run-<run-id> | grep -E 'loaded .* rows|remaining:|no request made|PASS='
+```
+
+`remaining: 12000 requests, 98000.0 weighted calls; waiting for more days: 0 (resource, city)
+pairs` falls by about 3,000 calls a day (prod's UI shows it as metadata on the asset
+`open_meteo/era5`). It reaches `remaining: 0` when the history has caught up; from then a run
+asks for a week at a time, so most daily runs log `0 requests` and `no request made: the models
+are not rebuilt`, and the models rebuild about once a week. **Until it catches up,
+`dbt source freshness` reports errors for previous runs and ERA5, truthfully**: the newest hour
+loaded is long ago. Check every few days that the figure falls; a run that fails does not
+stop the backfill, because the next one resumes from the state.
+
+**What a 429 means.** `OpenMeteoError: forecast (https://api.open-meteo.com/v1/forecast) for
+city 'delhi': HTTP 429 after 4 attempts: Daily API request limit exceeded` is the free tier's
+10,000 weighted calls a day spent (the quota is per IP address, so staging and prod share it).
+The run fails after the batches it committed, and the next day's resumes. Do not run the job
+again that day: each retry spends calls and fails again. A minute or hour limit instead
+says so in the reason and clears in minutes; the retry (10, 20 and 40 seconds) usually
+outlasts it. Look at the sum of both environments' weighted calls, logged by each run
+(`loaded 845 rows for forecast (5 requests, 8.5 weighted calls)`), before raising a budget.
+
+**Reset the history by hand.** The progress is dlt's state, saved in the lake with each load.
+Starting the history again, from `since` in `source.yaml` or another day, is a decision and
+costs the whole backfill's calls again (the rows merge, so nothing duplicates). With the
+environment's lake attached read-write (the same attach as the code in `lake.py`), delete the
+pipeline's state, and the next run starts from `history.since`:
+
+```sql
+DELETE FROM lake.bronze._dlt_pipeline_state WHERE pipeline_name = 'open_meteo';
+```
+
+Tried against a DuckLake on disk: the next run asked for the history from the start, and
+loaded the same rows. A different `--since` than the one the history started with is refused
+(`HistoryStateError`), so to move the start, reset first.
+
+**Retention.** `lake_maintenance` deletes the forecast issues older than the retention before
+it compacts, and logs `deleted N Open-Meteo forecast rows issued more than 7 days ago`. The
+files release when the snapshots that still see the rows expire, 7 days later, so R2 shrinks
+a week after the rows go. A second run deletes nothing. `no Open-Meteo forecast table yet`
+is the log before the first live run, and is not an error.
+
+**Check after a deploy.** In the first live run: the weighted calls it logs against the
+formula in the source README (about 345 for 203 cities, 8.5 for 5); each job's duration and
+memory peak (the run logs its container's); the backfill's `remaining`; and R2's size, in
+Cloudflare, against the 10 GB of the account. A history run of a full 3,000-call budget has
+not been timed against the real API: Kubernetes stops a run at 25 minutes, and one stopped
+during the load keeps its committed batches but never reaches dbt. Time staging's first
+backfill run before prod's; if a full budget does not fit, lower `HISTORY_MAX_WEIGHTED_CALLS`.
 
 ## Disaster recovery
 

@@ -54,3 +54,12 @@ select = ["E", "F", "I", "B", "UP"]
 [tool.mypy]
 strict = true
 ignore_missing_imports = true
+# CI checks each source's assets/ from this directory (`mypy lagom_orchestration
+# ../../data/sources/*/assets`). With one source the module was named `assets`; with two,
+# mypy refuses the duplicate. Naming each by its path from the repository root, as the
+# code location imports it (`data.sources.<source>.assets`), keeps them apart. The
+# dashboards' check (`mypy lagom_orchestration ../../data/dashboards`) imports its
+# modules as top-level ones (PYTHONPATH `data/dashboards`), so that directory is a base
+# of its own, ahead of the root.
+explicit_package_bases = true
+mypy_path = "../dashboards,../.."

@@ -10,8 +10,9 @@
 # only describes the query. The scope is the lake's data path, from the same
 # variable the attach uses, so it is the bucket in the cluster and a directory
 # in CI, and the boards can read nothing else. Everything else is the
-# warehouse's profile, and must be kept the same; the variables are in
-# data/orchestration/README.md.
+# warehouse's profile, and must be kept the same, bar its `config_options`: they size
+# the memory of a build (temporary directory included), and dct, which closes file access,
+# cannot connect with them. The variables are in data/orchestration/README.md.
 #
 # The attach is read-only. The render, `check_boards.py` and `dbt docs generate`
 # read the lake and write nothing, and the cluster's role for them could not

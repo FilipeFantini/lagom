@@ -5,6 +5,9 @@
 !data/orchestration/lagom_orchestration/
 !data/sources/usgs/ingestion/
 !data/sources/usgs/assets/
+!data/sources/open_meteo/ingestion/
+!data/sources/open_meteo/assets/
+!data/sources/open_meteo/cities.csv
 !data/warehouse/dbt_project.yml
 !data/warehouse/profiles.yml
 !data/warehouse/macros/

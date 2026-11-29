@@ -3,15 +3,16 @@
 Extraction and load of hourly weather and air quality for about 200 cities into
 the `bronze` schema. The source of the Outdoor Endurance Monitor
 ([ADR-0057](../../../docs/adr/0057-outdoor-endurance-monitor.md)), phase 1. This
-directory holds the ingestion code and the city list; the Dagster assets, the
-dbt models and the schedules arrive in the next parts of the phase, so nothing
-runs it on a timer yet.
+directory holds the ingestion code, the city list and the Dagster assets
+([`assets/`](assets/__init__.py)); the dbt models are in
+[`data/warehouse`](../../warehouse/README.md#the-open-meteo-models) and the two
+jobs and their schedules in [`data/orchestration`](../../orchestration/README.md).
 
 | | |
 |---|---|
 | **Source** | Four free Open-Meteo APIs, no key: Forecast (`api.open-meteo.com`), Air Quality (`air-quality-api.open-meteo.com`), Previous Runs (`previous-runs-api.open-meteo.com`) and Historical Weather, which serves ERA5 (`archive-api.open-meteo.com`). The cities' coordinates come from Open-Meteo's Geocoding API once, and are committed. |
 | **Destination** | dlt `ducklake` destination in staging and prod, dataset `bronze`, tables `open_meteo_*`. The command line takes the destination as a required argument, as USGS's does |
-| **Freshness** | Set with the dbt models, in the next part of the phase |
+| **Freshness** | Checked by dbt per table ([warehouse tests](../../warehouse/README.md#tests)): forecast 3 h / 6 h, air quality 14 h / 26 h, previous runs and ERA5 9 / 16 days |
 | **Volume** | one forecast run is about 34,000 rows (203 cities × 168 hours); history is about 0.4–0.5 GB for 200 cities over three years ([ADR-0057](../../../docs/adr/0057-outdoor-endurance-monitor.md), the spike) |
 
 ## The resources
@@ -45,8 +46,9 @@ tomorrow cannot change a column's type.
 
 **Forecasts are kept as issued.** `forecast` has `issued_at`, the run's time
 floored to the hour in UTC, in its key: each hourly run adds the rows of a new
-issue, and a rerun in the same hour merges onto the same rows. Retention (30
-days in prod, 7 in staging) is the next part's job. `air_quality` has no issue
+issue, and a rerun in the same hour merges onto the same rows. `lake_maintenance`
+deletes the rows older than the retention, 30 days in prod and 7 in staging
+([how the environment is known](#which-cities-an-environment-loads)). `air_quality` has no issue
 in its key: the newest forecast replaces the older one for the same hour, and
 `fetched_at` says when.
 
@@ -161,6 +163,18 @@ batches of `batch_weighted_calls` (500), each its own pipeline run, so a failure
 (a spent quota, an outage) keeps everything before the failing batch, and the
 rerun starts there.
 
+**A week at a time.** A request costs the same for one day as for fourteen, so a
+daily history run that fetched each new day would pay about seven times the weekly
+plan. `history.min_days` (7) is the fewest days a (resource, city) must have pending
+for the run to ask for them; a pair with fewer waits for a later run, and the run
+reports how many wait (`waiting: 609 (resource, city) pairs with too few days
+pending`). A backfill owes years, so it is not held back: the rule is decided once,
+when the plan first reaches a pair, and the last few days of a backfill are loaded
+with the rest. A window that fits in one request (`chunk_days` or less) is sent as
+one, not cut at the next chunk boundary, which would otherwise make two requests of a
+week that straddles it. `--min-days 1` loads whatever is pending, for an operator who
+wants a day now.
+
 **Idempotent.** Loading a day twice merges onto the same key. A finished window
 makes no request at all: the second invocation reports 0 requests and loads
 nothing new.
@@ -188,7 +202,7 @@ not fetch it again.
 ## Running it
 
 By hand, everything runs from the repository root, because dlt reads `.dlt/` from
-the working directory. In staging and prod Dagster will run it, with the
+the working directory. In staging and prod Dagster runs it, with the
 destination from dlt's environment variables
 ([USGS README](../usgs/README.md#running-it) explains both).
 
@@ -199,6 +213,16 @@ uv run --project data/sources/open_meteo python data/sources/open_meteo/ingestio
 `--destination` and `--cities` have no default, so a run never writes somewhere,
 or for a number of cities, nobody chose. `--cities staging` selects the five
 `in_staging` cities; `all` the whole list.
+
+### Which cities an environment loads
+
+Dagster does not pass a flag: the assets read `LAGOM_ENVIRONMENT`, which each
+environment's Helm values set on the code server (and so on every run). `staging`
+loads `--cities staging` and keeps the forecasts 7 days; `prod` loads `all` and
+keeps them 30. A missing or unknown value fails the asset, and the maintenance step,
+naming the variable; the code location still loads, so `usgs` is unaffected. The
+mapping is
+[`lagom_orchestration/environment.py`](../../orchestration/lagom_orchestration/environment.py).
 
 dlt sends anonymous usage telemetry unless `RUNTIME__DLTHUB_TELEMETRY=false` is
 set. The tests set it; set it wherever the pipeline runs.
@@ -221,12 +245,43 @@ uv run --project data/sources/open_meteo python data/sources/open_meteo/ingestio
 
 It prints the rows handed to dlt for each table, the weighted calls spent, and
 `remaining: N requests, W weighted calls; run again to continue`. `--resources`
-picks some of the resources, `--until` stops earlier than the API has settled, and
-`--since` is the first day of the history (default `history.since`, 2024-02-01).
+picks some of the resources, `--until` stops earlier than the API has settled,
+`--min-days` overrides `history.min_days`, and `--since` is the first day of the
+history (default `history.since`, 2024-02-01).
 
 **Try DuckLake locally**, as in the [USGS README](../usgs/README.md#running-it):
 the same command with `--destination ducklake` from `data/orchestration`'s
 environment, and the catalog and files in a temporary directory.
+
+## In Dagster
+
+Two assets in [`assets/__init__.py`](assets/__init__.py), one per job
+([orchestration](../../orchestration/README.md), the
+[runbook](../../../docs/runbook.md#the-open-meteo-jobs)):
+
+| Job | When (UTC) | Asset | What |
+|---|---|---|---|
+| `open_meteo_live` | `20 */2 * * *` | `open_meteo_live_bronze` | `live` for the environment's cities: the forecast every run, and air quality at 10:20 and 22:20 only (`AIR_QUALITY_HOURS_UTC`), and in any run while the air-quality table has no row (an environment's first run, so the models after it find the table; the asset looks in the lake, read-only). CAMS updates every 12 hours, so asking more often buys the same values at 1.6 calls a city; these two hours are an assumption to check in staging (the values change between the two fetches) |
+| `open_meteo_history` | `40 3 * * *` | `open_meteo_history_bronze` | `history` with `--max-weighted-calls 3000`: previous runs, air quality, ERA5 last |
+
+**The budget.** The history run spends at most 3,000 weighted calls: with the live runs
+(about 5,775 a day in prod) a day stays under 10,000 and a month under 300,000, and the
+first backfill, about 126,000 calls, takes about six weeks. Both environments have the same
+budget and share the quota, so only one backfills at a time: staging's (about 3,100 calls,
+two days) finishes before prod's history job first runs. After that, staging's steady load
+is the table's "about 140", already in the total. In steady state a week of
+history is about 1,700 calls (203 cities × 8.4), and `min_days` makes the daily run ask
+only when a week has built up, so the budget is a ceiling there.
+
+**The environment** picks the cities and the retention, from `LAGOM_ENVIRONMENT`
+([above](#which-cities-an-environment-loads)): staging loads `--cities staging` and keeps
+forecasts 7 days, prod `all` and 30. `lake_maintenance` deletes the older issues of
+`open_meteo_forecast`, by `issued_at`, before it compacts.
+
+**What the models build.** The live job builds the cities' and the forecast's models, the
+history job the history's; Dagster skips the history job's models when the run made no
+request. Silver is a set of views, so only gold is rewritten
+([warehouse](../../warehouse/README.md#the-open-meteo-models)).
 
 ## The city list
 
@@ -326,5 +381,9 @@ these credits.
   (above).
 - **A quota spent mid-run fails the run,** after the batches already committed;
   nothing waits for tomorrow.
+- **Staging and prod share the quota, and nothing coordinates them.** Each paces itself
+  to 300 weighted calls a minute, half the limit, so two runs at the same minute could
+  reach it. Staging has 5 cities, so only its first backfill (about 3,100 calls, 10 minutes)
+  could overlap one of prod's; the retry outlasts a spent minute.
 - **Forecasts older than the retention are not ours to replay;** Previous Runs is
   the record by lead time, one issue a day.

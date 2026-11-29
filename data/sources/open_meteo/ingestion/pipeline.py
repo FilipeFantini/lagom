@@ -84,6 +84,7 @@ class HttpSettings:
 class HistorySettings:
     since: date
     chunk_days: int
+    min_days: int
     batch_weighted_calls: float
     era5_delay_days: int
 
@@ -167,6 +168,9 @@ def load_config(path: Path) -> Settings:
         raise ConfigError(
             f"history.chunk_days: at most 14 (longer requests cost more), got {chunk_days}"
         )
+    min_days = _positive_number(
+        _require(history, "min_days", "history"), "history.min_days", integer=True
+    )
     backoff = _require(http, "backoff_seconds", "http")
     if not isinstance(backoff, int | float) or isinstance(backoff, bool) or backoff < 0:
         raise ConfigError(f"http.backoff_seconds: must be a number >= 0, got {backoff!r}")
@@ -234,6 +238,7 @@ def load_config(path: Path) -> Settings:
         history=HistorySettings(
             since=since,
             chunk_days=chunk_days,
+            min_days=min_days,
             batch_weighted_calls=_positive_number(
                 _require(history, "batch_weighted_calls", "history"), "history.batch_weighted_calls"
             ),
@@ -661,6 +666,7 @@ def plan_history(
     since: date,
     ends: dict[str, date],
     chunk_days: int,
+    min_days: int,
     through: Callable[[str, str], date],
 ) -> Iterator[Task]:
     """The requests still to make, in time order: chunk, then resource, then city.
@@ -669,17 +675,44 @@ def plan_history(
     the first day not loaded yet. Time order keeps the lake usable at any stop:
     every resource has the same days. A chunk is `chunk_days` long counted from
     `since`; a window that stopped mid-chunk resumes from `through`.
+
+    Two rules keep the cost of a steady state at one request per window:
+
+    - A request costs the same for one day as for fourteen, so a (resource, city)
+      with fewer than `min_days` days pending when the plan first reaches it is
+      left for a later run. A backfill owes years, so it is never held back; its
+      last few days wait with the rest.
+    - A window whose remaining days fit in one request is sent as one, instead of
+      being cut at the next chunk boundary into two.
     """
+    owed: dict[tuple[str, str], bool] = {}
+    finished: set[tuple[str, str]] = set()
     chunk_start = since
     last = max(ends[name] for name in resources)
     while chunk_start <= last:
         chunk_end = chunk_start + timedelta(days=chunk_days - 1)
         for name in resources:
-            end = min(chunk_end, ends[name])
             for city in cities:
-                start = max(chunk_start, through(name, city.city_id))
-                if start <= end:
-                    yield Task(name, city, start, end)
+                pair = (name, city.city_id)
+                if pair in finished:
+                    continue
+                first = through(name, city.city_id)
+                if pair not in owed:
+                    owed[pair] = (ends[name] - first).days + 1 >= min_days
+                if not owed[pair]:
+                    continue
+                start = max(chunk_start, first)
+                if start > ends[name]:
+                    continue
+                if (ends[name] - start).days + 1 <= chunk_days:
+                    end = ends[name]
+                    finished.add(pair)
+                else:
+                    end = chunk_end
+                # A pair loaded past this chunk, by an earlier batch: nothing left in it.
+                if start > end:
+                    continue
+                yield Task(name, city, start, end)
         chunk_start += timedelta(days=chunk_days)
 
 
@@ -701,6 +734,7 @@ class BatchResult:
     finished: bool = False
     remaining_requests: int = 0
     remaining_weighted_calls: float = 0.0
+    waiting_pairs: int = 0
 
 
 def _history_rows(
@@ -712,6 +746,7 @@ def _history_rows(
     now: datetime,
     since: date,
     ends: dict[str, date],
+    min_days: int,
     cap: float,
     result: BatchResult,
 ) -> Iterator[Any]:
@@ -735,12 +770,20 @@ def _history_rows(
         endpoint = settings.endpoints[task.resource]
         return weighted_calls(len(endpoint.requested_variables), (task.end - task.start).days + 1)
 
+    # Pairs with some days pending, but fewer than `min_days`: they wait for a later run.
+    result.waiting_pairs = sum(
+        1
+        for name in resources
+        for city in cities
+        if 0 < (ends[name] - through(name, city.city_id)).days + 1 < min_days
+    )
     plan = plan_history(
         resources,
         cities,
         since=since,
         ends=ends,
         chunk_days=settings.history.chunk_days,
+        min_days=min_days,
         through=through,
     )
     for task in plan:
@@ -843,6 +886,9 @@ class RunReport:
     weighted_calls: float = 0.0
     remaining_requests: int = 0
     remaining_weighted_calls: float = 0.0
+    # History only: (resource, city) pairs that had some days pending, but fewer than
+    # `min_days`, when the run started. They wait for a later run.
+    waiting_pairs: int = 0
 
 
 def _new_pipeline(destination: str | Destination[Any, Any], settings: Settings) -> dlt.Pipeline:
@@ -939,6 +985,7 @@ def run_history(
     resources: Sequence[str] = HISTORY_RESOURCES,
     since: date | None = None,
     until: date | None = None,
+    min_days: int | None = None,
     config_path: Path = CONFIG_PATH,
     cities_path: Path = CITIES_PATH,
     sleep: Callable[[float], None] = time.sleep,
@@ -952,6 +999,10 @@ def run_history(
     would pass the budget and reports what remains. Weekly runs and the first backfill
     are the same call, with a different budget.
 
+    A (resource, city) with fewer than `min_days` days pending (default
+    `history.min_days`) is left for a later run: a request costs the same for one day
+    as for fourteen, so a daily run would otherwise pay a week's price for a day.
+
     The work is committed in batches of `batch_weighted_calls`, so a failure (a spent
     quota, say) keeps everything loaded before the failing batch.
     """
@@ -959,13 +1010,17 @@ def run_history(
     _check_resources(resources, HISTORY_RESOURCES)
     if max_weighted_calls <= 0:
         raise ValueError(f"max_weighted_calls must be positive, got {max_weighted_calls}")
+    if min_days is not None and min_days < 1:
+        raise ValueError(f"min_days must be at least 1, got {min_days}")
     settings = load_config(config_path)
     cities = select_cities(load_cities(cities_path), subset)
     start = since or settings.history.since
+    wait_days = settings.history.min_days if min_days is None else min_days
     ends = settled_ends(settings, now, until)
     client = OpenMeteoClient(settings.http, sleep=sleep, clock=clock)
     pipeline = _new_pipeline(destination, settings)
     report = RunReport()
+    first_batch = True
     while True:
         spent = client.weighted_calls
         left = max_weighted_calls - spent
@@ -980,6 +1035,7 @@ def run_history(
             now=now,
             since=start,
             ends=ends,
+            min_days=wait_days,
             cap=cap,
             result=result,
         )
@@ -988,6 +1044,9 @@ def run_history(
         _count_rows(pipeline, report, settings)
         report.remaining_requests = result.remaining_requests
         report.remaining_weighted_calls = result.remaining_weighted_calls
+        if first_batch:
+            report.waiting_pairs = result.waiting_pairs
+            first_batch = False
         # Done; or the whole budget, not just this batch's share, was what stopped it; or a
         # batch that made no request could not fit even one.
         if result.finished or left <= settings.history.batch_weighted_calls:
@@ -997,6 +1056,12 @@ def run_history(
     report.requests = client.requests
     report.weighted_calls = client.weighted_calls
     _log_report("history", report)
+    if report.waiting_pairs:
+        logger.info(
+            "open_meteo history run: %d (resource, city) pairs wait for %d days to be pending",
+            report.waiting_pairs,
+            wait_days,
+        )
     return report
 
 
@@ -1010,6 +1075,16 @@ def _date(text: str) -> date:
         raise argparse.ArgumentTypeError(f"'{text}' is not a date such as 2024-02-01") from err
 
 
+def _positive_int(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"'{text}' is not a whole number of at least 1")
+    return value
+
+
 def _print_report(report: RunReport) -> None:
     for table, count in sorted(report.rows.items()):
         print(f"handed to dlt: {count} rows for {table}")
@@ -1019,6 +1094,8 @@ def _print_report(report: RunReport) -> None:
             f"remaining: {report.remaining_requests} requests, "
             f"{report.remaining_weighted_calls:.1f} weighted calls; run again to continue"
         )
+    if report.waiting_pairs:
+        print(f"waiting: {report.waiting_pairs} (resource, city) pairs with too few days pending")
 
 
 def main(argv: Sequence[str], now: datetime) -> int:
@@ -1056,6 +1133,12 @@ def main(argv: Sequence[str], now: datetime) -> int:
         help="stop before the request that would pass this many weighted calls in this invocation",
     )
     history.add_argument(
+        "--min-days",
+        type=_positive_int,
+        help="leave a (resource, city) with fewer days pending for a later run "
+        "(default: history.min_days in source.yaml; 1 loads whatever is pending)",
+    )
+    history.add_argument(
         "--since",
         type=_date,
         help="first day of the history (default: history.since in source.yaml)",
@@ -1075,6 +1158,7 @@ def main(argv: Sequence[str], now: datetime) -> int:
             resources=args.resources,
             since=args.since,
             until=args.until,
+            min_days=args.min_days,
         )
     _print_report(report)
     return 0

@@ -12,6 +12,13 @@ models:
     staging:
       +materialized: table
       +schema: silver
+      # Open-Meteo's silver is a view, not a table: it is bronze, row for row, and bronze
+      # holds tens of millions of rows (previous runs: 8 leads for each hour of each city
+      # since 2024). A table would copy them on every build, and DuckLake keeps the
+      # replaced files for the 7 days of snapshots, which R2's free 10 GB cannot hold.
+      # A view costs nothing to build and is always as current as bronze.
+      open_meteo:
+        +materialized: view
     marts:
       +materialized: table
       +schema: gold

@@ -8,10 +8,11 @@ limits, see [Platform](platform.md).
 ```mermaid
 flowchart LR
     source["USGS earthquake API"] --> dlt["dlt ingestion"]
-    dlt --> bronze["Bronze · typed source revisions"]
+    weather["Open-Meteo weather and air quality APIs"] --> dlt
+    dlt --> bronze["Bronze · typed source records"]
     bronze --> dbt["dbt on DuckDB"]
-    dbt --> silver["Silver · latest revision per event"]
-    silver --> gold["Gold · earthquakes and daily counts"]
+    dbt --> silver["Silver · latest revision per event, or bronze typed as views"]
+    silver --> gold["Gold · earthquakes and daily counts; city conditions and forecasts"]
     gold --> charts["dbt Charts"]
     charts --> pages["Static pages in R2"]
 ```
@@ -33,7 +34,9 @@ Its pipeline is a Python loop rather than the REST source, because the API
 answers in columns, and it keeps its backfill progress in dlt's state. Bronze
 holds forecasts as issued, air quality, previous runs by lead time and ERA5. The
 [source documentation](../data/sources/open_meteo/README.md) describes the keys,
-the call budget, the backfill and the replay limits. It is not scheduled yet.
+the call budget, the backfill and the replay limits. Dagster runs it as two jobs, `open_meteo_live`
+and `open_meteo_history` ([jobs](#orchestration--dagster-jobs)); the environment picks its cities
+(staging 5, prod 203) and how long it keeps the forecasts it fetched (7 and 30 days).
 
 ## Storage — DuckLake on R2
 
@@ -64,6 +67,12 @@ contracts, which specify column names and types. USGS publishes
 `fct_earthquakes` and `agg_earthquakes_daily_region`. See the
 [warehouse decisions and tests](../data/warehouse/README.md#what-the-models-decide).
 
+Open-Meteo's silver is a set of views over bronze, row for row, and its gold has three
+tables: `dim_endurance_city`, `fct_conditions_hourly` (the history, one row per city and hour)
+and `fct_forecast_hourly` (each city's newest forecast). The
+[warehouse documentation](../data/warehouse/README.md#the-open-meteo-models) explains the
+views, the null policy and the hard limits that fail a build.
+
 Gold holds earthquakes that have a magnitude. USGS now and then publishes
 one without; it stays in silver, and a warning test counts it on every build
 (see [what the models decide](../data/warehouse/README.md#what-the-models-decide)).
@@ -91,8 +100,21 @@ warehouse project into one image.
 | Job | Trigger (UTC) | Work |
 |---|---|---|
 | `usgs` | At 06:00 and 18:00 | Ingest USGS revisions, then build and test silver and gold |
-| `lake_maintenance` | Daily at 04:15 | Compact small files, expire snapshots older than seven days, delete unreferenced files and refresh the catalog reader's grants |
+| `open_meteo_live` | Every two hours at :20 (`20 */2 * * *`) | Load the newest weather forecasts for the environment's cities, and air quality at 10:20 and 22:20 (and on any run while its table has no rows); then build the cities' and the forecast's models |
+| `open_meteo_history` | Daily at 03:40 | Load past days within 3,000 weighted calls (a six-week backfill from 2024-02-01, then about one request a week per city); then build the history models, only if it loaded something |
+| `lake_maintenance` | Daily at 04:15 | Delete the Open-Meteo forecast issues past the environment's retention (7 days in staging, 30 in prod), compact small files, expire snapshots older than seven days, delete unreferenced files and refresh the catalog reader's grants |
 | `dashboards` | After a successful `usgs` run | Render, reconcile and publish reports, then dbt's documentation |
+
+The Open-Meteo jobs take their turn in the same run slot, under a pipeline tag of their own
+(`open_meteo`, one at a time, since both save the same dlt state), and use the same
+resources and credentials as `usgs`. Open-Meteo's free tier allows 10,000 weighted calls a
+day and 300,000 a month, from one IP address shared by staging and prod: the live runs cost
+about 5,775 a day in prod and the history budget adds at most 3,000, so a day stays under
+10,000 and a month under 300,000 ([source](../data/sources/open_meteo/README.md#the-call-budget)).
+That holds while only one environment backfills: staging's backfill (about two days) must
+reach `remaining: 0` before prod's history job first runs, or the two budgets together pass
+the daily limit (runbook, *Watch the backfill*).
+The [runbook](runbook.md#the-open-meteo-jobs) says how to operate them.
 
 The [pipeline heartbeat](runbook.md#pipeline-heartbeat) verifies that runs keep
 succeeding. A failure sends its run identifier and redacted error to the same
@@ -199,6 +221,17 @@ with dbt's documentation (2026-11-20, against real data), the peak was 736 MiB
 after the reports and still 736 MiB after the documentation: the
 documentation step, catalog generation included, stayed below the render
 ([#152](https://github.com/FilipeFantini/lagom/issues/152)).
+
+The Open-Meteo history table is the largest in the platform: about 5 million rows by 37
+columns in prod, and incremental, so a run builds only the keys loaded since the last
+build. Measured against synthetic bronze at prod size in a container limited to 1 GiB, running
+the Dagster job (2026-11-28; HTTP mocked, local lake, not R2): one day's history batch peaks at
+791 MiB of anonymous memory with DuckDB limited to 256 MiB and 188 MiB of spill under `/tmp`,
+and the live job at 735 MiB. The margin is about 230 to 290 MiB and not yet measured on real
+data. A full refresh of the table needs about 1.6 to 1.8 GiB and is not run in a run Pod
+([runbook](runbook.md#the-open-meteo-jobs),
+[warehouse](../data/warehouse/README.md#the-open-meteo-models)). Staging, with 5 cities, is 40
+times smaller.
 
 ## Add a source
 

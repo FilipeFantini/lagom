@@ -4,10 +4,13 @@
 -- The privileges are granted by dbt_project.yml; this checks the outcome in the
 -- database, not the config.
 --
--- The refs make dbt build both gold models before this test runs: with no
+-- The refs make dbt build every gold model before this test runs: with no
 -- parent a singular test could run first, before any grant exists.
 -- depends_on: {{ ref('fct_earthquakes') }}
 -- depends_on: {{ ref('agg_earthquakes_daily_region') }}
+-- depends_on: {{ ref('dim_endurance_city') }}
+-- depends_on: {{ ref('fct_conditions_hourly') }}
+-- depends_on: {{ ref('fct_forecast_hourly') }}
 
 with relations as (
     select

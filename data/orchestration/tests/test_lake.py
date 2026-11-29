@@ -1,12 +1,21 @@
+from datetime import UTC, datetime, timedelta
+
+import duckdb
 import psycopg
 import pytest
 
 from lagom_orchestration.lake import (
     _execute,
     _literal,
+    attach_lake,
+    delete_expired_forecasts,
+    forecast_retention_statements,
+    forecast_table_exists,
     grant_reader_access,
     maintenance_statements,
     reader_grant_statements,
+    retain_and_compact,
+    table_has_rows,
 )
 
 
@@ -253,3 +262,186 @@ def test_a_read_only_attach_cannot_write(tmp_path, monkeypatch) -> None:  # type
     with pytest.raises(duckdb.Error):
         reader.execute("CREATE TABLE lake.main.u (v INTEGER)")
     reader.close()
+
+
+# ---------------------------------------------------------------- forecast retention
+
+NOW = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
+
+
+@pytest.fixture
+def local_lake(tmp_path, monkeypatch):  # type: ignore[no-untyped-def]
+    """The environment of a run, pointing at a DuckLake on disk (the R2 secret is unused)."""
+    for name, value in {
+        "HOME": str(tmp_path),  # DuckDB installs its extensions under HOME
+        "LAGOM_LAKE_CATALOG": f"ducklake:{tmp_path / 'catalog.ducklake'}",
+        "LAGOM_LAKE_DATA_PATH": f"{tmp_path / 'data'}/",
+        "LAGOM_LAKE_METADATA_SCHEMA": "main",
+        "LAGOM_R2_ACCESS_KEY_ID": "test",
+        "LAGOM_R2_SECRET_ACCESS_KEY": "test",
+        "LAGOM_R2_ENDPOINT": "https://test.invalid",
+    }.items():
+        monkeypatch.setenv(name, value)
+    return tmp_path
+
+
+def _forecast_table(connection, issues):  # type: ignore[no-untyped-def]
+    """bronze.open_meteo_forecast with two rows per issue, issued `days` before NOW."""
+    connection.execute("CREATE SCHEMA IF NOT EXISTS lake.bronze")
+    connection.execute(
+        "CREATE TABLE lake.bronze.open_meteo_forecast "
+        "(city_id VARCHAR, valid_at TIMESTAMPTZ, issued_at TIMESTAMPTZ, temperature_2m DOUBLE)"
+    )
+    for days in issues:
+        issued = NOW - timedelta(days=days)
+        for city in ("delhi", "madrid"):
+            connection.execute(
+                "INSERT INTO lake.bronze.open_meteo_forecast VALUES (?, ?, ?, 20.0)",
+                [city, issued + timedelta(hours=1), issued],
+            )
+
+
+def _issues(connection):  # type: ignore[no-untyped-def]
+    return sorted(
+        (NOW - issued).days
+        for (issued,) in connection.execute(
+            "SELECT DISTINCT issued_at FROM lake.bronze.open_meteo_forecast"
+        ).fetchall()
+    )
+
+
+def test_the_retention_statements_share_one_cut_off() -> None:
+    count, delete = forecast_retention_statements(7, NOW)
+
+    assert count.startswith('SELECT count(*) FROM "lake"."bronze"."open_meteo_forecast" WHERE ')
+    assert delete.startswith('DELETE FROM "lake"."bronze"."open_meteo_forecast" WHERE ')
+    # 2026-11-21 12:00 UTC, as a literal: the two statements cannot see different instants.
+    cutoff = "\"issued_at\" < '2026-11-21T12:00:00+00:00'::TIMESTAMPTZ"
+    assert count.endswith(cutoff) and delete.endswith(cutoff)
+
+
+@pytest.mark.parametrize("days", [0, -7, 1.5, True, "7"])
+def test_a_retention_that_is_not_a_positive_number_of_days_is_refused(days) -> None:  # type: ignore[no-untyped-def]
+    with pytest.raises(ValueError, match="retention_days"):
+        forecast_retention_statements(days, NOW)
+
+
+def test_the_retention_needs_a_timezone_aware_now() -> None:
+    with pytest.raises(ValueError, match="timezone-aware"):
+        forecast_retention_statements(7, datetime(2026, 11, 28, 12, 0))
+
+
+def test_forecasts_older_than_the_retention_are_deleted_and_the_rest_stay(local_lake) -> None:  # type: ignore[no-untyped-def]
+    connection = attach_lake()
+    _forecast_table(connection, issues=[10, 8, 7, 6, 1, 0])
+
+    assert forecast_table_exists(connection)
+    deleted = delete_expired_forecasts(connection, 7, NOW)
+
+    # Two rows (two cities) in each of the issues 10 and 8 days old; 7 days is the edge, kept.
+    assert deleted == 4
+    assert _issues(connection) == [0, 1, 6, 7]
+    connection.close()
+
+
+def test_a_second_run_deletes_nothing_more(local_lake) -> None:  # type: ignore[no-untyped-def]
+    connection = attach_lake()
+    _forecast_table(connection, issues=[30, 20, 5])
+
+    first = delete_expired_forecasts(connection, 7, NOW)
+    after_first = connection.execute(
+        "SELECT count(*) FROM lake.bronze.open_meteo_forecast"
+    ).fetchone()
+    second = delete_expired_forecasts(connection, 7, NOW)
+    after_second = connection.execute(
+        "SELECT count(*) FROM lake.bronze.open_meteo_forecast"
+    ).fetchone()
+
+    assert (first, second) == (4, 0)
+    assert after_first == after_second == (2,)
+    connection.close()
+
+
+def test_a_longer_retention_keeps_what_a_shorter_one_deletes(local_lake) -> None:  # type: ignore[no-untyped-def]
+    """Prod keeps 30 days and staging 7: the same table, the same data, another cut-off."""
+    connection = attach_lake()
+    _forecast_table(connection, issues=[40, 29, 8, 2])
+
+    delete_expired_forecasts(connection, 30, NOW)
+
+    assert _issues(connection) == [2, 8, 29]
+    connection.close()
+
+
+def test_the_forecast_table_is_found_only_when_it_exists(local_lake) -> None:  # type: ignore[no-untyped-def]
+    connection = attach_lake()
+    assert not forecast_table_exists(connection)
+    connection.execute("CREATE SCHEMA lake.bronze")
+    assert not forecast_table_exists(connection)
+    _forecast_table(connection, issues=[1])
+    assert forecast_table_exists(connection)
+    connection.close()
+
+
+def test_deleting_from_a_missing_table_fails_loudly(local_lake) -> None:  # type: ignore[no-untyped-def]
+    connection = attach_lake()
+    with pytest.raises(duckdb.Error):
+        delete_expired_forecasts(connection, 7, NOW)
+    connection.close()
+
+
+def test_the_nightly_maintenance_deletes_the_expired_forecasts_and_then_compacts(  # type: ignore[no-untyped-def]
+    local_lake,
+) -> None:
+    connection = attach_lake()
+    _forecast_table(connection, issues=[10, 3, 0])
+    connection.execute("CREATE TABLE lake.main.t (v INTEGER)")
+    connection.execute("INSERT INTO lake.main.t VALUES (1)")
+
+    first = retain_and_compact(connection, 7, NOW)
+    second = retain_and_compact(connection, 7, NOW)  # idempotent: nothing more to delete
+
+    assert (first, second) == (2, 0)
+    assert _issues(connection) == [0, 3]
+    assert connection.execute("SELECT count(*) FROM lake.main.t").fetchone() == (1,)
+    connection.close()
+
+
+def test_the_nightly_maintenance_still_compacts_when_no_forecast_table_exists_yet(  # type: ignore[no-untyped-def]
+    local_lake,
+) -> None:
+    connection = attach_lake()
+    connection.execute("CREATE TABLE lake.main.t (v INTEGER)")
+    connection.execute("INSERT INTO lake.main.t VALUES (1)")
+
+    assert retain_and_compact(connection, 7, NOW) is None
+    assert connection.execute("SELECT count(*) FROM lake.main.t").fetchone() == (1,)
+    connection.close()
+
+
+def test_a_table_has_rows_only_once_something_is_in_it(local_lake) -> None:  # type: ignore[no-untyped-def]
+    connection = attach_lake()
+    assert not table_has_rows(connection, "bronze", "open_meteo_air_quality")  # no schema
+    connection.execute("CREATE SCHEMA lake.bronze")
+    assert not table_has_rows(connection, "bronze", "open_meteo_air_quality")  # no table
+    connection.execute("CREATE TABLE lake.bronze.open_meteo_air_quality (city_id VARCHAR)")
+    assert not table_has_rows(connection, "bronze", "open_meteo_air_quality")  # no row
+    connection.execute("INSERT INTO lake.bronze.open_meteo_air_quality VALUES ('delhi')")
+    assert table_has_rows(connection, "bronze", "open_meteo_air_quality")
+    connection.close()
+
+
+def test_the_asset_asks_the_lake_it_writes_to_whether_air_quality_has_rows(  # type: ignore[no-untyped-def]
+    local_lake,
+) -> None:
+    """The real lookup, on a DuckLake on disk, with the pipeline's own table name."""
+    from data.sources.open_meteo import assets
+
+    attach_lake().close()  # the catalog of an environment exists long before its first load
+    assert assets._air_quality_loaded() is False
+    connection = attach_lake()
+    connection.execute("CREATE SCHEMA lake.bronze")
+    connection.execute("CREATE TABLE lake.bronze.open_meteo_air_quality (city_id VARCHAR)")
+    connection.execute("INSERT INTO lake.bronze.open_meteo_air_quality VALUES ('delhi')")
+    connection.close()
+    assert assets._air_quality_loaded() is True

@@ -1,0 +1,75 @@
+version: 2
+
+sources:
+  - name: open_meteo
+    description: >
+      Hourly weather and air quality for about 200 cities, as dlt loads them
+      (data/sources/open_meteo). Times are UTC. Pollen is null outside Europe.
+    schema: bronze
+    tables:
+      - name: cities
+        identifier: open_meteo_cities
+        description: The city list of the environment, replaced on every live run.
+
+      - name: forecast
+        identifier: open_meteo_forecast
+        description: >
+          The weather forecast as issued: one row per city, hour forecast and
+          issue. The key is (city_id, valid_at, issued_at).
+        config:
+          # Freshness is checked by `dbt source freshness`, which `dbt build` does
+          # not run. A live run starts every 2 hours (20 minutes past the even
+          # hour) and `issued_at` is the run's hour, so the newest issue is up to
+          # about 2.5 hours old just before the next run: warn above 3 hours,
+          # error when two runs have been missed.
+          loaded_at_field: issued_at
+          freshness:
+            warn_after: {count: 3, period: hour}
+            error_after: {count: 6, period: hour}
+
+      - name: air_quality
+        identifier: open_meteo_air_quality
+        description: >
+          The newest air-quality forecast for each city and hour, with the time
+          it was fetched. The key is (city_id, valid_at).
+        config:
+          # Air quality is fetched twice a day, 12 hours apart (CAMS updates every
+          # 12 hours), so `fetched_at` is up to about 12 hours old just before a
+          # fetch: warn above 14 hours, error when a whole fetch has been missed.
+          loaded_at_field: fetched_at
+          freshness:
+            warn_after: {count: 14, period: hour}
+            error_after: {count: 26, period: hour}
+
+      - name: previous_runs
+        identifier: open_meteo_previous_runs
+        description: >
+          What the weather model said for each city and hour, lead_day days
+          before it; lead 0 is the model's own value. The key is
+          (city_id, valid_at, lead_day).
+        config:
+          # `valid_at` is the hour described, not the time of the load. The
+          # history job loads a week at a time, up to yesterday, so the newest
+          # hour is about 7 days old just before a load: warn above 9 days, error
+          # above 16 (more than a week late). While the first backfill from
+          # 2024-02-01 runs (about six weeks) the newest hour is far older and
+          # this check errors, which is true: the history has not caught up yet.
+          loaded_at_field: valid_at
+          freshness:
+            warn_after: {count: 9, period: day}
+            error_after: {count: 16, period: day}
+
+      - name: era5
+        identifier: open_meteo_era5
+        description: >
+          The ERA5 reanalysis, an independent reference for the weather model.
+          The key is (city_id, valid_at).
+        config:
+          # As previous_runs, plus ERA5's own delay: it publishes with about 5
+          # days of lag, so the pipeline stops 5 days behind today and the newest
+          # hour is about 12 days old just before a weekly load. Warn above 14
+          # days, error above 21.
+          loaded_at_field: valid_at
+          freshness:
+            warn_after: {count: 14, period: day}
+            error_after: {count: 21, period: day}

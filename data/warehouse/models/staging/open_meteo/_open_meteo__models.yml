@@ -1,0 +1,156 @@
+version: 2
+
+# Silver: one model per bronze table, typed and renamed. The weather columns carry
+# their unit in the name (Open-Meteo's defaults); the gold models describe them.
+models:
+  - name: stg_open_meteo__cities
+    description: >
+      Silver. The city list the pipeline last loaded, typed. Bronze replaces it on
+      every live run.
+    data_tests:
+      - equals_source_row_count:
+          arguments:
+            source_name: open_meteo
+            table_name: cities
+    columns:
+      - name: city_id
+        description: Stable lowercase slug of the city. The primary key.
+        data_tests: [unique, not_null]
+
+  - name: stg_open_meteo__forecast
+    description: >
+      Silver. Every forecast issue still in bronze, typed and renamed: one row per
+      city, hour forecast and issue. Nothing is dropped: gold serves the newest
+      issue and maintenance deletes the issues older than the retention.
+    data_tests:
+      - equals_source_row_count:
+          arguments:
+            source_name: open_meteo
+            table_name: forecast
+      - unique_combination:
+          arguments:
+            columns: [city_id, valid_at, issued_at]
+    columns:
+      - name: city_id
+        description: City id, as in stg_open_meteo__cities.
+        data_tests: [not_null]
+      - name: valid_at
+        description: The hour forecast, UTC.
+        data_tests: [not_null]
+      - name: issued_at
+        description: The hour the forecast was issued (the run's time floored to the hour), UTC.
+        data_tests: [not_null]
+      - name: is_day
+        description: True when the sun is up. A value other than 0 or 1 in bronze becomes null and fails here.
+        data_tests: [not_null]
+
+  - name: stg_open_meteo__air_quality
+    description: >
+      Silver. The newest air-quality forecast for each city and hour, typed and
+      renamed. Pollen is null outside Europe.
+    data_tests:
+      - equals_source_row_count:
+          arguments:
+            source_name: open_meteo
+            table_name: air_quality
+      - unique_combination:
+          arguments:
+            columns: [city_id, valid_at]
+    columns:
+      - name: city_id
+        description: City id, as in stg_open_meteo__cities.
+        data_tests: [not_null]
+      - name: valid_at
+        description: The hour forecast, UTC.
+        data_tests: [not_null]
+      - name: fetched_at
+        description: When this value was fetched, UTC.
+        data_tests: [not_null]
+
+  - name: stg_open_meteo__previous_runs
+    description: >
+      Silver. What the weather model said for each city and hour, lead_day days
+      before it. Lead 0 is the model's own value with every variable; leads 1 to 7
+      carry five core variables and are null in the other twelve columns.
+    data_tests:
+      - equals_source_row_count:
+          arguments:
+            source_name: open_meteo
+            table_name: previous_runs
+    columns:
+      - name: city_id
+        description: City id, as in stg_open_meteo__cities.
+        data_tests: [not_null]
+      - name: valid_at
+        description: The hour described, UTC.
+        data_tests: [not_null]
+      - name: lead_day
+        description: Days between the forecast's issue and the hour described; 0 is the model's own value.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [0, 1, 2, 3, 4, 5, 6, 7]
+                quote: false
+      - name: is_day
+        description: True when the sun is up. Null on leads 1 to 7.
+        data_tests:
+          - not_null:
+              config:
+                where: lead_day = 0
+
+  - name: stg_open_meteo__era5
+    description: >
+      Silver. The ERA5 reanalysis for each city and hour, an independent reference
+      for the weather model. It has no UV index.
+    data_tests:
+      - equals_source_row_count:
+          arguments:
+            source_name: open_meteo
+            table_name: era5
+      - unique_combination:
+          arguments:
+            columns: [city_id, valid_at]
+    columns:
+      - name: city_id
+        description: City id, as in stg_open_meteo__cities.
+        data_tests: [not_null]
+      - name: valid_at
+        description: The hour described, UTC.
+        data_tests: [not_null]
+      - name: is_day
+        description: True when the sun is up.
+        data_tests: [not_null]
+
+unit_tests:
+  - name: stg_open_meteo__forecast_keeps_every_issue_and_reads_is_day_strictly
+    description: >
+      Two issues of the same hour are two rows. is_day is true for 1, false for 0
+      and null for anything else, so a bad value is not read as a day.
+    model: stg_open_meteo__forecast
+    given:
+      - input: source('open_meteo', 'forecast')
+        rows:
+          - {city_id: delhi, valid_at: "2026-11-28 12:00:00+00", issued_at: "2026-11-28 10:00:00+00", temperature_2m: 20.0, is_day: 1}
+          - {city_id: delhi, valid_at: "2026-11-28 12:00:00+00", issued_at: "2026-11-28 12:00:00+00", temperature_2m: 21.5, is_day: 0}
+          - {city_id: delhi, valid_at: "2026-11-28 13:00:00+00", issued_at: "2026-11-28 12:00:00+00", temperature_2m: 22.0, is_day: 0.5}
+    expect:
+      rows:
+        - {city_id: delhi, valid_at: "2026-11-28 12:00:00+00", issued_at: "2026-11-28 10:00:00+00", temperature_c: 20.0, is_day: true}
+        - {city_id: delhi, valid_at: "2026-11-28 12:00:00+00", issued_at: "2026-11-28 12:00:00+00", temperature_c: 21.5, is_day: false}
+        - {city_id: delhi, valid_at: "2026-11-28 13:00:00+00", issued_at: "2026-11-28 12:00:00+00", temperature_c: 22.0, is_day: null}
+
+  - name: stg_open_meteo__air_quality_renames_and_keeps_pollen_null
+    description: >
+      Units go into the names, the air-quality model's UV index is not the
+      weather's, and pollen stays null where the source has none.
+    model: stg_open_meteo__air_quality
+    given:
+      - input: source('open_meteo', 'air_quality')
+        rows:
+          - {city_id: madrid, valid_at: "2026-11-28 12:00:00+00", fetched_at: "2026-11-28 10:30:00+00", pm2_5: 7.5, uv_index: 2.5, birch_pollen: 0.0}
+          - {city_id: delhi, valid_at: "2026-11-28 12:00:00+00", fetched_at: "2026-11-28 10:30:00+00", pm2_5: 180.0, uv_index: 2.0, birch_pollen: null}
+    expect:
+      rows:
+        - {city_id: madrid, pm2_5_ugm3: 7.5, uv_index_cams: 2.5, birch_pollen_grains_m3: 0.0}
+        - {city_id: delhi, pm2_5_ugm3: 180.0, uv_index_cams: 2.0, birch_pollen_grains_m3: null}

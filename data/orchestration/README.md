@@ -6,19 +6,42 @@ One image, `lagom-orchestration`, runs both the code server and every run Pod.
 | Path | What it is |
 |---|---|
 | `lagom_orchestration/definitions.py` | The `Definitions`: each source's assets, the dbt project as assets, the jobs and their schedules |
+| `lagom_orchestration/environment.py` | Which environment a run is in (`LAGOM_ENVIRONMENT`) and what the Open-Meteo source does there: its cities and how long it keeps forecasts |
 | `lagom_orchestration/alarm.py` | The two sensors that raise the alarm through Healthchecks.io ([ADR-0033](../../docs/adr/0033-dagster-alerts-through-healthchecks.md)) |
 | `lagom_orchestration/dashboards.py` | The `dashboards` job's step (render, check, watermark, upload to R2) and the sensor that starts it after each `usgs` run ([ADR-0044](../../docs/adr/0044-per-job-credentials-and-the-dashboards-publishing-path.md)) |
 | `lagom_orchestration/dbt_docs.py` | The `dashboards` job's second step: dbt's documentation as one checked page, published as `docs/index.html` ([ADR-0056](../../docs/adr/0056-the-data-console.md)) |
 | `lagom_orchestration/metadata_contract.py` | CI's check that every gold model and every board declares what the documentation needs; it runs in CI, not in a job |
-| `lagom_orchestration/lake.py` | Attaching the environment's DuckLake (read-only on request), its daily maintenance, and the grants of the catalog's read-only role |
-| `Dockerfile` | Built from the repository root: it bundles `data/sources/*/ingestion`, `data/sources/*/assets`, `data/warehouse` and the dashboards' boards (`data/dashboards`), and installs dbt Charts |
+| `lagom_orchestration/lake.py` | Attaching the environment's DuckLake (read-only on request), its daily maintenance (with the Open-Meteo forecast retention), and the grants of the catalog's read-only role |
+| `Dockerfile` | Built from the repository root: it bundles `data/sources/*/ingestion`, `data/sources/*/assets` (and the Open-Meteo city list), `data/warehouse` and the dashboards' boards (`data/dashboards`), and installs dbt Charts |
 | `tests/` | The code location loads, and its graph, schedules and alarm sensors are the intended ones |
 
 **Jobs.**
 
 - `usgs`, at 06:00 and 18:00 UTC: `usgs/events` (dlt into DuckLake), then `dbt build`
   on the warehouse's `lake` target.
-- `lake_maintenance`, daily at 04:15 UTC: merge small files, expire snapshots
+- `open_meteo_live`, every two hours at :20 UTC (`20 */2 * * *`): the asset
+  `open_meteo_live_bronze` loads the cities and the newest weather forecasts, and the air
+  quality at 10:20 and 22:20 only (CAMS updates every 12 hours) and in any run while its table
+  has no row (an environment's first, so the models after it find the table), for the environment's
+  cities (staging 5, prod 203); then `dbt build` of the cities' and the forecast's models
+  (`+fct_forecast_hourly +dim_endurance_city`). Every key is reported on every run, air
+  quality with `rows_loaded` 0 outside its hours, because Dagster skips the models after
+  an asset that reports nothing.
+- `open_meteo_history`, daily at 03:40 UTC: the asset `open_meteo_history_bronze` loads
+  past days of previous runs, air quality and ERA5, in that order (ERA5 last), within
+  3,000 weighted calls (`--max-weighted-calls`); then `dbt build` of the history models
+  (`+fct_conditions_hourly +dim_endurance_city` and the ERA5 view). `fct_conditions_hourly`
+  is incremental: an hour is rebuilt when a load rewrote either of its inputs, so a day's
+  load rewrites a day's hours, not the table. The budget spreads the
+  first backfill from 2024-02-01 (about 126,000 calls) over about six weeks, keeps a day
+  under Open-Meteo's 10,000 and a month under its 300,000 beside the live runs, and in
+  steady state is a ceiling: a (resource, city) with fewer than 7 days pending waits, so
+  most daily runs make no request, report nothing and **skip the models**
+  ([source](../sources/open_meteo/README.md#history-the-backfill-and-the-weekly-runs)). The
+  air quality it loads belongs to the live asset's key: Dagster allows one producer a key.
+- `lake_maintenance`, daily at 04:15 UTC: first delete the Open-Meteo forecast issues older
+  than the environment's retention (7 days in staging, 30 in prod; it logs the count);
+  then merge small files, expire snapshots
   older than 7 days, and delete the files nothing references; and, as a step of
   its own, grant the catalog's read-only role `lake_reader` `SELECT` on the
   DuckLake schema. The step fails if the role does not exist
@@ -42,13 +65,21 @@ One image, `lagom-orchestration`, runs both the code server and every run Pod.
   reports keep the bucket's root, and each upload deletes only under its own
   prefix. A failed run is covered by `run_failure_alarm`.
 
-The three jobs carry the tag `lagom/pipeline: usgs`, which the run queue limits to one
-run at a time (so the render waits for the pipeline, and the budget does not change), and a `dagster-k8s/config` tag with the memory of the run's Pod
+The `usgs`, `lake_maintenance` and `dashboards` jobs carry the tag `lagom/pipeline: usgs`,
+and the two Open-Meteo jobs `lagom/pipeline: open_meteo`. The run queue limits each value
+to one run at a time (so the render waits for the pipeline, the live and history runs, which
+save the same dlt state, never overlap, and the budget does not change: the queue also
+runs one run at a time of any job), and a `dagster-k8s/config` tag with the memory of the run's Pod
 (`RUN_RESOURCES`) and the Secrets it gets (`WRITER_ENV`, below). Without it a run would inherit the code server's, which is
 about half of what a run needs. Each environment's Application declares
 the same request for the budget check, and the tests fail if they differ.
 Steps run in the run's own process (`in_process_executor`); dbt is still a
 process of its own.
+
+A run launched with the tag `lagom/dbt-full-refresh: true` makes its `dbt build` a
+`--full-refresh`: the one way to rebuild `fct_conditions_hourly` whole, which needs more memory than
+a run has. No job or schedule sets it; the
+[runbook](../../docs/runbook.md#the-open-meteo-jobs) says how to launch it.
 
 **The alarm** ([ADR-0033](../../docs/adr/0033-dagster-alerts-through-healthchecks.md)).
 Two sensors run in the code server, both `RUNNING` from the start (a test
@@ -59,6 +90,14 @@ asserts it: a sensor that is off sends nothing):
 - `run_failure_alarm` calls the check's `/fail` after any failed run in this
   code location, with the job, the run ID and the error as a plain-text body,
   cut to 10,000 bytes (Healthchecks.io stores 100 kB). It e-mails at once.
+
+The Open-Meteo jobs have no success ping of their own: `run_failure_alarm` covers a
+failure of any job, but nothing alarms if they stop running while `usgs` keeps pinging.
+The freshness checks of their tables ([warehouse](../warehouse/README.md#tests)) show such
+a silence only when someone runs `dbt source freshness`: no job or schedule runs it yet.
+A second Healthchecks.io check per
+environment would close that gap, at the cost of the operator's console and a second
+sealed Secret; it is not built.
 
 Each call is tried three times, with a 10-second timeout, and then raises, so
 the sensor's tick fails and shows in the UI. Dagster still moves past the run
@@ -90,6 +129,8 @@ its own tag, and a run's Pod gets the two lists together
 |---|---|---|
 | `DESTINATION__DUCKLAKE__CREDENTIALS__*` (`DUCKLAKE_NAME`, `METADATA_SCHEMA`, `STORAGE__BUCKET_URL`, `REGION_NAME`) | the environment's values | dlt's DuckLake destination: what is not secret |
 | `LAGOM_LAKE_DATA_PATH`, `LAGOM_LAKE_METADATA_SCHEMA`, `PGSSLMODE` | the environment's values | the lake's bucket and schema, for dbt and maintenance |
+| `LAGOM_DUCKDB_MEMORY_LIMIT` | a run's `dagster-k8s/config` tag, for a full refresh only | DuckDB's memory limit in dbt's builds; 256MB when unset ([warehouse](../warehouse/README.md#the-open-meteo-models)) |
+| `LAGOM_ENVIRONMENT` | the environment's values (`staging` or `prod`) | the environment's name, which no other variable gives: the Open-Meteo asset and the maintenance step read it, and fail naming it if it is missing or unknown. The code location loads without it, so `usgs` is unaffected |
 | `HEARTBEAT_URL` | the environment's values, from the Secret `pipeline-heartbeat` | the check's ping URL (a secret): required by the code location, so every run Pod holds it (ADR-0033 decision 5, still true) |
 | `LAGOM_DASHBOARDS_BUCKET` | the environment's values | the bucket the pages are published to (`lagom-<env>-dashboards`) |
 | `PG_URI` | each job's tag (`WRITER_ENV`), from `postgres-app` | the catalog owner's connection string |

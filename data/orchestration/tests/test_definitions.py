@@ -7,9 +7,11 @@ import sys
 from pathlib import Path
 
 import pytest
-from dagster import AssetKey, DagsterRun, DefaultSensorStatus
+from dagster import AssetKey, DagsterRun, DefaultScheduleStatus, DefaultSensorStatus
 
 WAREHOUSE = Path(__file__).resolve().parents[2] / "warehouse"
+# The jobs that write the lake, with the credentials of `WRITER_ENV`.
+PIPELINE_JOBS = {"usgs", "open_meteo_live", "open_meteo_history", "lake_maintenance"}
 # `dbt parse` reads the profile but opens no connection: placeholders suffice.
 PARSE_ENV = {
     "LAGOM_LAKE_CATALOG": "ducklake:parse.ducklake",
@@ -59,11 +61,20 @@ def test_silver_reads_the_dlt_asset(defs) -> None:  # type: ignore[no-untyped-de
 def test_jobs_and_schedules(defs) -> None:  # type: ignore[no-untyped-def]
     assert {j.name for j in defs.resolve_all_job_defs()} >= {
         "usgs",
+        "open_meteo_live",
+        "open_meteo_history",
         "lake_maintenance",
         "dashboards",
     }
     crons = {s.job_name: s.cron_schedule for s in defs.schedules}  # type: ignore[union-attr]
-    assert crons == {"usgs": "0 6,18 * * *", "lake_maintenance": "15 4 * * *"}
+    assert crons == {
+        "usgs": "0 6,18 * * *",
+        "lake_maintenance": "15 4 * * *",
+        "open_meteo_live": "20 */2 * * *",
+        "open_meteo_history": "40 3 * * *",
+    }
+    # Every schedule is on from the start: a schedule that is off runs nothing.
+    assert all(s.default_status == DefaultScheduleStatus.RUNNING for s in defs.schedules)  # type: ignore[union-attr]
 
 
 def test_the_alarm_sensors_are_registered_and_running(defs) -> None:  # type: ignore[no-untyped-def]
@@ -116,7 +127,7 @@ def test_the_code_location_loads_with_only_the_ping_url(defs, tmp_path) -> None:
 
 def test_steps_run_in_the_runs_process(defs) -> None:  # type: ignore[no-untyped-def]
     for job in defs.resolve_all_job_defs():
-        if job.name in {"usgs", "lake_maintenance", "dashboards"}:
+        if job.name in PIPELINE_JOBS | {"dashboards"}:
             assert job.executor_def.name == "in_process", job.name
 
 
@@ -135,9 +146,11 @@ def test_run_resources_override_the_code_servers(defs) -> None:  # type: ignore[
         resources={"requests": {"cpu": "50m", "memory": "320Mi"}, "limits": {"memory": "512Mi"}}
     )
     for job in defs.resolve_all_job_defs():
-        if job.name not in {"usgs", "lake_maintenance", "dashboards"}:
+        if job.name not in PIPELINE_JOBS | {"dashboards"}:
             continue
-        assert job.tags["lagom/pipeline"] == "usgs"
+        # The Open-Meteo jobs queue under a tag of their own; the rest share the earthquakes'.
+        expected = "open_meteo" if job.name.startswith("open_meteo") else "usgs"
+        assert job.tags["lagom/pipeline"] == expected, job.name
         run = code_location.merge(
             K8sContainerContext(run_k8s_config=get_user_defined_k8s_config(job.tags))
         )
@@ -211,7 +224,7 @@ WRITER_SECRETS = {
 def test_the_writing_jobs_pods_get_the_owner_and_write_credentials(defs) -> None:  # type: ignore[no-untyped-def]
     """The tag adds to the code server's environment; it does not replace it."""
     for job in defs.resolve_all_job_defs():
-        if job.name not in {"usgs", "lake_maintenance"}:
+        if job.name not in PIPELINE_JOBS:
             continue
         env = {e.name: e for e in _run_pod_env(job, LOADING_ENV)}
         for name, (secret, key) in WRITER_SECRETS.items():
@@ -236,7 +249,7 @@ def test_a_code_server_that_still_holds_the_credentials_adds_no_duplicates(defs)
     from lagom_orchestration.definitions import WRITER_ENV
 
     for job in defs.resolve_all_job_defs():
-        if job.name not in {"usgs", "lake_maintenance"}:
+        if job.name not in PIPELINE_JOBS:
             continue
         names = [e.name for e in _run_pod_env(job, [*WRITER_ENV, *LOADING_ENV])]
         assert len(names) == len(set(names)), job.name
@@ -312,7 +325,7 @@ def test_the_code_server_holds_no_credential_but_the_ping_url(defs, environment)
 
     bucket = f"lagom-{environment}-lake"
     for job in defs.resolve_all_job_defs():
-        if job.name not in {"usgs", "lake_maintenance"}:
+        if job.name not in PIPELINE_JOBS:
             continue
         pod = _run_pod_env(job, code_server)
         names = [e.name for e in pod]
@@ -428,3 +441,201 @@ def test_the_dashboards_job_is_queued_with_the_pipeline_and_in_its_own_group(def
     # step of the same run, after the reports, so a failure of it leaves them current.
     assert job.asset_layer.executable_asset_keys == {key, docs}
     assert graph.get(docs).parent_keys == {key}
+
+
+def _job(defs, name):  # type: ignore[no-untyped-def]
+    return next(j for j in defs.resolve_all_job_defs() if j.name == name)
+
+
+def _models(job):  # type: ignore[no-untyped-def]
+    """The dbt models a job builds, by the schema and name of their asset keys."""
+    return {
+        k.path[-1] for k in job.asset_layer.executable_asset_keys if k.path[0] in {"silver", "gold"}
+    }
+
+
+LIVE_MODELS = {
+    "stg_open_meteo__cities",
+    "stg_open_meteo__forecast",
+    "stg_open_meteo__air_quality",
+    "dim_endurance_city",
+    "fct_forecast_hourly",
+}
+HISTORY_MODELS = {
+    "stg_open_meteo__cities",
+    "dim_endurance_city",
+    "stg_open_meteo__previous_runs",
+    "stg_open_meteo__air_quality",
+    "stg_open_meteo__era5",
+    "fct_conditions_hourly",
+}
+
+
+def test_each_open_meteo_job_loads_its_bronze_then_builds_the_models_it_changes(defs) -> None:  # type: ignore[no-untyped-def]
+    """Gold costs memory to build: each job builds only the gold its load changes."""
+    live = _job(defs, "open_meteo_live")
+    history = _job(defs, "open_meteo_history")
+
+    def bronze(job):  # type: ignore[no-untyped-def]
+        return {
+            k.path[-1] for k in job.asset_layer.executable_asset_keys if k.path[0] == "open_meteo"
+        }
+
+    assert bronze(live) == {"cities", "forecast", "air_quality"}
+    assert bronze(history) == {"previous_runs", "era5"}
+    assert _models(live) == LIVE_MODELS
+    assert _models(history) == HISTORY_MODELS
+    # The multi-million-row history table is not rebuilt every two hours.
+    assert "fct_conditions_hourly" not in _models(live)
+    # Nothing of the earthquakes, and nothing of the dashboards, in either.
+    for job in (live, history):
+        assert AssetKey(["usgs", "events"]) not in job.asset_layer.executable_asset_keys
+        assert not any(k.path[0] == "dashboards" for k in job.asset_layer.executable_asset_keys)
+
+
+def test_the_usgs_job_never_builds_the_open_meteo_models(defs) -> None:  # type: ignore[no-untyped-def]
+    usgs = _job(defs, "usgs")
+    assert _models(usgs) == {"stg_usgs__events", "fct_earthquakes", "agg_earthquakes_daily_region"}
+    assert not any(k.path[0] == "open_meteo" for k in usgs.asset_layer.executable_asset_keys)
+
+
+def test_silver_reads_the_open_meteo_assets(defs) -> None:  # type: ignore[no-untyped-def]
+    graph = defs.resolve_asset_graph()
+    for table, silver in {
+        "forecast": "stg_open_meteo__forecast",
+        "air_quality": "stg_open_meteo__air_quality",
+        "previous_runs": "stg_open_meteo__previous_runs",
+        "era5": "stg_open_meteo__era5",
+        "cities": "stg_open_meteo__cities",
+    }.items():
+        assert (
+            AssetKey(["open_meteo", table]) in graph.get(AssetKey(["silver", silver])).parent_keys
+        )
+
+
+@pytest.mark.parametrize("environment", ["staging", "prod"])
+def test_the_code_server_says_which_environment_it_is_in(environment) -> None:  # type: ignore[no-untyped-def]
+    """The environment's own values name it, and the name is one the code knows."""
+    from lagom_orchestration.environment import ENVIRONMENT_VAR, POLICIES
+
+    env = {e["name"]: e.get("value") for e in _code_server_env(environment)}
+    assert env[ENVIRONMENT_VAR] == environment
+    assert environment in POLICIES
+
+
+@pytest.mark.parametrize("environment", ["staging", "prod"])
+def test_the_run_queue_limits_each_pipeline_tag_to_one_run(defs, environment) -> None:  # type: ignore[no-untyped-def]
+    """Two runs that write one pipeline's dlt state must not overlap, in either environment."""
+    import yaml
+
+    values = yaml.safe_load((INFRA / f"dagster-{environment}" / "values.yaml").read_text())
+    queue = values["dagsterDaemon"]["runCoordinator"]["config"]["queuedRunCoordinator"]
+    limited = {
+        (item["key"], item["value"]): item["limit"] for item in queue["tagConcurrencyLimits"]
+    }
+    used = {
+        job.tags["lagom/pipeline"]
+        for job in defs.resolve_all_job_defs()
+        if job.name in PIPELINE_JOBS
+    }
+    assert used == {"usgs", "open_meteo"}
+    assert limited == {("lagom/pipeline", tag): 1 for tag in used}
+    assert queue["maxConcurrentRuns"] == 1
+
+
+def test_the_maintenance_op_needs_the_environment_and_fails_before_touching_the_lake(  # type: ignore[no-untyped-def]
+    defs, monkeypatch
+) -> None:
+    from dagster import build_op_context
+
+    import lagom_orchestration.definitions as definitions
+
+    def attach() -> None:
+        raise AssertionError("the lake was attached")
+
+    monkeypatch.delenv("LAGOM_ENVIRONMENT", raising=False)
+    monkeypatch.setattr(definitions, "attach_lake", attach)
+
+    with pytest.raises(RuntimeError, match="LAGOM_ENVIRONMENT is not set"):
+        definitions.compact_lake(build_op_context())
+
+
+def test_the_maintenance_op_passes_the_environments_retention_and_the_clock(  # type: ignore[no-untyped-def]
+    defs, monkeypatch
+) -> None:
+    from datetime import UTC, datetime
+    from unittest.mock import MagicMock
+
+    from dagster import build_op_context
+
+    import lagom_orchestration.definitions as definitions
+
+    seen = {}
+
+    def retain(connection, retention_days, now):  # type: ignore[no-untyped-def]
+        seen.update(connection=connection, retention_days=retention_days, now=now)
+        return 12
+
+    connection = MagicMock()
+    monkeypatch.setenv("LAGOM_ENVIRONMENT", "prod")
+    monkeypatch.setattr(definitions, "attach_lake", lambda: connection)
+    monkeypatch.setattr(definitions, "retain_and_compact", retain)
+
+    definitions.compact_lake(build_op_context())
+
+    assert seen["connection"] is connection and seen["retention_days"] == 30
+    assert abs((datetime.now(UTC) - seen["now"]).total_seconds()) < 60
+    connection.close.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("tags", "expected"),
+    [
+        ({}, ["build"]),
+        ({"lagom/pipeline": "open_meteo"}, ["build"]),
+        ({"lagom/dbt-full-refresh": "false"}, ["build"]),
+        ({"lagom/dbt-full-refresh": "yes"}, ["build"]),
+        ({"lagom/dbt-full-refresh": "true"}, ["build", "--full-refresh"]),
+    ],
+)
+def test_only_a_run_tagged_for_it_rebuilds_the_incremental_models_whole(
+    defs, tags, expected
+) -> None:  # type: ignore[no-untyped-def]
+    from lagom_orchestration.definitions import dbt_build_args
+
+    assert dbt_build_args(tags) == expected
+
+
+def test_no_job_or_schedule_carries_the_full_refresh_tag(defs) -> None:  # type: ignore[no-untyped-def]
+    from lagom_orchestration.definitions import FULL_REFRESH_TAG
+
+    assert not [j.name for j in defs.resolve_all_job_defs() if FULL_REFRESH_TAG in j.tags]
+
+
+def test_the_runbooks_full_refresh_tag_keeps_the_runs_request_and_credentials(defs) -> None:  # type: ignore[no-untyped-def]
+    """A Launchpad tag replaces the job's `dagster-k8s/config` whole, not key by key.
+
+    So the value the runbook gives must repeat the run's request and every writer
+    variable, and change only the memory limit and DuckDB's. A copy that drifted from the
+    code would launch a run without the lake's credentials, or with the normal limit.
+    """
+    import json
+
+    from lagom_orchestration.definitions import RUN_RESOURCES, RUN_TAGS, WRITER_ENV
+
+    runbook = (Path(__file__).resolve().parents[3] / "docs" / "runbook.md").read_text()
+    section = runbook.split("**Rebuild `fct_conditions_hourly` whole", 1)[1]
+    block = re.search(r"```json\n(.+?)\n```", section, re.DOTALL)
+    assert block, "the runbook's full-refresh section has no JSON tag value"
+    expected = {
+        "container_config": {
+            "resources": {"requests": RUN_RESOURCES["requests"], "limits": {"memory": "2Gi"}},
+            "env": [*WRITER_ENV, {"name": "LAGOM_DUCKDB_MEMORY_LIMIT", "value": "1000MB"}],
+        }
+    }
+    assert json.loads(block.group(1)) == expected
+    # It is the history job's own tag with the limit raised, and the asset it names is
+    # one the history job builds.
+    history = _job(defs, "open_meteo_history")
+    assert json.loads(history.tags["dagster-k8s/config"]) == RUN_TAGS["dagster-k8s/config"]
+    assert AssetKey(["gold", "fct_conditions_hourly"]) in history.asset_layer.executable_asset_keys
