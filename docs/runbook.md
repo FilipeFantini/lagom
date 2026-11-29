@@ -973,8 +973,23 @@ which starts its history schedule, is pinned only after staging's backfill logs
 `remaining: 0`. Each run logs its progress:
 
 ```bash
-kubectl -n <env> logs job/dagster-run-<run-id> | grep -E 'loaded .* rows|remaining:|no request made|PASS='
+kubectl -n <env> logs job/dagster-run-<run-id> | grep -E 'loaded .* rows|remaining:|no request made|memory peak|PASS='
 ```
+
+The run's Job is deleted an hour after it ends (`ttlSecondsAfterFinished`). The lines the
+assets log (`loaded`, `remaining:`, `memory peak`) stay in the run's events in the `dagster`
+database, which prod's UI shows: staging's first live run (2026-11-29) kept its `loaded` line
+there after its Job was gone. dbt's `PASS=` line was not among its events. Staging has no UI;
+read them as administrator ([Postgres](#postgres), *Run SQL as administrator*):
+
+```bash
+kubectl -n staging exec <postgres-pod> -c postgres -- psql -d dagster -At -c \
+  "select timestamp, event::json->>'user_message' from event_logs
+   where run_id = '<run-id>' and dagster_event_type is null order by id"
+```
+
+`select run_id, status, start_time, end_time from runs where pipeline_name like
+'open_meteo%' order by create_timestamp` lists the runs, with their status and times.
 
 `remaining: 12000 requests, 98000.0 weighted calls; waiting for more days: 0 (resource, city)
 pairs` falls by about 3,000 calls a day (prod's UI shows it as metadata on the asset

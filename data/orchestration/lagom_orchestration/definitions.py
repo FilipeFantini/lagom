@@ -34,14 +34,10 @@ from data.sources.open_meteo.assets import open_meteo_history_bronze, open_meteo
 from data.sources.usgs.assets import usgs_events
 
 from lagom_orchestration.alarm import build_alarm_sensors
-from lagom_orchestration.dashboards import (
-    build_render_trigger,
-    memory_peak_mib,
-    run_docs,
-    run_reports,
-)
+from lagom_orchestration.dashboards import build_render_trigger, run_docs, run_reports
 from lagom_orchestration.environment import open_meteo_policy
 from lagom_orchestration.lake import attach_lake, grant_reader_access, retain_and_compact
+from lagom_orchestration.memory import log_memory_peak
 
 REPO = Path(__file__).resolve().parents[3]
 WAREHOUSE = REPO / "data" / "warehouse"
@@ -68,6 +64,8 @@ def warehouse(context: AssetExecutionContext, dbt: DbtCliResource) -> Iterator[A
     yield from dbt.cli(
         dbt_build_args(context.run.tags), context=context, target_path=DBT_TARGET_PATH
     ).stream()
+    # The last step of a usgs or Open-Meteo run that loaded rows: the run's peak, dbt's included.
+    log_memory_peak(context)
 
 
 # Two runs of this job must never overlap: both would read dlt's cursor and
@@ -203,15 +201,6 @@ DASHBOARDS_TAGS = {
 }
 
 
-def _log_memory_peak(context: AssetExecutionContext) -> None:
-    """The container's peak so far: after each step, so each one's cost is visible."""
-    peak = memory_peak_mib()
-    context.log.info(
-        "memory peak of the run's container: "
-        + (f"{peak:.0f} MiB" if peak is not None else "not reported by the kernel")
-    )
-
-
 # No `deps` on gold: an asset downstream of `usgs/events` would be selected by
 # the `usgs` job (`.downstream()` above) and run with the writers' credentials.
 # The key is `dashboards/pages` because an asset and a job cannot share a name
@@ -221,7 +210,7 @@ def pages(context: AssetExecutionContext) -> None:
     """The boards, rendered against the lake, checked, and published to the bucket."""
     published = run_reports(REPO)
     context.log.info(f"published {len(published)} page(s): {', '.join(published)}")
-    _log_memory_peak(context)
+    log_memory_peak(context)
 
 
 # After `pages`, so a failure here leaves the reports current: they upload first.
@@ -230,7 +219,7 @@ def pages(context: AssetExecutionContext) -> None:
 def docs(context: AssetExecutionContext) -> None:
     """dbt's documentation, generated against the lake, checked, and published as one page."""
     context.log.info(f"published {run_docs(REPO)}")
-    _log_memory_peak(context)
+    log_memory_peak(context)
 
 
 dashboards_job = define_asset_job(

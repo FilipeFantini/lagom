@@ -232,3 +232,37 @@ def test_a_run_without_a_known_environment_fails_before_calling_the_pipeline(
         list(assets.open_meteo_history_bronze(build_asset_context()))
 
     assert calls == []
+
+
+def test_both_runs_log_the_memory_peak_after_the_load(
+    monkeypatch: pytest.MonkeyPatch, calls: list[tuple[str, dict[str, Any]]]
+) -> None:
+    """The Pod is gone an hour after the run: the log is where the peak is read later."""
+    monkeypatch.setenv(ENVIRONMENT_VAR, "staging")
+    monkeypatch.setattr(assets, "_now", lambda: datetime(2026, 11, 28, 8, 20, tzinfo=UTC))
+    monkeypatch.setattr(assets, "_air_quality_loaded", lambda: True)
+    logged: list[str] = []
+    monkeypatch.setattr(
+        assets, "log_memory_peak", lambda context: logged.append(f"after {calls[-1][0]}")
+    )
+
+    _results(assets.open_meteo_live_bronze(build_asset_context()))
+    _results(assets.open_meteo_history_bronze(build_asset_context()))
+
+    assert logged == ["after live", "after history"]
+
+
+def test_a_history_run_that_made_no_request_still_logs_the_memory_peak(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(ENVIRONMENT_VAR, "staging")
+    monkeypatch.setattr(
+        assets.pipeline,
+        "run_history",
+        lambda destination, **kwargs: _Report({"open_meteo_cities": 5}, requests=0),
+    )
+    logged: list[object] = []
+    monkeypatch.setattr(assets, "log_memory_peak", logged.append)
+
+    assert list(assets.open_meteo_history_bronze(build_asset_context())) == []
+    assert len(logged) == 1

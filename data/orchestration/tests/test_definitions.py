@@ -639,3 +639,33 @@ def test_the_runbooks_full_refresh_tag_keeps_the_runs_request_and_credentials(de
     history = _job(defs, "open_meteo_history")
     assert json.loads(history.tags["dagster-k8s/config"]) == RUN_TAGS["dagster-k8s/config"]
     assert AssetKey(["gold", "fct_conditions_hourly"]) in history.asset_layer.executable_asset_keys
+
+
+def test_the_dbt_step_logs_the_memory_peak_once_dbt_has_finished(  # type: ignore[no-untyped-def]
+    defs, monkeypatch
+) -> None:
+    """The step that ends a usgs or Open-Meteo run that loaded rows: the whole run's peak."""
+    from dagster import materialize
+    from dagster_dbt import DbtCliResource
+
+    from lagom_orchestration import definitions
+
+    order: list[str] = []
+
+    class _Invocation:
+        def stream(self):  # type: ignore[no-untyped-def]
+            order.append("dbt")
+            return iter(())
+
+    class _Dbt(DbtCliResource):
+        def cli(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+            return _Invocation()
+
+    monkeypatch.setattr(definitions, "log_memory_peak", lambda context: order.append("peak"))
+
+    result = materialize(
+        [definitions.warehouse], resources={"dbt": _Dbt(project_dir=str(WAREHOUSE))}
+    )
+
+    assert result.success
+    assert order == ["dbt", "peak"]
