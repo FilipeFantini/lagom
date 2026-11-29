@@ -967,7 +967,7 @@ midway leaves the old table.
 day: for 203 cities about 126,000 calls, six weeks; for the 5 staging cities about 3,100,
 two days. **Only one environment backfills at a time.** Both history jobs have the same
 budget, at the same hour, and the quota is per IP address: two backfills together spend
-6,000 calls in minutes beside about 5,900 a day of live runs, past both the hourly (5,000)
+6,000 calls in minutes beside about 5,775 a day of both environments' steady load, past both the hourly (5,000)
 and the daily (10,000) limits, and prod's next live runs fail with a 429. So prod's image,
 which starts its history schedule, is pinned only after staging's backfill logs
 `remaining: 0`. Each run logs its progress:
