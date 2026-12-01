@@ -158,12 +158,26 @@ open_meteo_live_job = define_asset_job(
     selection=AssetSelection.assets(open_meteo_live_bronze) | OPEN_METEO_LIVE_MODELS,
     tags=OPEN_METEO_TAGS,
 )
+# A history run's stop, in place of the 25 minutes every other run gets from the instance's
+# `activeDeadlineSeconds` (infra/dagster-<env>/values.yaml). Prod's first run with a full
+# budget (2026-12-01) was stopped at 25 minutes with half of it loaded: Previous Runs answered
+# in about 5.6 s a request, against about 1 s in staging, and the run never reached dbt. An
+# hour holds a full budget at that pace, and the models after it; the stop still ends a hung
+# run before the next day's.
+HISTORY_DEADLINE_SECONDS = 3600
 # Once a day: the past days, within the daily budget of weighted calls, and the models only
 # when it loaded something (the asset yields nothing otherwise, and Dagster skips the step).
 open_meteo_history_job = define_asset_job(
     "open_meteo_history",
     selection=AssetSelection.assets(open_meteo_history_bronze) | OPEN_METEO_HISTORY_MODELS,
-    tags=OPEN_METEO_TAGS,
+    tags={
+        **OPEN_METEO_TAGS,
+        # camelCase, as the instance writes it: the launcher merges the two key by key.
+        "dagster-k8s/config": {
+            "container_config": {"resources": RUN_RESOURCES, "env": WRITER_ENV},
+            "job_spec_config": {"activeDeadlineSeconds": HISTORY_DEADLINE_SECONDS},
+        },
+    },
 )
 
 # What the dashboards' render holds (ADR-0044, decisions 7 to 9): read-only
@@ -310,9 +324,9 @@ defs = Definitions(
             execution_timezone="UTC",
             default_status=DefaultScheduleStatus.RUNNING,
         ),
-        # Once a day, between the live runs of 02:20 and 04:20 and ahead of the maintenance
-        # at 04:15: a run is stopped after 25 minutes (activeDeadlineSeconds), so it is over
-        # by 04:05.
+        # Once a day, between the live runs of 02:20 and 04:20. A run is stopped after an hour
+        # (HISTORY_DEADLINE_SECONDS); one that lasts past 04:15 or 04:20 queues the
+        # maintenance and the live run behind it, as the single run slot does.
         ScheduleDefinition(
             job=open_meteo_history_job,
             cron_schedule="40 3 * * *",
