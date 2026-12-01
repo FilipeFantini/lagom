@@ -621,7 +621,11 @@ def test_the_runbooks_full_refresh_tag_keeps_the_runs_request_and_credentials(de
     """
     import json
 
-    from lagom_orchestration.definitions import RUN_RESOURCES, RUN_TAGS, WRITER_ENV
+    from lagom_orchestration.definitions import (
+        HISTORY_DEADLINE_SECONDS,
+        RUN_RESOURCES,
+        WRITER_ENV,
+    )
 
     runbook = (Path(__file__).resolve().parents[3] / "docs" / "runbook.md").read_text()
     section = runbook.split("**Rebuild `fct_conditions_hourly` whole", 1)[1]
@@ -631,13 +635,17 @@ def test_the_runbooks_full_refresh_tag_keeps_the_runs_request_and_credentials(de
         "container_config": {
             "resources": {"requests": RUN_RESOURCES["requests"], "limits": {"memory": "2Gi"}},
             "env": [*WRITER_ENV, {"name": "LAGOM_DUCKDB_MEMORY_LIMIT", "value": "1000MB"}],
-        }
+        },
+        "job_spec_config": {"activeDeadlineSeconds": HISTORY_DEADLINE_SECONDS},
     }
     assert json.loads(block.group(1)) == expected
-    # It is the history job's own tag with the limit raised, and the asset it names is
+    # It is the history job's own tag with the limits raised, and the asset it names is
     # one the history job builds.
     history = _job(defs, "open_meteo_history")
-    assert json.loads(history.tags["dagster-k8s/config"]) == RUN_TAGS["dagster-k8s/config"]
+    own = json.loads(history.tags["dagster-k8s/config"])
+    assert own["job_spec_config"] == expected["job_spec_config"]
+    assert own["container_config"]["resources"] == RUN_RESOURCES
+    assert own["container_config"]["env"] == WRITER_ENV
     assert AssetKey(["gold", "fct_conditions_hourly"]) in history.asset_layer.executable_asset_keys
 
 
@@ -669,3 +677,70 @@ def test_the_dbt_step_logs_the_memory_peak_once_dbt_has_finished(  # type: ignor
 
     assert result.success
     assert order == ["dbt", "peak"]
+
+
+def _run_job_spec(job):  # type: ignore[no-untyped-def]
+    """The Kubernetes Job spec a run of `job` gets, with the instance's run config of the values.
+
+    The same launcher path as `_run_pod_env`, with the instance's `run_k8s_config` as
+    infra/dagster-<env>/values.yaml writes it, so the job's tag is merged over it as in
+    the cluster.
+    """
+    from unittest.mock import MagicMock
+
+    from dagster._core.code_pointer import ModuleCodePointer
+    from dagster._core.origin import JobPythonOrigin, RepositoryPythonOrigin
+    from dagster_k8s import K8sRunLauncher
+    from dagster_k8s.job import construct_dagster_k8s_job
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("dagster_k8s.launcher.load_kubernetes_config", MagicMock())
+        launcher = K8sRunLauncher(
+            dagster_home="/opt/dagster/dagster_home",
+            instance_config_map="dagster-instance",
+            postgres_password_secret="dagster-db",
+            service_account_name="dagster",
+            job_image="example.invalid/lagom-orchestration:test",
+            job_namespace="staging",
+            k8s_client_batch_api=MagicMock(),
+            k8s_client_core_api=MagicMock(),
+            run_k8s_config={
+                "job_spec_config": {
+                    "backoffLimit": 0,
+                    "ttlSecondsAfterFinished": 3600,
+                    "activeDeadlineSeconds": 1500,
+                }
+            },
+        )
+    repository = RepositoryPythonOrigin(
+        executable_path="python",
+        code_pointer=ModuleCodePointer("lagom_orchestration.definitions", "defs"),
+        container_image="example.invalid/lagom-orchestration:test",
+        container_context={"k8s": {"namespace": "staging"}},
+    )
+    run = DagsterRun(
+        job_name=job.name, tags=job.tags, job_code_origin=JobPythonOrigin(job.name, repository)
+    )
+    context = launcher.get_container_context_for_run(run)
+    return construct_dagster_k8s_job(
+        job_config=context.get_k8s_job_config(repository.container_image, launcher),
+        args=["dagster", "api", "execute_run"],
+        job_name="dagster-run-test",
+        user_defined_k8s_config=context.run_k8s_config,
+    ).spec
+
+
+def test_only_the_history_run_is_stopped_after_an_hour(defs) -> None:  # type: ignore[no-untyped-def]
+    """Prod's first full history run needed more than the 25 minutes every run gets."""
+    from lagom_orchestration.definitions import HISTORY_DEADLINE_SECONDS, RUN_RESOURCES
+
+    for job in defs.resolve_all_job_defs():
+        if job.name not in PIPELINE_JOBS | {"dashboards"}:
+            continue
+        spec = _run_job_spec(job)
+        expected = HISTORY_DEADLINE_SECONDS if job.name == "open_meteo_history" else 1500
+        assert spec.active_deadline_seconds == expected, job.name
+        # The rest of the instance's Job settings stay.
+        assert spec.backoff_limit == 0, job.name
+        assert spec.ttl_seconds_after_finished == 3600, job.name
+        assert spec.template.spec.containers[0].resources.limits == RUN_RESOURCES["limits"]

@@ -957,11 +957,12 @@ step yields nothing when it makes no request, which is most days, and Dagster th
 dbt step, so the run would succeed without rebuilding anything. In *Edit tags*, add
 `lagom/dbt-full-refresh` with the value `true`, and give `dagster-k8s/config` this value. A
 run's tag replaces the job's tag of the same key whole, so it repeats the run's request and
-credentials and changes only the memory limit and DuckDB's, which is why it is this long
+credentials and the history job's one-hour stop, and changes only the memory limit and
+DuckDB's, which is why it is this long
 (`tests/test_definitions.py` checks it against the code):
 
 ```json
-{"container_config": {"resources": {"requests": {"cpu": "50m", "memory": "768Mi"}, "limits": {"memory": "2Gi"}}, "env": [{"name": "PG_URI", "valueFrom": {"secretKeyRef": {"name": "postgres-app", "key": "uri"}}}, {"name": "LAGOM_R2_ACCESS_KEY_ID", "valueFrom": {"secretKeyRef": {"name": "r2-lake", "key": "ACCESS_KEY_ID"}}}, {"name": "LAGOM_R2_SECRET_ACCESS_KEY", "valueFrom": {"secretKeyRef": {"name": "r2-lake", "key": "ACCESS_SECRET_KEY"}}}, {"name": "LAGOM_R2_ENDPOINT", "valueFrom": {"secretKeyRef": {"name": "r2-lake", "key": "ENDPOINT"}}}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__CATALOG", "value": "$(PG_URI)"}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__STORAGE__CREDENTIALS__AWS_ACCESS_KEY_ID", "value": "$(LAGOM_R2_ACCESS_KEY_ID)"}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__STORAGE__CREDENTIALS__AWS_SECRET_ACCESS_KEY", "value": "$(LAGOM_R2_SECRET_ACCESS_KEY)"}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__STORAGE__CREDENTIALS__ENDPOINT_URL", "value": "$(LAGOM_R2_ENDPOINT)"}, {"name": "LAGOM_LAKE_CATALOG", "value": "ducklake:postgres:$(PG_URI)?sslmode=require"}, {"name": "LAGOM_DUCKDB_MEMORY_LIMIT", "value": "1000MB"}]}}
+{"container_config": {"resources": {"requests": {"cpu": "50m", "memory": "768Mi"}, "limits": {"memory": "2Gi"}}, "env": [{"name": "PG_URI", "valueFrom": {"secretKeyRef": {"name": "postgres-app", "key": "uri"}}}, {"name": "LAGOM_R2_ACCESS_KEY_ID", "valueFrom": {"secretKeyRef": {"name": "r2-lake", "key": "ACCESS_KEY_ID"}}}, {"name": "LAGOM_R2_SECRET_ACCESS_KEY", "valueFrom": {"secretKeyRef": {"name": "r2-lake", "key": "ACCESS_SECRET_KEY"}}}, {"name": "LAGOM_R2_ENDPOINT", "valueFrom": {"secretKeyRef": {"name": "r2-lake", "key": "ENDPOINT"}}}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__CATALOG", "value": "$(PG_URI)"}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__STORAGE__CREDENTIALS__AWS_ACCESS_KEY_ID", "value": "$(LAGOM_R2_ACCESS_KEY_ID)"}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__STORAGE__CREDENTIALS__AWS_SECRET_ACCESS_KEY", "value": "$(LAGOM_R2_SECRET_ACCESS_KEY)"}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__STORAGE__CREDENTIALS__ENDPOINT_URL", "value": "$(LAGOM_R2_ENDPOINT)"}, {"name": "LAGOM_LAKE_CATALOG", "value": "ducklake:postgres:$(PG_URI)?sslmode=require"}, {"name": "LAGOM_DUCKDB_MEMORY_LIMIT", "value": "1000MB"}]}, "job_spec_config": {"activeDeadlineSeconds": 3600}}
 ```
 
 Staging has no UI: it has 5 cities, so
@@ -1038,10 +1039,13 @@ is the log before the first live run, and is not an error.
 **Check after a deploy.** In the first live run: the weighted calls it logs against the
 formula in the source README (about 345 for 203 cities, 8.5 for 5); each job's duration and
 memory peak (the run logs its container's); the backfill's `remaining`; and R2's size, in
-Cloudflare, against the 10 GB of the account. A history run of a full 3,000-call budget has
-not been timed against the real API: Kubernetes stops a run at 25 minutes, and one stopped
-during the load keeps its committed batches but never reaches dbt. Time staging's first
-backfill run before prod's; if a full budget does not fit, lower `HISTORY_MAX_WEIGHTED_CALLS`.
+Cloudflare, against the 10 GB of the account. Kubernetes stops a run at 25 minutes, and a
+history run at an hour (`HISTORY_DEADLINE_SECONDS` in `definitions.py`). A run stopped during
+the load keeps its committed batches but never reaches dbt. A full 3,000-call budget took
+21 minutes in staging (2026-11-30) and was stopped at 25 in prod (2026-12-01) with three of its
+six batches committed: Previous Runs answered in about 5.6 s a request there, against about 1 s
+in staging. If a history run reaches the hour, lower `HISTORY_MAX_WEIGHTED_CALLS`. A run longer
+than 35 minutes queues the 04:15 maintenance and the 04:20 live run behind it.
 
 ## Disaster recovery
 
