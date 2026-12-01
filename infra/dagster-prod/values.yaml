@@ -120,10 +120,10 @@ dagster-user-deployments:
     - name: lagom
       image:
         repository: ghcr.io/filipefantini/lagom-orchestration
-        # Batch-only orchestration built from main at 9be4ba6 and pinned in
-        # staging by #169 (ADR-0015, ADR-0052, ADR-0053).
+        # Batch-only orchestration built from main at 72e9d59 and pinned in
+        # staging by #182 (ADR-0015, ADR-0052, ADR-0053).
         # The code location needs HEARTBEAT_URL, set below.
-        tag: "9be4ba670a7a9ee376053b43bd31336e2f959792@sha256:bc15118752f9ac9725c5d4597cf89d54f8eb164fd9618eb6db6ad32d143099f0"
+        tag: "72e9d59222d25b35286a96abf04ce71660127b78@sha256:052c7b85ba9d76cdc1712e86b455ac274a613b2249a73b836198f248cc5cac6d"
         pullPolicy: IfNotPresent
       dagsterApiGrpcArgs: ["-m", "lagom_orchestration.definitions"]
       port: 3030
