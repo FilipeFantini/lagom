@@ -936,7 +936,13 @@ it fetches air quality at 10:20 and 22:20 **and on any run while the air-quality
 rows**: the first live run in an environment creates the table itself, and no run waits for
 10:20 or 22:20. `open_meteo_history` builds the history models, which the live job's models
 do not read. So after the image reaches an environment either job may run first; check that
-a history run ends `PASS=` with no error, then that a live run does.
+a history run ends `PASS=` with no error, then that a live run does. **Run the history job
+before the environment's next `usgs`**: until a history run has built its models, the
+`dashboards` run after `usgs` fails in its `docs` step with `catalog.json has no columns for:
+model.lagom.fct_conditions_hourly, …` (staging, 2026-11-29 18:01 UTC). The reports are already
+published by then; only the documentation page stays stale. In prod, launch
+`open_meteo_history` from its job page right after the image is pinned, away from 06:00 and
+18:00 UTC: it took 21 minutes in staging's first run.
 
 **Rebuild `fct_conditions_hourly` whole (`--full-refresh`).** The table is incremental: a
 normal run touches only the keys loaded since the last build. A change to its columns (the
