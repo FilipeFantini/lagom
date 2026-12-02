@@ -48,8 +48,11 @@ file changes visible together. Compute runs inside jobs and then releases its
 memory. The catalog stays resident and is part of
 [Postgres recovery](platform.md#backups).
 
-Staging and production both run USGS on DuckLake with their own catalogs
-and buckets. Postgres remains a supported local development target for
+Staging and production both run USGS and Open-Meteo on DuckLake with their own catalogs
+and buckets. On 2026-12-01 Open-Meteo held about 80 MB of staging's lake, its backfill complete
+for 5 cities, dlt's staging copies included. Scaled to prod's 203 cities, that is about 3 GB, and
+about 7.4 GB in the account against R2's free 10 GB (4.2 GB that day, from Cloudflare's bucket
+list). Postgres remains a supported local development target for
 dlt and dbt using the staging developer database. The two targets differ in
 adapter, grants and connection settings. See the
 [warehouse targets](../data/warehouse/README.md#two-targets-postgres-and-ducklake)
@@ -101,7 +104,7 @@ warehouse project into one image.
 |---|---|---|
 | `usgs` | At 06:00 and 18:00 | Ingest USGS revisions, then build and test silver and gold |
 | `open_meteo_live` | Every two hours at :20 (`20 */2 * * *`) | Load the newest weather forecasts for the environment's cities, and air quality at 10:20 and 22:20 (and on any run while its table has no rows); then build the cities' and the forecast's models |
-| `open_meteo_history` | Daily at 03:40 | Load past days within 3,000 weighted calls (a six-week backfill from 2024-02-01, then about one request a week per city); then build the history models, only if it loaded something |
+| `open_meteo_history` | Daily at 03:40 | Load past days within 3,000 weighted calls (a six-week backfill from 2024-02-01, then about one request a week per city); then build the history models, only if it loaded something. Stopped after an hour, not the 25 minutes of every other run |
 | `lake_maintenance` | Daily at 04:15 | Delete the Open-Meteo forecast issues past the environment's retention (7 days in staging, 30 in prod), compact small files, expire snapshots older than seven days, delete unreferenced files and refresh the catalog reader's grants |
 | `dashboards` | After a successful `usgs` run | Render, reconcile and publish reports, then dbt's documentation |
 
@@ -231,8 +234,26 @@ columns in prod, and incremental, so a run builds only the keys loaded since the
 build. Measured against synthetic bronze at prod size in a container limited to 1 GiB, running
 the Dagster job (2026-11-28; HTTP mocked, local lake, not R2): one day's history batch peaks at
 791 MiB of anonymous memory with DuckDB limited to 256 MiB and 188 MiB of spill under `/tmp`,
-and the live job at 735 MiB. The margin is about 230 to 290 MiB and not yet measured on real
-data. A full refresh of the table needs about 1.6 to 1.8 GiB and is not run in a run Pod
+and the live job at 735 MiB.
+
+On real data the runs log their container's peak, which counts page cache as well as
+anonymous memory, so it is not directly comparable with the figures above:
+
+| Run (real data) | Duration | Peak after the load | Peak after dbt |
+|---|---|---|---|
+| Live, staging, 5 cities (28 runs, 2026-11-29 to 12-01) | about 31 s | 490–508 MiB | 694–768 MiB |
+| Live, prod, 203 cities (10 runs, 2026-12-01 to 12-02) | about 2 min (2.8 min with air quality) | 636 MiB | 736–776 MiB |
+| History, staging, a full 3,000-call budget (2026-11-30) | 21 min | 865 MiB | 932 MiB |
+| History, prod, a full 3,000-call budget (2026-12-02) | 27.7 min | 776 MiB | **1,024 MiB, the whole limit** |
+
+The prod history run was not killed: at the limit the kernel reclaims page cache before it
+kills, so how much anonymous memory dbt held is not known. `fct_conditions_hourly` grows with
+each run of the backfill, so this is the run to watch. If one is OOM-killed, the loads it
+committed stay and the next run resumes, and the choices are DuckDB's memory limit for that
+run, a larger limit for history runs (a budget change), or a smaller daily budget (a longer
+backfill). In prod a request to Previous Runs took about 5.6 s, against about 1 s in staging,
+so a full budget took longer than the 25 minutes every run had, and the history job's stop is
+an hour ([runbook](runbook.md#the-open-meteo-jobs)). A full refresh of the table needs about 1.6 to 1.8 GiB and is not run in a run Pod
 ([runbook](runbook.md#the-open-meteo-jobs),
 [warehouse](../data/warehouse/README.md#the-open-meteo-models)). Staging, with 5 cities, is 40
 times smaller.
