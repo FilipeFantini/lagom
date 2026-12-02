@@ -38,6 +38,8 @@ COPY data/sources/open_meteo/cities.csv data/sources/open_meteo/cities.csv
 COPY data/warehouse/dbt_project.yml data/warehouse/profiles.yml data/warehouse/
 COPY data/warehouse/macros/ data/warehouse/macros/
 COPY data/warehouse/models/ data/warehouse/models/
+# The seeds: dbt parses them (a model refs one), and the rule engine reads the rules file.
+COPY data/warehouse/seeds/ data/warehouse/seeds/
 COPY data/warehouse/tests/ data/warehouse/tests/
 # The dashboards' boards and the check that proves them (the `dashboards` job).
 COPY data/dashboards/dbt_charts.yml data/dashboards/profiles.yml data/dashboards/check_boards.py data/dashboards/

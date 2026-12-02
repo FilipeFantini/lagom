@@ -27,14 +27,15 @@ create or replace table bronze.open_meteo_cities (
     elevation_m bigint,
     timezone varchar,
     population bigint,
+    koppen_class varchar,
     in_staging boolean,
     selection_note varchar
 );
 
 insert into bronze.open_meteo_cities values
-    ('madrid', 'Madrid', 'ES', 'Europe', 40.4165, -3.70256, 667, 'Europe/Madrid', 3223334, true,
+    ('madrid', 'Madrid', 'ES', 'Europe', 40.4165, -3.70256, 667, 'Europe/Madrid', 3223334, 'BSk', true,
         'Mediterranean plateau, pollen'),
-    ('delhi', 'Delhi', 'IN', 'Asia', 28.65195, 77.23149, 227, 'Asia/Kolkata', 10927986, true,
+    ('delhi', 'Delhi', 'IN', 'Asia', 28.65195, 77.23149, 227, 'Asia/Kolkata', 10927986, 'BSh', true,
         'Polluted subtropical megacity');
 
 create or replace table bronze.open_meteo_previous_runs (

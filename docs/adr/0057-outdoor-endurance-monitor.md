@@ -18,6 +18,12 @@
   (rejected: no in-page filters), for this project's interactive pages only.
   The rejection stands for the earthquakes boards.
 
+**2026-12-02 amendment.** [ADR-0058](0058-the-endurance-rule-set.md) chooses the
+rules' limits and amends decision 5's indices: wind chill replaces UTCI (Open-Meteo has
+no longwave radiation, and UTCI models a person walking), WBGT is computed by
+`thermofeel` at run time, and the US AQI by the engine. It also adds to decision 4 which
+verdicts are kept for good. The decisions below are left as accepted.
+
 **2026-11-28 amendment.** Decision 3's table costs the weekly previous-runs
 request at 40 variables (weight 4.0, 114 calls a day). The request asks for the
 17 weather variables at day 0 and 5 core variables at leads 1 to 7: 17 + 35 =

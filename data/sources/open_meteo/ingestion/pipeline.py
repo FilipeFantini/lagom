@@ -37,6 +37,11 @@ LIVE_RESOURCES = ("forecast", "air_quality")
 HISTORY_RESOURCES = ("previous_runs", "air_quality", "era5")
 Subset = Literal["all", "staging"]
 CONTINENTS = frozenset({"Africa", "Asia", "Europe", "North America", "Oceania", "South America"})
+# The 30 classes of the legend of Beck et al. (2023), the source of the `koppen_class` column.
+KOPPEN_CLASSES = frozenset(
+    "Af Am Aw BWh BWk BSh BSk Csa Csb Csc Cwa Cwb Cwc Cfa Cfb Cfc Dsa Dsb Dsc Dsd "
+    "Dwa Dwb Dwc Dwd Dfa Dfb Dfc Dfd ET EF".split()
+)
 CITY_COLUMNS = (
     "city_id",
     "name",
@@ -47,6 +52,7 @@ CITY_COLUMNS = (
     "elevation_m",
     "timezone",
     "population",
+    "koppen_class",
     "in_staging",
     "selection_note",
 )
@@ -267,6 +273,7 @@ class City:
     elevation_m: int
     timezone: str
     population: int
+    koppen_class: str
     in_staging: bool
     selection_note: str
 
@@ -294,6 +301,7 @@ def load_cities(path: Path) -> list[City]:
                     elevation_m=int(row["elevation_m"]),
                     timezone=row["timezone"],
                     population=int(row["population"]),
+                    koppen_class=row["koppen_class"],
                     in_staging={"true": True, "false": False}[row["in_staging"]],
                     selection_note=row["selection_note"],
                 )
@@ -307,6 +315,8 @@ def load_cities(path: Path) -> list[City]:
                 )
             if city.continent not in CONTINENTS:
                 raise ConfigError(f"{where}: unknown continent '{city.continent}'")
+            if city.koppen_class not in KOPPEN_CLASSES:
+                raise ConfigError(f"{where}: unknown Koppen class '{city.koppen_class}'")
             if not (-90 <= city.latitude <= 90 and -180 <= city.longitude <= 180):
                 raise ConfigError(f"{where}: coordinates out of range for {city.city_id}")
             if not (city.name and city.timezone and city.selection_note) or city.population < 0:
@@ -595,6 +605,7 @@ CITY_COLUMN_TYPES = {
     "elevation_m": "bigint",
     "timezone": "text",
     "population": "bigint",
+    "koppen_class": "text",
     "in_staging": "bool",
     "selection_note": "text",
 }

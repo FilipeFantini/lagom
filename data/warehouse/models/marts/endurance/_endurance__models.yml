@@ -25,9 +25,10 @@ x-fixtures:
 models:
   - name: dim_endurance_city
     description: >
-      Gold. One row per city the project follows, with its coordinates, elevation
-      and time zone. The cities of the environment: the five staging cities in
-      staging, all of them in prod.
+      Gold. One row per city the project follows, with its coordinates, elevation,
+      time zone, Köppen climate class and the ACSM heat region that class gives it.
+      The cities of the environment: the five staging cities in staging, all of them in
+      prod.
     config:
       contract: {enforced: true}
       meta: {owner: FilipeFantini}
@@ -75,6 +76,29 @@ models:
       - name: population
         data_type: bigint
         description: Population, from GeoNames.
+      - name: koppen_class
+        data_type: text
+        description: >
+          Köppen-Geiger climate class of the city's location, 1991-2020, from Beck et al.
+          (2023), at 1 km (data/sources/open_meteo/README.md says how it was looked up).
+          One of the 30 classes of the legend.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [Af, Am, Aw, BWh, BWk, BSh, BSk, Csa, Csb, Csc, Cwa, Cwb, Cwc, Cfa, Cfb, Cfc, Dsa, Dsb, Dsc, Dsd, Dwa, Dwb, Dwc, Dwd, Dfa, Dfb, Dfc, Dfd, ET, EF]
+      - name: acsm_heat_region
+        data_type: integer
+        description: >
+          The ACSM Table 7 climate category (1, 2 or 3) the city's heat limits come from,
+          by its Köppen class (seed endurance_acsm_heat_regions). Null would mean the seed
+          lacks the class, which fails the test.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3]
+                quote: false
 
   - name: fct_conditions_hourly
     description: >
@@ -385,6 +409,31 @@ models:
         description: When the air-quality values were fetched, UTC. Null where the air-quality forecast does not reach (the last two days).
 
 unit_tests:
+  - name: dim_endurance_city_gives_each_city_its_heat_region_by_koppen_class
+    description: >
+      The region comes from the seed by the city's Koppen class. A class the seed
+      lacks keeps its city, with a null region, which the not_null test of the column
+      then fails: a missing class is loud, and no city is dropped silently.
+    model: dim_endurance_city
+    given:
+      - input: ref('stg_open_meteo__cities')
+        rows:
+          - {city_id: singapore, koppen_class: Af}
+          - {city_id: delhi, koppen_class: BSh}
+          - {city_id: london, koppen_class: Cfb}
+          - {city_id: nowhere, koppen_class: Xx}
+      - input: ref('endurance_acsm_heat_regions')
+        rows:
+          - {koppen_class: Af, acsm_heat_region: 3}
+          - {koppen_class: BSh, acsm_heat_region: 2}
+          - {koppen_class: Cfb, acsm_heat_region: 1}
+    expect:
+      rows:
+        - {city_id: singapore, koppen_class: Af, acsm_heat_region: 3}
+        - {city_id: delhi, koppen_class: BSh, acsm_heat_region: 2}
+        - {city_id: london, koppen_class: Cfb, acsm_heat_region: 1}
+        - {city_id: nowhere, koppen_class: Xx, acsm_heat_region: null}
+
   - name: facts_have_only_the_cities_of_the_dimension
     description: >
       A city missing from the dimension loses its rows, so that the reconciliation

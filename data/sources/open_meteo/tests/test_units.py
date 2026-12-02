@@ -365,6 +365,9 @@ def test_the_committed_city_list_is_varied() -> None:
     assert sum(c.elevation_m < 20 for c in cities) >= 20  # sea level
     assert max(c.elevation_m for c in cities) > 3500
     assert len({c.country_code for c in cities}) >= 90
+    # Every group of the Köppen-Geiger system (A tropical to E polar), 14 or more classes.
+    assert {c.koppen_class[0] for c in cities} == set("ABCDE")
+    assert len({c.koppen_class for c in cities}) >= 14
 
 
 def test_the_staging_cities_contrast() -> None:
@@ -405,6 +408,8 @@ def write_cities(path: Path, edit: Callable[[list[dict[str, str]]], None]) -> Pa
         (lambda rows: rows[0].update(continent="Atlantis"), "unknown continent"),
         (lambda rows: rows[0].update(country_code="IND"), "not ISO 3166-1 alpha-2"),
         (lambda rows: rows[0].update(selection_note=""), "empty field"),
+        (lambda rows: rows[0].update(koppen_class="Xx"), "unknown Koppen class 'Xx'"),
+        (lambda rows: rows[0].update(koppen_class=""), "unknown Koppen class ''"),
     ],
 )
 def test_a_malformed_city_list_fails_naming_the_problem(

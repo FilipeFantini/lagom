@@ -72,7 +72,9 @@ contracts, which specify column names and types. USGS publishes
 
 Open-Meteo's silver is a set of views over bronze, row for row, and its gold has three
 tables: `dim_endurance_city`, `fct_conditions_hourly` (the history, one row per city and hour)
-and `fct_forecast_hourly` (each city's newest forecast). The
+and `fct_forecast_hourly` (each city's newest forecast). The city dimension carries each
+city's Köppen climate class and the ACSM heat region it gives, and the endurance rule set is
+a seed of the warehouse ([ADR-0058](adr/0058-the-endurance-rule-set.md)). The
 [warehouse documentation](../data/warehouse/README.md#the-open-meteo-models) explains the
 views, the null policy and the hard limits that fail a build.
 

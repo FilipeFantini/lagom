@@ -25,10 +25,26 @@ dependencies = [
     # The dashboards' upload to R2 (dashboards.py). Already in the image through
     # dlt's s3 extra (aiobotocore pins it); declared because the code imports it.
     "botocore>=1.43",
+    # The endurance rule engine's heat index (endurance/indices.py): WBGT by the Liljegren
+    # et al. (2008) globe model, from ECMWF's thermofeel (Apache-2.0, numpy only, 35 KB).
+    # Exact pin: the engine pins its output in tests (ADR-0058).
+    "thermofeel==2.3.0",
+    # What the engine's arrays are (endurance/): thermofeel's only dependency, declared
+    # because the code imports it. The image did not carry it before ADR-0058.
+    "numpy>=2",
 ]
 
 [dependency-groups]
-dev = ["pytest>=8", "mypy>=1.10", "ruff>=0.6", "types-pyyaml>=6", "requests-mock>=1.12"]
+dev = [
+    "pytest>=8",
+    "mypy>=1.10",
+    "ruff>=0.6",
+    "types-pyyaml>=6",
+    "requests-mock>=1.12",
+    # Test-only (ADR-0057): the wind chill test checks the engine's formula against it. It
+    # pulls numba, 367 MiB, which the image must not carry.
+    "pythermalcomfort==4.8.1",
+]
 # The dashboards' renderer (ADR-0040). A group of its own, not a dependency, so
 # a test run does not install it; the image asks for it
 # (`uv sync --locked --no-dev --group dashboards`, Dockerfile) because the
