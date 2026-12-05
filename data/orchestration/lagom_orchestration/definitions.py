@@ -37,8 +37,16 @@ from data.sources.usgs.assets import usgs_events
 from lagom_orchestration.alarm import build_alarm_sensors
 from lagom_orchestration.dashboards import build_render_trigger, run_docs, run_reports
 from lagom_orchestration.environment import open_meteo_policy
+from lagom_orchestration.freshness import check_source_freshness
 from lagom_orchestration.lake import attach_lake, grant_reader_access, retain_and_compact
 from lagom_orchestration.memory import log_memory_peak
+from lagom_orchestration.observability import (
+    PROJECT_TAG,
+    STAGE_TAG,
+    WarehouseTranslator,
+    off_step_checks,
+    warehouse_events,
+)
 from lagom_orchestration.verdicts import store_issue_verdicts
 
 REPO = Path(__file__).resolve().parents[3]
@@ -60,12 +68,19 @@ def dbt_build_args(tags: Mapping[str, str]) -> list[str]:
     return ["build", "--full-refresh"] if tags.get(FULL_REFRESH_TAG) == "true" else ["build"]
 
 
-@dbt_assets(manifest=warehouse_project.manifest_path, project=warehouse_project)
+@dbt_assets(
+    manifest=warehouse_project.manifest_path,
+    project=warehouse_project,
+    dagster_dbt_translator=WarehouseTranslator(),
+)
 def warehouse(context: AssetExecutionContext, dbt: DbtCliResource) -> Iterator[Any]:
     """`dbt build`: silver and gold with their tests and reconciliations."""
-    yield from dbt.cli(
-        dbt_build_args(context.run.tags), context=context, target_path=DBT_TARGET_PATH
-    ).stream()
+    args = dbt_build_args(context.run.tags)
+    skipped_checks = off_step_checks(context)
+    if skipped_checks:
+        args.extend(["--exclude", *skipped_checks])
+    invocation = dbt.cli(args, context=context, target_path=DBT_TARGET_PATH)
+    yield from warehouse_events(context, invocation)
     # The last step of a usgs or Open-Meteo run that loaded rows: the run's peak, dbt's included.
     log_memory_peak(context)
 
@@ -127,7 +142,9 @@ RUN_TAGS = {
 }
 
 usgs_job = define_asset_job(
-    "usgs", selection=AssetSelection.groups("usgs").downstream(), tags=RUN_TAGS
+    "usgs",
+    selection=AssetSelection.groups("usgs").downstream(),
+    tags={**RUN_TAGS, PROJECT_TAG: "usgs"},
 )
 
 # The Open-Meteo jobs (ADR-0057) have a tag value of their own, `open_meteo`, limited to
@@ -136,7 +153,7 @@ usgs_job = define_asset_job(
 # not overlap either. The one-run-at-a-time limit of the whole queue still holds, so
 # they take turns with `usgs` in the same slot and the node's budget does not change.
 # The same resources and credentials as `usgs`: they write the same lake.
-OPEN_METEO_TAGS = {**RUN_TAGS, "lagom/pipeline": "open_meteo"}
+OPEN_METEO_TAGS = {**RUN_TAGS, "lagom/pipeline": "open_meteo", PROJECT_TAG: "endurance"}
 
 # The dbt models each Open-Meteo job builds, selected by what they read (dbt's `+model`
 # adds a model's ancestors), so the `usgs` job, which selects what is downstream of its
@@ -179,6 +196,7 @@ OPEN_METEO_HISTORY_MODELS = build_dbt_asset_selection(
 @asset(
     key_prefix="endurance",
     group_name="endurance",
+    tags={STAGE_TAG: "verdict"},
     deps=[
         AssetKey(["gold", "fct_forecast_hourly"]),
         AssetKey(["gold", "dim_endurance_city"]),
@@ -242,6 +260,9 @@ READER_ENV = [
     _secret_env("LAGOM_R2_ACCESS_KEY_ID", "r2-lake-reader", "ACCESS_KEY_ID"),
     _secret_env("LAGOM_R2_SECRET_ACCESS_KEY", "r2-lake-reader", "ACCESS_SECRET_KEY"),
     _secret_env("LAGOM_R2_ENDPOINT", "r2-lake-reader", "ENDPOINT"),
+]
+DASHBOARDS_ENV = [
+    *READER_ENV,
     _secret_env("LAGOM_DASHBOARDS_ACCESS_KEY_ID", "r2-dashboards", "ACCESS_KEY_ID"),
     _secret_env("LAGOM_DASHBOARDS_SECRET_ACCESS_KEY", "r2-dashboards", "ACCESS_SECRET_KEY"),
     _secret_env("LAGOM_DASHBOARDS_ENDPOINT", "r2-dashboards", "ENDPOINT"),
@@ -250,7 +271,8 @@ READER_ENV = [
 # render beside `usgs`, so the node's budget (one run's memory) is unchanged.
 DASHBOARDS_TAGS = {
     **PIPELINE_TAG,
-    "dagster-k8s/config": {"container_config": {"resources": RUN_RESOURCES, "env": READER_ENV}},
+    PROJECT_TAG: "usgs",
+    "dagster-k8s/config": {"container_config": {"resources": RUN_RESOURCES, "env": DASHBOARDS_ENV}},
 }
 
 
@@ -258,7 +280,7 @@ DASHBOARDS_TAGS = {
 # the `usgs` job (`.downstream()` above) and run with the writers' credentials.
 # The key is `dashboards/pages` because an asset and a job cannot share a name
 # in one repository, and the job is `dashboards`.
-@asset(key_prefix="dashboards", group_name="dashboards")
+@asset(key_prefix="dashboards", group_name="dashboards", tags={STAGE_TAG: "publish"})
 def pages(context: AssetExecutionContext) -> None:
     """The boards, rendered against the lake, checked, and published to the bucket."""
     published = run_reports(REPO)
@@ -268,7 +290,7 @@ def pages(context: AssetExecutionContext) -> None:
 
 # After `pages`, so a failure here leaves the reports current: they upload first.
 # The same tags and credentials as the reports (ADR-0056).
-@asset(key_prefix="dashboards", group_name="dashboards", deps=[pages])
+@asset(key_prefix="dashboards", group_name="dashboards", deps=[pages], tags={STAGE_TAG: "publish"})
 def docs(context: AssetExecutionContext) -> None:
     """dbt's documentation, generated against the lake, checked, and published as one page."""
     context.log.info(f"published {run_docs(REPO)}")
@@ -280,7 +302,7 @@ dashboards_job = define_asset_job(
 )
 
 
-@op
+@op(tags={STAGE_TAG: "maintenance"})
 def compact_lake(context: OpExecutionContext) -> None:
     # The retention is the environment's: a missing LAGOM_ENVIRONMENT fails here, before
     # the lake is touched.
@@ -308,7 +330,7 @@ def compact_lake(context: OpExecutionContext) -> None:
     log_memory_peak(context)
 
 
-@op
+@op(tags={STAGE_TAG: "maintenance"})
 def grant_lake_reader(context: OpExecutionContext) -> None:
     """The read-only role can read every table DuckLake has made so far."""
     grant_reader_access()
@@ -317,10 +339,21 @@ def grant_lake_reader(context: OpExecutionContext) -> None:
 
 # The two ops do not depend on each other: a role that is missing fails the
 # grant, not the compaction.
-@job(tags=RUN_TAGS)
+@job(tags={**RUN_TAGS, PROJECT_TAG: "platform"})
 def lake_maintenance() -> None:
     compact_lake()
     grant_lake_reader()
+
+
+@job(
+    tags={
+        PROJECT_TAG: "platform",
+        "dagster-k8s/config": {"container_config": {"resources": RUN_RESOURCES, "env": READER_ENV}},
+    },
+    executor_def=in_process_executor,
+)
+def source_freshness() -> None:
+    check_source_freshness()
 
 
 defs = Definitions(
@@ -344,6 +377,7 @@ defs = Definitions(
         open_meteo_history_job,
         lake_maintenance,
         dashboards_job,
+        source_freshness,
     ],
     schedules=[
         # Twice a day: the dashboards show the last 30 days, which two loads a
@@ -382,11 +416,22 @@ defs = Definitions(
             execution_timezone="UTC",
             default_status=DefaultScheduleStatus.RUNNING,
         ),
+        ScheduleDefinition(
+            job=source_freshness,
+            cron_schedule="50 * * * *",
+            execution_timezone="UTC",
+            default_status=DefaultScheduleStatus.RUNNING,
+        ),
     ],
     # Reads HEARTBEAT_URL now: without it the code location does not load
     # (ADR-0033). It is the one variable the code location needs to load, so
     # it stays in the code server's environment, which every run inherits:
     # run Pods import this module too.
     sensors=[*build_alarm_sensors(usgs_job), build_render_trigger(usgs_job, dashboards_job)],
-    resources={"dbt": DbtCliResource(project_dir=warehouse_project)},
+    resources={
+        "dbt": DbtCliResource(project_dir=warehouse_project),
+        "freshness_dbt": DbtCliResource(
+            project_dir=WAREHOUSE, profiles_dir=WAREHOUSE, target="lake_read_only"
+        ),
+    },
 )

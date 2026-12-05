@@ -1,3 +1,5 @@
+{{ config(meta={'dagster': {'ref': {'name': 'fct_forecast_hourly'}}}) }}
+
 -- The forecast table has one row for each city and hour of the city's newest
 -- issue, from the issue's own hour on, and no other. The newest issue is found
 -- here again, from silver, by ranking the issues of each city instead of taking a

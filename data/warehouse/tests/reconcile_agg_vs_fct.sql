@@ -1,3 +1,5 @@
+{{ config(meta={'dagster': {'ref': {'name': 'agg_earthquakes_daily_region'}}}) }}
+
 -- Grouping moves no event in or out, so the daily counts must add up to the
 -- fact table. Returns a row, and so fails, if not. coalesce turns the sum of
 -- an empty table (null) into 0, to compare with a count of 0.

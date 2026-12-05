@@ -65,6 +65,7 @@ def test_jobs_and_schedules(defs) -> None:  # type: ignore[no-untyped-def]
         "open_meteo_history",
         "lake_maintenance",
         "dashboards",
+        "source_freshness",
     }
     crons = {s.job_name: s.cron_schedule for s in defs.schedules}  # type: ignore[union-attr]
     assert crons == {
@@ -72,9 +73,29 @@ def test_jobs_and_schedules(defs) -> None:  # type: ignore[no-untyped-def]
         "lake_maintenance": "15 4 * * *",
         "open_meteo_live": "20 */2 * * *",
         "open_meteo_history": "40 3 * * *",
+        "source_freshness": "50 * * * *",
     }
     # Every schedule is on from the start: a schedule that is off runs nothing.
     assert all(s.default_status == DefaultScheduleStatus.RUNNING for s in defs.schedules)  # type: ignore[union-attr]
+
+
+def test_jobs_and_assets_declare_the_observability_contract(defs) -> None:  # type: ignore[no-untyped-def]
+    from lagom_orchestration.observability import ASSET_STAGES, PROJECT_TAG, STAGE_TAG
+
+    for job in defs.jobs:
+        assert job.tags.get(PROJECT_TAG), job.name
+    for asset in defs.assets:
+        for spec in asset.specs:
+            assert spec.tags.get(STAGE_TAG) in ASSET_STAGES, spec.key.to_user_string()
+
+
+def test_dbt_tests_are_exposed_as_asset_checks(defs) -> None:  # type: ignore[no-untyped-def]
+    from dagster import AssetCheckKey
+
+    graph = defs.resolve_asset_graph()
+    key = AssetKey(["gold", "fct_earthquakes"])
+    assert AssetCheckKey(key, "unique_fct_earthquakes_event_id") in graph.asset_check_keys
+    assert AssetCheckKey(key, "reconcile_fct_vs_silver") in graph.asset_check_keys
 
 
 def test_the_alarm_sensors_are_registered_and_running(defs) -> None:  # type: ignore[no-untyped-def]
@@ -127,7 +148,7 @@ def test_the_code_location_loads_with_only_the_ping_url(defs, tmp_path) -> None:
 
 def test_steps_run_in_the_runs_process(defs) -> None:  # type: ignore[no-untyped-def]
     for job in defs.resolve_all_job_defs():
-        if job.name in PIPELINE_JOBS | {"dashboards"}:
+        if job.name in PIPELINE_JOBS | {"dashboards", "source_freshness"}:
             assert job.executor_def.name == "in_process", job.name
 
 
@@ -146,11 +167,14 @@ def test_run_resources_override_the_code_servers(defs) -> None:  # type: ignore[
         resources={"requests": {"cpu": "50m", "memory": "320Mi"}, "limits": {"memory": "512Mi"}}
     )
     for job in defs.resolve_all_job_defs():
-        if job.name not in PIPELINE_JOBS | {"dashboards"}:
+        if job.name not in PIPELINE_JOBS | {"dashboards", "source_freshness"}:
             continue
-        # The Open-Meteo jobs queue under a tag of their own; the rest share the earthquakes'.
-        expected = "open_meteo" if job.name.startswith("open_meteo") else "usgs"
-        assert job.tags["lagom/pipeline"] == expected, job.name
+        # Freshness just reads; the other jobs keep their existing queue tags.
+        if job.name == "source_freshness":
+            assert "lagom/pipeline" not in job.tags
+        else:
+            expected = "open_meteo" if job.name.startswith("open_meteo") else "usgs"
+            assert job.tags["lagom/pipeline"] == expected, job.name
         run = code_location.merge(
             K8sContainerContext(run_k8s_config=get_user_defined_k8s_config(job.tags))
         )
@@ -443,6 +467,28 @@ def test_the_dashboards_job_is_queued_with_the_pipeline_and_in_its_own_group(def
     assert graph.get(docs).parent_keys == {key}
 
 
+@pytest.mark.parametrize("environment", ["staging", "prod"])
+def test_source_freshness_has_only_lake_reader_credentials(defs, environment) -> None:  # type: ignore[no-untyped-def]
+    job = _job(defs, "source_freshness")
+    pod = _run_pod_env(job, _code_server_env(environment))
+    secrets = {
+        e.name: (e.value_from.secret_key_ref.name, e.value_from.secret_key_ref.key)
+        for e in pod
+        if e.value_from
+    }
+    assert secrets == {
+        **{
+            name: value
+            for name, value in READER_SECRETS.items()
+            if not name.startswith("LAGOM_DASHBOARDS_")
+        },
+        "HEARTBEAT_URL": ("pipeline-heartbeat", "url"),
+        "DAGSTER_PG_PASSWORD": ("dagster-db", "postgresql-password"),
+    }
+    catalog = next(e.value for e in pod if e.name == "LAGOM_LAKE_CATALOG")
+    assert "user=lake_reader" in catalog and "password" not in catalog
+
+
 def _job(defs, name):  # type: ignore[no-untyped-def]
     return next(j for j in defs.resolve_all_job_defs() if j.name == name)
 
@@ -588,6 +634,7 @@ def test_a_live_run_calls_dbt_before_and_after_the_verdicts(defs, monkeypatch) -
     from lagom_orchestration import definitions
 
     calls: list[tuple[str, frozenset[str]]] = []
+    excluded_verdict_check: list[bool] = []
 
     class _Invocation:
         def __init__(self, keys):  # type: ignore[no-untyped-def]
@@ -606,6 +653,8 @@ def test_a_live_run_calls_dbt_before_and_after_the_verdicts(defs, monkeypatch) -
                 if key.path[0] in {"silver", "gold"}
             )
             calls.append(("dbt", models))
+            if models & {"fct_forecast_hourly", "fct_endurance_verdict_hourly"}:
+                excluded_verdict_check.append("fqn:reconcile_verdicts_vs_forecast" in args)
             # In the order of the graph: a multi-asset must yield a model after its parents.
             deps = context.assets_def.asset_deps
             keys = context.selected_asset_keys
@@ -633,6 +682,7 @@ def test_a_live_run_calls_dbt_before_and_after_the_verdicts(defs, monkeypatch) -
     after = calls[names.index("verdicts") + 1 :]
     before = calls[: names.index("verdicts")]
     assert [models for _, models in after] == [frozenset(VERDICT_MODELS)]
+    assert excluded_verdict_check == [True, False]
     built_before = frozenset().union(*(models for _, models in before))
     assert built_before == LIVE_MODELS - VERDICT_MODELS
 
@@ -883,7 +933,7 @@ def test_only_the_history_run_is_stopped_after_an_hour(defs) -> None:  # type: i
     from lagom_orchestration.definitions import HISTORY_DEADLINE_SECONDS, RUN_RESOURCES
 
     for job in defs.resolve_all_job_defs():
-        if job.name not in PIPELINE_JOBS | {"dashboards"}:
+        if job.name not in PIPELINE_JOBS | {"dashboards", "source_freshness"}:
             continue
         spec = _run_job_spec(job)
         expected = HISTORY_DEADLINE_SECONDS if job.name == "open_meteo_history" else 1500

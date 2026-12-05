@@ -13,7 +13,7 @@ models:
       revision gives it one. Feeds the globe.
     config:
       contract: {enforced: true}
-      meta: {owner: FilipeFantini}
+      meta: {owner: FilipeFantini, watermark_column: event_time}
     columns:
       - name: event_id
         data_type: text
@@ -111,7 +111,7 @@ models:
       Gold. Earthquakes per UTC day and region, from fct_earthquakes.
     config:
       contract: {enforced: true}
-      meta: {owner: FilipeFantini}
+      meta: {owner: FilipeFantini, watermark_column: last_event_time}
     columns:
       - name: event_date
         data_type: date

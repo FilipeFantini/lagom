@@ -8,6 +8,8 @@ One image, `lagom-orchestration`, runs both the code server and every run Pod.
 | `lagom_orchestration/definitions.py` | The `Definitions`: each source's assets, the dbt project as assets, the jobs and their schedules |
 | `lagom_orchestration/environment.py` | Which environment a run is in (`LAGOM_ENVIRONMENT`) and what the Open-Meteo source does there: its cities and how long it keeps forecasts |
 | `lagom_orchestration/alarm.py` | The two sensors that raise the alarm through Healthchecks.io ([ADR-0033](../../docs/adr/0033-dagster-alerts-through-healthchecks.md)) |
+| `lagom_orchestration/freshness.py` | The hourly read-only `dbt source freshness` run and its operator-facing failure message |
+| `lagom_orchestration/observability.py` | The stage and project tags and the gold table measurements emitted by dbt assets |
 | `lagom_orchestration/dashboards.py` | The `dashboards` job's step (render, check, watermark, upload to R2) and the sensor that starts it after each `usgs` run ([ADR-0044](../../docs/adr/0044-per-job-credentials-and-the-dashboards-publishing-path.md)) |
 | `lagom_orchestration/dbt_docs.py` | The `dashboards` job's second step: dbt's documentation as one checked page, published as `docs/index.html` ([ADR-0056](../../docs/adr/0056-the-data-console.md)) |
 | `lagom_orchestration/metadata_contract.py` | CI's check that every gold model and every board declares what the documentation needs; it runs in CI, not in a job |
@@ -48,6 +50,8 @@ One image, `lagom-orchestration`, runs both the code server and every run Pod.
   (`tests/test_definitions.py` pins it, from the graph and by running the selection with dbt
   replaced). The step's name is Dagster's (`warehouse`, `warehouse_2`, `warehouse_3`) and not
   stable, and each logs the run's memory peak.
+  Dagster attaches the reconciliation check to the verdict model. The earlier
+  dbt step excludes it so it cannot read the verdict table before it is built.
 - `open_meteo_history`, daily at 03:40 UTC: the asset `open_meteo_history_bronze` loads
   past days of previous runs, air quality and ERA5, in that order (ERA5 last), within
   3,000 weighted calls (`--max-weighted-calls`); then `dbt build` of the history models
@@ -78,7 +82,7 @@ One image, `lagom-orchestration`, runs both the code server and every run Pod.
   stamps each page `Page built at <UTC time>`, and uploads the pages to the
   environment's dashboards bucket (R2, public, on a custom domain). It holds
   `lake_reader`'s password, a read-only R2 token and the bucket's token
-  (`READER_ENV`), and none of the owner's or the lake's write token. In order:
+  (`DASHBOARDS_ENV`), and none of the owner's or the lake's write token. In order:
   `dct validate --strict --warehouse`, `dct render`, `check_boards.py`, the
   watermark check, the upload, then the removal of pages no longer boards.
   Every command has a timeout, and `dct` runs with the lake's variables only.
@@ -89,6 +93,13 @@ One image, `lagom-orchestration`, runs both the code server and every run Pod.
   CI's browser check is the full one), and publishes it as `docs/index.html`; the
   reports keep the bucket's root, and each upload deletes only under its own
   prefix. A failed run is covered by `run_failure_alarm`.
+- `source_freshness`, hourly at :50 UTC: check dbt sources with declared
+  freshness thresholds, through the `lake_read_only` target with the catalog
+  reader and the lake's read token (`READER_ENV`).
+
+See the [observability contract](../../docs/data.md#observability-contract)
+for the tags and materialization metadata. The implicit asset job used by
+Dagster for ad hoc asset selections has no single project tag.
 
 The `usgs`, `lake_maintenance` and `dashboards` jobs carry the tag `lagom/pipeline: usgs`,
 and the two Open-Meteo jobs `lagom/pipeline: open_meteo`. The run queue limits each value
@@ -116,13 +127,9 @@ asserts it: a sensor that is off sends nothing):
   code location, with the job, the run ID and the error as a plain-text body,
   cut to 10,000 bytes (Healthchecks.io stores 100 kB). It e-mails at once.
 
-The Open-Meteo jobs have no success ping of their own: `run_failure_alarm` covers a
-failure of any job, but nothing alarms if they stop running while `usgs` keeps pinging.
-The freshness checks of their tables ([warehouse](../warehouse/README.md#tests)) show such
-a silence only when someone runs `dbt source freshness`: no job or schedule runs it yet.
-A second Healthchecks.io check per
-environment would close that gap, at the cost of the operator's console and a second
-sealed Secret; it is not built.
+`source_freshness` sends stale sources through `run_failure_alarm`. A successful
+`usgs` run can still clear an alert raised by a different job because the check
+is shared. See [Pipeline heartbeat](../../docs/runbook.md#pipeline-heartbeat).
 
 Each call is tried three times, with a 10-second timeout, and then raises, so
 the sensor's tick fails and shows in the UI. Dagster still moves past the run
@@ -162,9 +169,9 @@ its own tag, and a run's Pod gets the two lists together
 | `LAGOM_R2_ACCESS_KEY_ID`, `LAGOM_R2_SECRET_ACCESS_KEY`, `LAGOM_R2_ENDPOINT` | each job's tag, from `r2-lake` | the environment's R2 write token |
 | `DESTINATION__DUCKLAKE__CREDENTIALS__CATALOG` and `…__STORAGE__CREDENTIALS__*`, `LAGOM_LAKE_CATALOG` | each job's tag | composed from the Secrets above with `$(NAME)`, so they sit below them in the tag |
 
-| `PGPASSWORD` | the `dashboards` job's tag (`READER_ENV`), from `lake-reader-credentials` | the read-only role's password, read by libpq: the catalog string has none |
-| `LAGOM_LAKE_CATALOG` | the `dashboards` job's tag | the catalog as `lake_reader`, host `postgres-rw`, no password |
-| `LAGOM_R2_*` | the `dashboards` job's tag, from `r2-lake-reader` | a read-only R2 token on the lake (same names as the writers') |
+| `PGPASSWORD` | the dashboards and freshness job tags (`READER_ENV`), from `lake-reader-credentials` | the read-only role's password, read by libpq: the catalog string has none |
+| `LAGOM_LAKE_CATALOG` | the dashboards and freshness job tags | the catalog as `lake_reader`, host `postgres-rw`, no password |
+| `LAGOM_R2_*` | the dashboards and freshness job tags, from `r2-lake-reader` | a read-only R2 token on the lake (same names as the writers') |
 | `LAGOM_DASHBOARDS_ACCESS_KEY_ID`, `…_SECRET_ACCESS_KEY`, `…_ENDPOINT` | the `dashboards` job's tag, from `r2-dashboards` | a token for the dashboards bucket only; `dct` never sees it |
 
 A run that belongs to no job of ours (the implicit asset job, from the asset

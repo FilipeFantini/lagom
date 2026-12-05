@@ -481,10 +481,19 @@ the check goes down at once. Configure these checks in its console:
 - Grace: 20 minutes. Review duration in Dagster if normal runs approach it.
 - Integration: e-mail to the operator.
 
-The Open-Meteo jobs add no check: `run_failure_alarm` sends their failures to the same
-check. A silence (their schedules stopped while `usgs` runs) alarms nothing; the freshness
-checks of their tables ([warehouse](../data/warehouse/README.md#tests)) show it only when
-`dbt source freshness` is run by hand.
+Open-Meteo shares the environment's check. If ingestion or verdicts stop,
+the hourly `source_freshness` run detects it after the corresponding data
+passes its [error threshold](../data/warehouse/README.md#tests). Its failure
+report gives the source, age and newest timestamp when dbt could measure
+them. A backfill can legitimately report stale history until it catches up.
+The next successful `usgs` run clears the shared check. If the freshness
+schedule itself stops, its absence is visible in Dagster.
+
+After the image reaches staging, inspect a `source_freshness` run and its
+`resident memory peak` and `memory peak of the run's container` logs. For a
+stale staging source, match the failed run ID in the `run_failure_alarm`
+sensor tick to the check's `/fail` event. Use a staging source that is already
+stale or arrange an isolated drill before intentionally delaying a job.
 
 The check's schedule must match the `usgs` schedule in
 `data/orchestration/lagom_orchestration/definitions.py`. Change it by hand in

@@ -1,3 +1,5 @@
+{{ config(meta={'dagster': {'ref': {'name': 'dim_endurance_city'}}}) }}
+
 -- The dimension is the city list silver holds, no more and no fewer. Returns a
 -- row, and so fails, if the counts differ.
 

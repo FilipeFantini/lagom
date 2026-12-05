@@ -10,11 +10,14 @@ The pipeline module is loaded from its file under a name of its own, so that
 
 import importlib.util
 import sys
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
 
-from dagster import AssetExecutionContext, AssetKey, MaterializeResult, asset
+from dagster import AssetExecutionContext, AssetKey, MaterializeResult, MetadataValue, asset
+from lagom_orchestration.lake import _execute, _identifier, attach_lake
+from lagom_orchestration.observability import STAGE_TAG
 
 PIPELINE_PATH = Path(__file__).resolve().parents[1] / "ingestion" / "pipeline.py"
 
@@ -36,6 +39,7 @@ pipeline = _load_pipeline()
     key=AssetKey(["usgs", "events"]),
     group_name="usgs",
     kinds={"dlt", "ducklake"},
+    tags={STAGE_TAG: "ingest"},
     description="USGS earthquake events, every revision, as dlt loads them (bronze).",
 )
 def usgs_events(context: AssetExecutionContext) -> MaterializeResult[None]:
@@ -47,4 +51,19 @@ def usgs_events(context: AssetExecutionContext) -> MaterializeResult[None]:
     """
     rows: int = pipeline.run("ducklake", now=datetime.now(UTC))
     context.log.info(f"loaded {rows} rows into {pipeline.RESOURCE_NAME}")
-    return MaterializeResult(metadata={"rows_loaded": rows})
+    metadata: dict[str, MetadataValue] = {
+        "rows": MetadataValue.int(rows),
+        "rows_loaded": MetadataValue.int(rows),
+    }
+    if rows:
+        settings, _ = pipeline.load_config(pipeline.CONFIG_PATH)
+        relation = (
+            f"lake.{_identifier(settings.dataset_name)}.{_identifier(pipeline.RESOURCE_NAME)}"
+        )
+        with closing(attach_lake(read_only=True)) as connection:
+            result = _execute(
+                connection, f"SELECT max(properties__time) FROM {relation}"
+            ).fetchone()
+        if result is not None and result[0] is not None:
+            metadata["watermark"] = MetadataValue.timestamp(result[0] / 1000)
+    return MaterializeResult(metadata=metadata)

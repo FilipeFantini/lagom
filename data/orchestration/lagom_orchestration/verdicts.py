@@ -37,7 +37,7 @@ from typing import Any
 
 import duckdb
 import numpy as np
-from dagster import AssetExecutionContext
+from dagster import AssetExecutionContext, MetadataValue
 from numpy.typing import NDArray
 
 from lagom_orchestration.endurance.aqi import NOWCAST_HOURS
@@ -146,6 +146,7 @@ class Written:
     # Rows of `verdict_hourly` by model and level ("not judged" for a null level).
     by_model_level: dict[tuple[str, str], int]
     wbgt_not_converged: int
+    latest_issue: datetime
 
 
 def table_statements(alias: str = "lake") -> list[str]:
@@ -406,6 +407,11 @@ def compute_and_store(
         hours=issue.hours,
         by_model_level=dict(sorted(counts.items())),
         wbgt_not_converged=rows.wbgt_not_converged,
+        latest_issue=rows.columns["issued_at"]
+        .max()
+        .astype("datetime64[us]")
+        .item()
+        .replace(tzinfo=UTC),
     )
 
 
@@ -423,9 +429,12 @@ def store_issue_verdicts(context: AssetExecutionContext) -> None:
         written = compute_and_store(connection, load_rules(), datetime.now(UTC))
     finally:
         connection.close()
+    total = sum(written.by_model_level.values())
+    context.add_output_metadata(
+        {"rows": total, "watermark": MetadataValue.timestamp(written.latest_issue)}
+    )
     context.log.info(
-        f"judged {written.hours} hours of {written.cities} cities, "
-        f"{sum(written.by_model_level.values())} verdicts stored"
+        f"judged {written.hours} hours of {written.cities} cities, {total} verdicts stored"
     )
     for (model, level), count in written.by_model_level.items():
         context.log.info(f"model {model}, {level}: {count} verdicts")
