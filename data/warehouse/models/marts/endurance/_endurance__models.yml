@@ -408,6 +408,221 @@ models:
         data_type: timestamp with time zone
         description: When the air-quality values were fetched, UTC. Null where the air-quality forecast does not reach (the last two days).
 
+  - name: dim_endurance_rule
+    description: >
+      Gold. The rule set of the endurance monitor, one row for each rule, severity, sport and
+      heat region of the seed `endurance_rules` (ADR-0058), with its limit and citation, and
+      `in_model_a`: whether the conventional model A applies the rule. A applies the rules whose
+      inputs are all temperature, precipitation, wind speed and wind gusts, so it has no heat,
+      air quality or UV rule. Pages and boards read it to say what a verdict rests on.
+    config:
+      contract: {enforced: true}
+      meta: {owner: FilipeFantini}
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [rule_id, severity, sport, heat_region]
+    columns:
+      - name: rule_id
+        data_type: text
+        description: Name of the rule. The rows of one rule share their variable and comparator. Part of the key.
+        data_tests: [not_null]
+      - name: severity
+        data_type: text
+        description: The level the rule gives an hour that reaches the limit, `caution` or `unfavourable`. Part of the key.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [caution, unfavourable]
+      - name: variable
+        data_type: text
+        description: The quantity compared with the limit, computed by the engine from the inputs.
+        data_tests: [not_null]
+      - name: comparator
+        data_type: text
+        description: How the variable is compared with the limit, variable first (`>`, `>=` or `<=`).
+        data_tests: [not_null]
+      - name: limit_value
+        data_type: double precision
+        description: The limit, in the variable's unit (degrees Celsius, US AQI points, millimetres an hour, UV index, kilometres an hour).
+        data_tests: [not_null]
+      - name: sport
+        data_type: text
+        description: The sport the rule applies to, `running`, `cycling` or `all`. Part of the key.
+        data_tests: [not_null]
+      - name: heat_region
+        data_type: text
+        description: The ACSM heat region (1, 2 or 3) the rule applies to, or `all`. Only the heat rule is by region. Part of the key.
+        data_tests: [not_null]
+      - name: inputs
+        data_type: text
+        description: The raw columns of `fct_forecast_hourly` the variable is computed from, separated by spaces.
+        data_tests: [not_null]
+      - name: citation
+        data_type: text
+        description: The source of the limit.
+        data_tests: [not_null]
+      - name: source_url
+        data_type: text
+        description: Where the source can be read.
+        data_tests: [not_null]
+      - name: note
+        data_type: text
+        description: Why this limit and how the source's tiers map to it.
+        data_tests: [not_null]
+      - name: in_model_a
+        data_type: boolean
+        description: >
+          True when every input of the rule is a conventional variable, so model A applies it.
+          Null would mean the rule has no input, which fails the test.
+        data_tests: [not_null]
+
+  - name: fct_endurance_verdict_hourly
+    description: >
+      Gold. The rule engine's verdicts on each city's newest forecast issue, one row for each
+      city, hour (UTC), model and sport: `level` is favourable, caution or unfavourable, or null
+      where the hour could not be judged (never favourable), with the rules that decided it, the
+      rules left unjudged, the version of the rule set and the values of the seven variables
+      the rules compare (null where the model's rules do not use one, or an input is missing).
+      Model A judges by temperature, precipitation and wind alone; model B by every rule. The
+      same hours as `fct_forecast_hourly`, four verdicts for each. The pages recommend, they do
+      not guarantee safety (ADR-0057). Written by Python, not dbt: the source is the table the
+      `endurance/verdicts` asset stores.
+    config:
+      contract: {enforced: true}
+      meta: {owner: FilipeFantini}
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [city_id, valid_at, model, sport]
+    columns:
+      - name: city_id
+        data_type: text
+        description: City id, as in dim_endurance_city. Part of the key.
+        data_tests: [not_null]
+      - name: valid_at
+        data_type: timestamp with time zone
+        description: The hour judged, UTC. Part of the key.
+        data_tests: [not_null]
+      - name: model
+        data_type: text
+        description: "`A`, the conventional model (temperature, precipitation, wind), or `B`, the full one. Part of the key."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [A, B]
+      - name: sport
+        data_type: text
+        description: "`running` or `cycling`. Part of the key."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [running, cycling]
+      - name: issued_at
+        data_type: timestamp with time zone
+        description: When the forecast issue the verdict is for was made, UTC. The city's newest.
+        data_tests: [not_null]
+      - name: level
+        data_type: text
+        description: >
+          `favourable`, `caution` or `unfavourable`; null when the hour is not judged. Null means
+          "not judged", never "favourable".
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [favourable, caution, unfavourable]
+      - name: deciding_rules
+        data_type: varchar[]
+        description: The ids of the rules that set the level (for a caution or unfavourable hour, those that reached it). Empty for a favourable or an unjudged hour.
+        data_tests: [not_null]
+      - name: unjudged_rules
+        data_type: varchar[]
+        description: The ids of the rules that could not be judged for the hour because an input was missing.
+        data_tests: [not_null]
+      - name: rule_version
+        data_type: text
+        description: The first 12 hex characters of the SHA-256 of the rule seed the verdict was made from.
+        data_tests: [not_null]
+      - name: wbgt_c
+        data_type: double precision
+        description: Wet-bulb globe temperature, degrees Celsius. Model B only; null where the solver did not converge.
+      - name: us_aqi
+        data_type: double precision
+        description: United States air quality index, computed by the engine from the concentrations with EPA's NowCast. Model B only.
+      - name: wind_chill_c
+        data_type: double precision
+        description: Wind chill, degrees Celsius (the air temperature where the index is not defined).
+      - name: precipitation_mm
+        data_type: double precision
+        description: Precipitation in the hour, millimetres, snow's water included.
+      - name: uv_index
+        data_type: double precision
+        description: UV index of the weather model. Model B only.
+      - name: wind_speed_kmh
+        data_type: double precision
+        description: Mean wind speed at 10 m, kilometres an hour.
+      - name: wind_gusts_kmh
+        data_type: double precision
+        description: Wind gusts at 10 m, kilometres an hour.
+
+  - name: fct_endurance_window
+    description: >
+      Gold. The favourable windows of each city's newest forecast issue: for one city, model and
+      sport, a maximal run of consecutive hours whose level is favourable. `window_end` is the
+      end of the last hour, so a window is the interval from `window_start` up to, but not
+      including, `window_end`. A caution, unfavourable or unjudged hour ends a window, as does
+      a missing one. A window can run past the 48 hours the Atlas shows. Built from
+      `fct_endurance_verdict_hourly` by gaps and islands, with no clock.
+    config:
+      contract: {enforced: true}
+      meta: {owner: FilipeFantini}
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [city_id, model, sport, window_start]
+    columns:
+      - name: city_id
+        data_type: text
+        description: City id, as in dim_endurance_city. Part of the key.
+        data_tests: [not_null]
+      - name: model
+        data_type: text
+        description: "`A` or `B`. Part of the key."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [A, B]
+      - name: sport
+        data_type: text
+        description: "`running` or `cycling`. Part of the key."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [running, cycling]
+      - name: issued_at
+        data_type: timestamp with time zone
+        description: The forecast issue the window is from, UTC. The city's newest.
+        data_tests: [not_null]
+      - name: window_start
+        data_type: timestamp with time zone
+        description: The start of the window's first hour, UTC. Part of the key.
+        data_tests: [not_null]
+      - name: window_end
+        data_type: timestamp with time zone
+        description: The end of the window's last hour, UTC; the window does not include it.
+        data_tests: [not_null]
+      - name: hours
+        data_type: bigint
+        description: The length of the window in hours; at least 1, and equal to `window_end` minus `window_start`.
+        data_tests:
+          - not_null
+          - value_at_least: {arguments: {min_value: 1}}
+
 unit_tests:
   - name: dim_endurance_city_gives_each_city_its_heat_region_by_koppen_class
     description: >
@@ -565,3 +780,79 @@ unit_tests:
         - {city_id: delhi, valid_at: "2026-11-20 03:00:00+00", is_complete: false, air_quality_fetched_at: "2026-11-21 00:00:00+00"}
         - {city_id: delhi, valid_at: "2026-11-20 04:00:00+00", is_complete: false, air_quality_fetched_at: null}
         - {city_id: delhi, valid_at: "2026-11-20 05:00:00+00", is_complete: true, air_quality_fetched_at: "2026-11-21 00:00:00+00"}
+
+  - name: dim_endurance_rule_marks_the_rules_model_a_applies_by_their_inputs
+    description: >
+      A rule belongs to model A when every one of its inputs is a conventional variable. A rule
+      that needs one more (a dew point, a pressure, a pollutant) does not, however many of its
+      other inputs are conventional.
+    model: dim_endurance_rule
+    given:
+      - input: ref('endurance_rules')
+        rows:
+          - {rule_id: rain, severity: caution, sport: all, heat_region: all, inputs: precipitation_mm}
+          - {rule_id: gust_cycling, severity: unfavourable, sport: cycling, heat_region: all, inputs: wind_gusts_kmh}
+          - {rule_id: cold_wind_chill, severity: caution, sport: all, heat_region: all, inputs: temperature_c wind_speed_kmh}
+          - {rule_id: air_us_aqi, severity: caution, sport: all, heat_region: all, inputs: pm2_5_ugm3 temperature_c}
+          - {rule_id: heat_wbgt, severity: caution, sport: all, heat_region: "3", inputs: temperature_c relative_humidity_pct wind_speed_kmh}
+          - {rule_id: heat_wbgt, severity: caution, sport: all, heat_region: "2", inputs: temperature_c relative_humidity_pct wind_speed_kmh}
+    expect:
+      rows:
+        - {rule_id: rain, severity: caution, heat_region: all, in_model_a: true}
+        - {rule_id: gust_cycling, severity: unfavourable, heat_region: all, in_model_a: true}
+        - {rule_id: cold_wind_chill, severity: caution, heat_region: all, in_model_a: true}
+        - {rule_id: air_us_aqi, severity: caution, heat_region: all, in_model_a: false}
+        - {rule_id: heat_wbgt, severity: caution, heat_region: "3", in_model_a: false}
+        - {rule_id: heat_wbgt, severity: caution, heat_region: "2", in_model_a: false}
+
+  - name: fct_endurance_verdict_hourly_serves_each_citys_newest_issue
+    description: >
+      Delhi has two issues and Madrid one, older than Delhi's newest. Each city is served from
+      its own newest issue, so Madrid's survives and Delhi's older issue is out, with its hours.
+    model: fct_endurance_verdict_hourly
+    given:
+      - input: source('endurance', 'verdict_hourly')
+        rows:
+          - {city_id: delhi, issued_at: "2026-11-28 10:00:00+00", valid_at: "2026-11-28 10:00:00+00", model: B, sport: running, level: favourable}
+          - {city_id: delhi, issued_at: "2026-11-28 12:00:00+00", valid_at: "2026-11-28 12:00:00+00", model: B, sport: running, level: caution}
+          - {city_id: delhi, issued_at: "2026-11-28 12:00:00+00", valid_at: "2026-11-28 12:00:00+00", model: B, sport: cycling, level: null}
+          - {city_id: madrid, issued_at: "2026-11-28 10:00:00+00", valid_at: "2026-11-28 10:00:00+00", model: A, sport: running, level: favourable}
+    expect:
+      rows:
+        - {city_id: delhi, issued_at: "2026-11-28 12:00:00+00", valid_at: "2026-11-28 12:00:00+00", model: B, sport: running, level: caution}
+        - {city_id: delhi, issued_at: "2026-11-28 12:00:00+00", valid_at: "2026-11-28 12:00:00+00", model: B, sport: cycling, level: null}
+        - {city_id: madrid, issued_at: "2026-11-28 10:00:00+00", valid_at: "2026-11-28 10:00:00+00", model: A, sport: running, level: favourable}
+
+  - name: fct_endurance_window_is_a_run_of_consecutive_favourable_hours
+    description: >
+      Madrid's model B running hours are favourable at 00 to 02, caution at 03, favourable at 04,
+      unjudged at 05, favourable at 06 and 07, and the hour 08 is missing from the issue, then
+      favourable at 09. A caution, an unjudged hour and a missing hour each end a window: four
+      windows, 3, 1, 2 and 1 hours long. Another sport, another model and another city are
+      windows of their own, never joined to these, and an hour that is not favourable in model A
+      makes no window.
+    model: fct_endurance_window
+    given:
+      - input: ref('fct_endurance_verdict_hourly')
+        rows:
+          - {city_id: madrid, model: B, sport: running, issued_at: "2026-11-28 00:00:00+00", valid_at: "2026-11-28 00:00:00+00", level: favourable}
+          - {city_id: madrid, model: B, sport: running, issued_at: "2026-11-28 00:00:00+00", valid_at: "2026-11-28 01:00:00+00", level: favourable}
+          - {city_id: madrid, model: B, sport: running, issued_at: "2026-11-28 00:00:00+00", valid_at: "2026-11-28 02:00:00+00", level: favourable}
+          - {city_id: madrid, model: B, sport: running, issued_at: "2026-11-28 00:00:00+00", valid_at: "2026-11-28 03:00:00+00", level: caution}
+          - {city_id: madrid, model: B, sport: running, issued_at: "2026-11-28 00:00:00+00", valid_at: "2026-11-28 04:00:00+00", level: favourable}
+          - {city_id: madrid, model: B, sport: running, issued_at: "2026-11-28 00:00:00+00", valid_at: "2026-11-28 05:00:00+00", level: null}
+          - {city_id: madrid, model: B, sport: running, issued_at: "2026-11-28 00:00:00+00", valid_at: "2026-11-28 06:00:00+00", level: favourable}
+          - {city_id: madrid, model: B, sport: running, issued_at: "2026-11-28 00:00:00+00", valid_at: "2026-11-28 07:00:00+00", level: favourable}
+          - {city_id: madrid, model: B, sport: running, issued_at: "2026-11-28 00:00:00+00", valid_at: "2026-11-28 09:00:00+00", level: favourable}
+          - {city_id: madrid, model: B, sport: cycling, issued_at: "2026-11-28 00:00:00+00", valid_at: "2026-11-28 00:00:00+00", level: favourable}
+          - {city_id: madrid, model: A, sport: running, issued_at: "2026-11-28 00:00:00+00", valid_at: "2026-11-28 00:00:00+00", level: unfavourable}
+          - {city_id: delhi, model: B, sport: running, issued_at: "2026-11-28 02:00:00+00", valid_at: "2026-11-28 02:00:00+00", level: favourable}
+          - {city_id: delhi, model: B, sport: running, issued_at: "2026-11-28 02:00:00+00", valid_at: "2026-11-28 03:00:00+00", level: favourable}
+    expect:
+      rows:
+        - {city_id: madrid, model: B, sport: running, issued_at: "2026-11-28 00:00:00+00", window_start: "2026-11-28 00:00:00+00", window_end: "2026-11-28 03:00:00+00", hours: 3}
+        - {city_id: madrid, model: B, sport: running, issued_at: "2026-11-28 00:00:00+00", window_start: "2026-11-28 04:00:00+00", window_end: "2026-11-28 05:00:00+00", hours: 1}
+        - {city_id: madrid, model: B, sport: running, issued_at: "2026-11-28 00:00:00+00", window_start: "2026-11-28 06:00:00+00", window_end: "2026-11-28 08:00:00+00", hours: 2}
+        - {city_id: madrid, model: B, sport: running, issued_at: "2026-11-28 00:00:00+00", window_start: "2026-11-28 09:00:00+00", window_end: "2026-11-28 10:00:00+00", hours: 1}
+        - {city_id: madrid, model: B, sport: cycling, issued_at: "2026-11-28 00:00:00+00", window_start: "2026-11-28 00:00:00+00", window_end: "2026-11-28 01:00:00+00", hours: 1}
+        - {city_id: delhi, model: B, sport: running, issued_at: "2026-11-28 02:00:00+00", window_start: "2026-11-28 02:00:00+00", window_end: "2026-11-28 04:00:00+00", hours: 2}

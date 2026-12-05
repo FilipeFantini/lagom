@@ -1,0 +1,24 @@
+version: 2
+
+# One exposure per published report of the endurance monitor (a board in
+# data/dashboards/charts). dbt's documentation then shows each report beside the models it
+# reads, and CI checks that every board has one that depends on exactly the models the board
+# refs (README, Metadata contract). The url is root-relative: staging and prod both serve the
+# reports at the root of their own host.
+exposures:
+  - name: endurance_atlas
+    label: Global Endurance Atlas
+    type: dashboard
+    maturity: medium
+    description: >
+      How the next 48 hours of each city's newest forecast look for running and for cycling:
+      a map and a table of the favourable hours, and how often the conventional model A and
+      the full model B agree.
+    url: /endurance_atlas.html
+    owner:
+      name: FilipeFantini
+    depends_on:
+      - ref('dim_endurance_city')
+      - ref('dim_endurance_rule')
+      - ref('fct_endurance_verdict_hourly')
+      - ref('fct_endurance_window')

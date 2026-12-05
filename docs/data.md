@@ -73,9 +73,11 @@ contracts, which specify column names and types. USGS publishes
 `fct_earthquakes` and `agg_earthquakes_daily_region`. See the
 [warehouse decisions and tests](../data/warehouse/README.md#what-the-models-decide).
 
-Open-Meteo's silver is a set of views over bronze, row for row, and its gold has three
+Open-Meteo's silver is a set of views over bronze, row for row, and its gold has six
 tables: `dim_endurance_city`, `fct_conditions_hourly` (the history, one row per city and hour)
-and `fct_forecast_hourly` (each city's newest forecast). The city dimension carries each
+and `fct_forecast_hourly` (each city's newest forecast), and three over the verdicts of the
+rule engine, described [below](#endurance-verdicts): `dim_endurance_rule`,
+`fct_endurance_verdict_hourly` and `fct_endurance_window`. The city dimension carries each
 city's Köppen climate class and the ACSM heat region it gives, and the endurance rule set is
 a seed of the warehouse ([ADR-0058](adr/0058-the-endurance-rule-set.md)). The
 [warehouse documentation](../data/warehouse/README.md#the-open-meteo-models) explains the
@@ -88,7 +90,8 @@ the dbt step and applies the endurance rule engine
 ([ADR-0058](adr/0058-the-endurance-rule-set.md)) to each city's newest forecast issue, the rows
 of `fct_forecast_hourly`. It judges every hour for models A and B and for running and cycling,
 and writes the result to two DuckLake tables in the schema `endurance`. They are written by
-Python, not dbt, so they are not gold models and no board reads them yet.
+Python, not dbt, so they are not gold models: the gold models below read them as a dbt source
+(`_endurance__sources.yml`), and the Atlas board reads those gold models, not the tables.
 
 - `verdict_hourly`: one row for each city, issue, hour, model and sport, 4 verdicts for each
   city and hour. The columns are the key (`city_id`, `issued_at`, `valid_at`, `model`,
@@ -100,6 +103,21 @@ Python, not dbt, so they are not gold models and no board reads them yet.
   horizon. It is permanent, and holds each hour's `final` verdict (from the newest issue at or
   before the hour) and `day_before` verdict (from the newest issue at or before 24 hours
   earlier): what phase 3 and the pages compare with what was observed.
+
+**Gold over the verdicts.** Three models, built by the same run after the verdict step (the
+source maps both tables to the asset `endurance/verdicts`, so Dagster orders them after it):
+
+- `dim_endurance_rule`: one row for each row of the rule seed, with its limit and citation, and
+  `in_model_a`, whether model A applies the rule (every input is a conventional variable),
+  computed in SQL from `inputs`. A test of the orchestration project fails if the SQL and the
+  engine's `RuleSet.for_model("A")` disagree.
+- `fct_endurance_verdict_hourly`: the verdicts of each city's newest issue, chosen by the
+  largest `issued_at` of the city as `fct_forecast_hourly` does, with no clock: one row for each
+  city, hour, model and sport. `reconcile_verdicts_vs_forecast` fails the build unless each
+  city's verdicts are of the forecast's issue, four for each of its hours, none missing.
+- `fct_endurance_window`: the favourable windows of that issue, a window being a maximal run of
+  consecutive hours whose level is favourable, for one city, model and sport (`window_start`,
+  `window_end` exclusive, `hours`), found by gaps and islands.
 
 Both come from one transaction, so a rerun of the same issue gives the same rows. The air quality's
 windows read the 12 hours before the issue, which the step takes from silver, judges and does not
@@ -143,7 +161,7 @@ warehouse project into one image.
 | Job | Trigger (UTC) | Work |
 |---|---|---|
 | `usgs` | At 06:00 and 18:00 | Ingest USGS revisions, then build and test silver and gold |
-| `open_meteo_live` | Every two hours at :20 (`20 */2 * * *`) | Load the newest weather forecasts for the environment's cities, and air quality at 10:20 and 22:20 (and on any run while its table has no rows); then build the cities' and the forecast's models, then judge the new forecast issue and store its [verdicts](#endurance-verdicts) |
+| `open_meteo_live` | Every two hours at :20 (`20 */2 * * *`) | Load the newest weather forecasts for the environment's cities, and air quality at 10:20 and 22:20 (and on any run while its table has no rows); then build the cities', the forecast's and the rules' models, then judge the new forecast issue and store its [verdicts](#endurance-verdicts), then build the models over them |
 | `open_meteo_history` | Daily at 03:40 | Load past days within 3,000 weighted calls (a six-week backfill from 2024-02-01, then about one request a week per city); then build the history models, only if it loaded something. Stopped after an hour, not the 25 minutes of every other run |
 | `lake_maintenance` | Daily at 04:15 | Delete the Open-Meteo forecast issues and their hourly verdicts past the environment's retention (7 days in staging, 30 in prod), compact small files, expire snapshots older than seven days, delete unreferenced files and refresh the catalog reader's grants |
 | `dashboards` | After a successful `usgs` run | Render, reconcile and publish reports, then dbt's documentation |
@@ -174,6 +192,21 @@ data with gold, and requires one build timestamp per page before it publishes
 the self-contained HTML to the environment's bucket. A failed validation
 stops publication, and the build timestamp lets readers see the age of the
 previous page.
+
+The **Global Endurance Atlas** (`endurance_atlas`, [ADR-0057](adr/0057-outdoor-endurance-monitor.md)
+decision 8) is a second project's board in the same job. It reads four gold models
+(`fct_endurance_verdict_hourly`, `fct_endurance_window`, `dim_endurance_city` and
+`dim_endurance_rule`) and shows, for running and for cycling, the next 48 hours of each city's
+own newest forecast issue: a map and a table of the favourable hours under model B (the full
+rule set), the longest favourable window and the rule that most often made an hour
+unfavourable, and how often model A (temperature, precipitation and wind only) agrees with B
+and which of the rules A lacks make B worse. Its first line gives the oldest and newest issue
+time in the data, because the page is built after each `usgs` run, not each Open-Meteo run, and
+so can show an issue up to about 12 hours old. The check compares every query the board draws
+with gold, reading the favourable hours from the windows and not from the hours the board
+counts. The levels are for a healthy, recreational adult who is not acclimatized; the wind
+limits are Lagom's own mapping of the Beaufort scale; NowCast, defined for observed series, is
+applied to a forecast by assumption; an hour not judged is never counted as favourable.
 
 dbt's documentation is the job's second step: `dbt docs generate --static`
 writes one page, with the manifest and the catalog (each table's columns, read

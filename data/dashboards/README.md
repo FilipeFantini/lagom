@@ -20,6 +20,7 @@ The job runs in staging and prod since 2026-11-15, after each pipeline run. It i
 | `partials/earthquakes.yml` | What the earthquakes boards share: the look, the queries and the charts. Not a board: it is outside `charts/`, so nothing renders it on its own |
 | `charts/earthquakes.yml` | The first board: the earthquakes of the last 30 UTC days, the partial plus the table of the largest and the notes on the numbers |
 | `charts/earthquakes_short.yml` | The same board without the table and the notes, for an article on ofantini.com to frame; its own layout over the same partial, checked like the full one |
+| `charts/endurance_atlas.yml` | The Global Endurance Atlas of the Outdoor Endurance Monitor ([ADR-0057](../../docs/adr/0057-outdoor-endurance-monitor.md)): the next 48 hours of each city's newest forecast, for running and for cycling, by the rule engine's models A and B. Its own board, with no partial: nothing else shares its queries |
 | `dbt_charts.yml` | The project: the source the boards read, `lake`, through the dbt `lake` target |
 | `profiles.yml` | The connection `dct` and the job's `dbt docs generate` use: the warehouse's `lake` target plus the secret's `scope` ([why](#known-limits)), attached read-only |
 | `check_boards.py` | The gate: compares a render with gold, and fails where `dct render` does not |
@@ -58,10 +59,20 @@ gold in the lake → dbt parse → dct validate → dct render → check_boards.
      `agg_earthquakes_daily_region`, the count of magnitude 4.0 or more from its
      `sum(count_magnitude_4_plus)`, or the top regions from its counts summed per
      region (a second path: the board reads `fct_earthquakes`);
+   - the Global Endurance Atlas differs from gold in any column of any query it draws: the
+     headline (cities judged and followed, the oldest and newest issue), each city of the
+     two maps and tables (country, Köppen, ACSM region, the favourable hours in 24 and 48,
+     the longest window, the rule that most often made an hour unfavourable, the position),
+     the agreement of models A and B for each sport (counts and shares), and the hours B is
+     worse by each rule A lacks. Gold is read apart from the board's way: a city's
+     favourable hours are summed from the windows of `fct_endurance_window`, not counted in
+     the hours the board counts; the rule that set "unfavourable" is looked for in each rule
+     of `dim_endurance_rule`; the levels of the two models are paired by grouping, not by a
+     join;
    - a board has no comparison in `BOARD_CHECKS`, or its render lacks a query.
 
-   Not compared: the table's constant `usgs_page` label, the board's static text,
-   and how a chart draws its rows. The window is restated in the check, apart
+   Not compared: the earthquakes table's constant `usgs_page` label, the boards' static
+   text, and how a chart draws its rows. The window is restated in the check, apart
    from the board's: the last 30 UTC days up to the latest earthquake in gold.
    The reviewed share is compared to 1e-9, because the board and the check divide
    in different types.
@@ -112,7 +123,7 @@ What the step proves and what is still to verify in staging are in
 
 Everything runs in a container; nothing is installed on your machine. From the
 repository root, with Docker running. The lake is built from the CI fixture
-(14 hand-made rows, no real data) in the container's `/tmp`, and the rendered
+(hand-made rows, no real data) in the container's `/tmp`, and the rendered
 files land in `/tmp/lagom-dashboards` on your machine:
 
 ```sh
@@ -131,6 +142,11 @@ docker run --rm --name lagom-dbtcharts-render -v "$PWD:/repo" -w /repo \
     mkdir -p /tmp/home /tmp/lake
     u="uv run --project data/orchestration --locked --group dashboards"
     $u python data/warehouse/ci/load_fixture.py
+    # The order of an open_meteo_live run: the forecast gold, the verdicts, then every model.
+    $u dbt build --target lake --no-partial-parse --indirect-selection cautious \
+      --select "+fct_forecast_hourly +dim_endurance_city" \
+      --project-dir data/warehouse --profiles-dir data/warehouse
+    $u python data/warehouse/ci/store_verdicts.py
     $u dbt build --target lake --no-partial-parse \
       --project-dir data/warehouse --profiles-dir data/warehouse
     $u python - <<PY
@@ -216,6 +232,10 @@ Does not prove:
   3,500 synthetic events took the same (2026-11-10). The cluster budget
   ([Platform resource budget](../../docs/platform.md#resource-budget)) has no
   line for it yet.
+- **The Atlas on real data.** The fixture has two cities. Prod has 203, so each sport's table has
+  203 rows and its map 203 points, and an issue is 168 hours; how long and how much memory the
+  render takes with them, and how the map reads, are known from the first render in staging
+  (5 cities) and prod only.
 - **How the page looks** in a browser. CI draws no picture; the legend, the
   labels and the map are reviewed by eye.
 - **Publishing.** CI uploads nothing and uses no secret. The upload is tested
@@ -223,11 +243,50 @@ Does not prove:
 - **The R2 path.** The secret's scope is the lake's data path, which in the
   cluster is a bucket. Tested with a directory only.
 - **A comparison that is not written.** The check covers what the earthquakes
-  board draws; a new query or column is unchecked until its comparison is added.
+  boards and the Atlas draw; a new query or column is unchecked until its comparison is added.
 - **The board's own `at time zone 'UTC'`.** `dct` runs queries in UTC (the board's
   `regional.time_zone`, UTC by default), so removing the conversions from the
   board changes nothing, even rendered in another zone, and nothing can fail.
   They stay as the board's statement of what it means.
+
+## The Global Endurance Atlas
+
+One board, `charts/endurance_atlas.yml`, over four gold models: `fct_endurance_verdict_hourly`,
+`fct_endurance_window`, `dim_endurance_city` and `dim_endurance_rule`. It has no variables.
+"The next 48 hours" is each city's own newest issue plus 48 hours, not the clock, so an old
+page shows its issue and the first line says which: the oldest and newest issue among the
+cities. The page is rebuilt after each `usgs` run, not each Open-Meteo run, so its issue can be
+about 12 hours old.
+
+- **Per sport,** a map and a table (one row for each city, from model B: the favourable hours
+  in the next 24 and 48, the longest favourable window that starts in the 48 hours with its
+  whole length, and the rule that most often made an hour unfavourable, the first by name on
+  a tie), two figures (the hours where A and B agree, and where B is worse) and a bar of the
+  hours B is worse by each rule A lacks. The map colours each city by its favourable hours
+  in the next 24: `dct` colours a map by a value (`color: favourable_24h`, a gradient) and
+  the page uses a `point_map` for it, since a map sized by the same value would draw a city
+  with no favourable hour as nothing.
+- **Every query returns a row,** or the gate fails the whole job: a city with no verdict is
+  not a row (and `reconcile_verdicts_vs_forecast` already fails the build), and the chart of
+  the rules A lacks lists each of them with 0 hours when it decided none.
+- **A and B.** "Agree" is the same level (not judged on both counts as agreeing); "B worse" is a
+  higher level for B where both judge the hour, which means a rule A lacks reached it (B has
+  every rule A has). Hours where only B is not judged are neither.
+- **The notes on the page** say who the levels are for (a healthy, recreational adult who is
+  not acclimatized), that the wind limits are Lagom's own mapping of the Hong Kong Observatory's
+  Beaufort table, that NowCast is applied to a forecast by assumption, that not judged is never
+  favourable, and link [ADR-0058](../../docs/adr/0058-the-endurance-rule-set.md).
+- **`{{ queries.x }}` carries its own alias** (its name) in dct: the board's queries call each
+  other by those names and write no `AS`. A query that mixes `ref()` with other queries makes
+  `dct validate --strict` warn that it cannot check the columns, so the board's queries that
+  join other queries read gold in a query of their own first (`city_list`).
+- **CI's data.** The fixture's newest forecast issue is 49 hours long and the verdicts are
+  stored by the real engine step before the models are built
+  ([warehouse README](../warehouse/README.md#tests)), so every query of the board returns
+  rows in CI; the render in `tests/fixtures/endurance_atlas.data.json` is the pinned format.
+  `tests/test_check_atlas.py` runs the board's own SQL and the check on a hand-made gold with
+  ties, a window that starts at the edge of the 48 hours, hours not judged and a city with no
+  verdict, and breaks one figure at a time.
 
 ## A static page: no filters
 
@@ -312,6 +371,9 @@ is read from the first staging run; if it ever fails or stalls a render,
   Inter and Source Code Pro, the nearest of them.
 - **No zoom or pan on the map**, and none of the page's controls beyond the
   table's pages.
+- **The Atlas's colour scale is the data's range.** `dct` draws a map's gradient from the
+  smallest to the largest value on the page (a `min` and `max` are refused), so the same shade
+  means different hours on the running and the cycling map, and on two days.
 - **A class absent from the window** is absent from the legend, and `dct` warns
   that a colour is pinned for it; the render commands ignore
   `WARN-CATEGORY-COLOR-PIN-UNSEEN` for that reason. A new class in gold needs

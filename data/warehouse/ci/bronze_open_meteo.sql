@@ -143,6 +143,34 @@ insert into bronze.open_meteo_air_quality values
     ('delhi', '2026-11-28 12:00:00+00', '2026-11-28 10:30:00+00', 32.0, 17.0, 220.0, 18.0, 4.0, 55.0, 2.0, 0.8, 55.0, 38.0, null, null, null, null, null, null),
     ('delhi', '2026-11-28 13:00:00+00', '2026-11-28 10:30:00+00', 33.0, 18.0, 220.0, 18.0, 4.0, 55.0, 2.0, 1.2000000000000002, 55.0, 38.0, null, null, null, null, null, null);
 
+-- The air quality the endurance verdicts read (ADR-0058): the 12 hours before the newest
+-- forecast issue (the US AQI's NowCast looks back that far) and the hours after it up to
+-- 2026-11-30 06:00, so the last forecast hours have none, as the last days of a real forecast.
+-- Delhi's PM2.5 is 80 from 00:00 to 11:00 on 2026-11-29: unfavourable by air quality.
+-- The two hours of 2026-11-28 above are not repeated.
+insert into bronze.open_meteo_air_quality
+with hours as (
+    select ts::timestamp at time zone 'UTC' as valid_at, hour(ts) as h
+    from generate_series(timestamp '2026-11-28 00:00:00', timestamp '2026-11-30 06:00:00', interval 1 hour) as t (ts)
+    where ts not in (timestamp '2026-11-28 12:00:00', timestamp '2026-11-28 13:00:00')
+),
+cities as (
+    select * from (values ('madrid'), ('delhi')) as c (city_id)
+)
+select
+    city_id, valid_at, timestamptz '2026-11-28 10:30:00+00',
+    30.0,
+    case
+        when city_id = 'delhi' and valid_at >= timestamptz '2026-11-29 00:00:00+00'
+            and valid_at < timestamptz '2026-11-29 12:00:00+00' then 80.0
+        else 15.0 + h % 4
+    end,
+    220.0, 18.0, 4.0, 55.0, 2.0, 0.5, 55.0, 38.0,
+    case when city_id = 'madrid' then 0.0 end, case when city_id = 'madrid' then 0.0 end,
+    case when city_id = 'madrid' then 0.0 end, case when city_id = 'madrid' then 0.0 end,
+    case when city_id = 'madrid' then 0.0 end, case when city_id = 'madrid' then 0.0 end
+from hours cross join cities;
+
 -- dlt writes the id of the load that last wrote each row, as text with a varying number of
 -- decimals.
 alter table bronze.open_meteo_air_quality add column _dlt_load_id varchar;
@@ -188,3 +216,62 @@ insert into bronze.open_meteo_forecast values
     ('delhi', '2026-11-28 12:00:00+00', '2026-11-28 12:00:00+00', 25.0, 60.0, 17.0, 1013.0, 0.0, 25.0, 8.0, 180.0, 15.0, 0.0, 0.0, 0.0, 0.0, 1.0, 21.0, 0.8, 0.0),
     ('delhi', '2026-11-28 13:00:00+00', '2026-11-28 12:00:00+00', 25.5, 59.0, 17.0, 1013.0, 0.0, 25.0, 9.0, 180.0, 16.0, 100.0, 60.0, 40.0, 0.5, 1.0, 21.0, 0.8, 1200.0),
     ('delhi', '2026-11-28 14:00:00+00', '2026-11-28 12:00:00+00', 26.0, 58.0, 17.0, 1013.0, 0.0, 25.0, 10.0, 180.0, 17.0, 200.0, 120.0, 80.0, 1.0, 1.0, 21.0, 0.8, 2400.0);
+
+-- The rest of the newest issue (2026-11-28 12:00), up to 2026-11-30 12:00: 49 hours in all, so
+-- the Atlas's 24-hour and 48-hour windows differ and the 49th hour is outside both. Plain
+-- arithmetic, no sin(): a result must not depend on the platform's libm.
+--   madrid  mild (8 to 16 C), favourable, but: wind 45 km/h with gusts of 62 on 2026-11-29
+--           06:00 to 09:00 (unfavourable for both sports), wind 25 at 12:00 (caution), gusts of
+--           45 with a mean of 15 at 15:00 and 16:00 (caution for cycling only), 3 mm of rain at
+--           20:00 and 21:00 (caution), 9 mm at 03:00 on 2026-11-30 (unfavourable), and a UV
+--           index of 8.5 at 12:00 and 13:00 (caution, a rule model A lacks)
+--   delhi   15 C at night to 33 C at 08:00 UTC: caution by heat in the day, unfavourable at
+--           the peak (WBGT above 26.5), favourable at night; model A has no heat rule
+insert into bronze.open_meteo_forecast
+with hours as (
+    select ts::timestamp at time zone 'UTC' as valid_at, hour(ts) as h, cast(ts as date) as d
+    from generate_series(timestamp '2026-11-28 15:00:00', timestamp '2026-11-30 12:00:00', interval 1 hour) as t (ts)
+),
+cities as (
+    select * from (values ('madrid'), ('delhi')) as c (city_id)
+),
+weather as (
+    select
+        city_id, valid_at, h, d,
+        case
+            when city_id = 'madrid' then 8.0 + greatest(0, 8 - abs(h - 14))
+            else 15.0 + greatest(0, 18 - abs(h - 8) * 2)
+        end as temperature,
+        case when city_id = 'madrid' then 55.0 else 50.0 end as humidity,
+        case when city_id = 'madrid' then 6.0 else 16.0 end as dew_point,
+        case
+            when city_id = 'madrid' and d = date '2026-11-29' and h between 6 and 9 then 45.0
+            when city_id = 'madrid' and d = date '2026-11-29' and h = 12 then 25.0
+            when city_id = 'madrid' and d = date '2026-11-29' and h in (15, 16) then 15.0
+            else 6.0 + h % 5
+        end as wind,
+        case when city_id = 'madrid' then 400.0 - abs(h - 12) * 60 else 800.0 - abs(h - 6) * 150 end as radiation
+    from hours cross join cities
+)
+select
+    city_id, valid_at, timestamptz '2026-11-28 12:00:00+00',
+    temperature, humidity, dew_point, 1013.0,
+    case
+        when city_id = 'madrid' and d = date '2026-11-29' and h in (20, 21) then 3.0
+        when city_id = 'madrid' and d = date '2026-11-30' and h = 3 then 9.0
+        else 0.0
+    end,
+    25.0, wind, 180.0,
+    case
+        when city_id = 'madrid' and d = date '2026-11-29' and h between 6 and 9 then 62.0
+        when city_id = 'madrid' and d = date '2026-11-29' and h in (15, 16) then 45.0
+        else wind + 8.0
+    end,
+    greatest(0.0, radiation), greatest(0.0, radiation) * 0.6, greatest(0.0, radiation) * 0.4,
+    case
+        when city_id = 'madrid' and h in (12, 13) and d = date '2026-11-29' then 8.5
+        else greatest(0.0, 5.0 - abs(h - 12))
+    end,
+    case when radiation > 0 then 1.0 else 0.0 end,
+    temperature - 6.0, 0.8, greatest(0.0, radiation) * 8.0
+from weather;

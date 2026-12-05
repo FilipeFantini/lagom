@@ -8,7 +8,10 @@ gold in the same lake:
 - no query on the board returned zero rows;
 - every column of every query the earthquakes board draws, from the headline
   figures to each circle on the map and each row of the table, equals what
-  gold holds over the same window.
+  gold holds over the same window;
+- the same for every query of the Global Endurance Atlas: the headline, each
+  city of the map and the table for running and for cycling, how often models A
+  and B agree, and the rules behind the hours B is worse.
 
 Only the rendered rows are compared. Not compared: the constant `usgs_page`
 label of the table, the board's static text, and how a chart draws its rows
@@ -19,6 +22,12 @@ Gold is read by queries of this file, written apart from the board's, from
 `agg_earthquakes_daily_region`: the count of magnitude 4.0 or more, the events
 per UTC day and the top regions come from the aggregate, so the board's own path
 (the fact table) is checked against a second one.
+
+The Atlas's figures are read from gold by queries of this file written another way than
+the board's, where gold allows it: a city's favourable hours are counted from the windows
+(`fct_endurance_window`), not the hours the board counts them in; the rule that most often
+made an hour unfavourable is looked for in each of `dim_endurance_rule`'s rules; and the
+levels of models A and B are paired by grouping, not by a join.
 
 Usage, with the same LAGOM_LAKE_* and LAGOM_R2_* variables the render used:
 
@@ -67,6 +76,27 @@ EARTHQUAKES_QUERIES = (
     "on_map",
     "largest",
 )
+
+
+# The queries the Atlas board draws (the intermediate queries it builds them from are not in a
+# render). One that is missing means the board was changed without the check.
+ATLAS_QUERIES = (
+    "kpis",
+    "running_cities",
+    "cycling_cities",
+    "running_agreement",
+    "cycling_agreement",
+    "running_worse_by_rule",
+    "cycling_worse_by_rule",
+)
+SPORTS = ("running", "cycling")
+ATLAS_HOURS = 48
+ATLAS_SHORT_HOURS = 24
+VERDICT = "lake.gold.fct_endurance_verdict_hourly"
+WINDOW = "lake.gold.fct_endurance_window"
+CITY = "lake.gold.dim_endurance_city"
+RULE = "lake.gold.dim_endurance_rule"
+LEVELS = "['favourable', 'caution', 'unfavourable']"
 
 
 class CheckError(Exception):
@@ -184,6 +214,139 @@ def read_gold(connection: duckdb.DuckDBPyConnection) -> Gold:
     )
 
 
+@dataclass(frozen=True)
+class AtlasGold:
+    """What gold holds for the Atlas's next 48 hours, in the shape the board draws it."""
+
+    kpis: Row
+    cities: Mapping[str, Rows]
+    # The counts of each sport's agreement; the board's shares are compared apart.
+    agreement: Mapping[str, Row]
+    worse_by_rule: Mapping[str, Rows]
+
+
+def read_atlas_gold(connection: duckdb.DuckDBPyConnection) -> AtlasGold:
+    """Gold's figures for the Atlas, computed from gold alone and not as the board does."""
+
+    def minute(column: str) -> str:
+        return f"strftime({column} at time zone 'UTC', {UTC_MINUTE})"
+
+    (kpis,) = _rows(
+        connection,
+        f"select count(distinct city_id) as cities_judged, "
+        f"(select count(*) from {CITY}) as cities_followed, "
+        f"{minute('min(issued_at)')} as oldest_issue, "
+        f"{minute('max(issued_at)')} as newest_issue from {VERDICT} where model = 'A'",
+    )
+    # Each city's favourable hours are counted from its windows: the hours of every window
+    # inside [issue, issue + 24 hours) and [issue, issue + 48 hours). `greatest` and `least`
+    # skip a null, so a city with no window (the left join's null row) is left out first.
+    overlap = (
+        "coalesce(sum(case when w.window_start is null then 0 else "
+        "greatest(0, date_diff('hour', greatest(w.window_start, c.issued_at), "
+        "least(w.window_end, c.issued_at + interval %d hour))) end), 0)"
+    )
+    cities = _rows(
+        connection,
+        f"""
+        with horizon as (
+            select distinct city_id, sport, issued_at from {VERDICT}
+            where model = 'B' and valid_at < issued_at + interval {ATLAS_HOURS} hour
+        ),
+        counted as (
+            select c.city_id, c.sport,
+                   {overlap % ATLAS_SHORT_HOURS} as favourable_24h,
+                   {overlap % ATLAS_HOURS} as favourable_48h
+            from horizon as c
+            left join {WINDOW} as w
+                on w.city_id = c.city_id and w.sport = c.sport and w.model = 'B'
+            group by c.city_id, c.sport
+        ),
+        longest as (
+            select w.city_id, w.sport, w.window_start, w.hours
+            from {WINDOW} as w
+            inner join horizon as c on w.city_id = c.city_id and w.sport = c.sport
+            where w.model = 'B' and w.window_start < c.issued_at + interval {ATLAS_HOURS} hour
+            qualify row_number() over (
+                partition by w.city_id, w.sport order by w.hours desc, w.window_start) = 1
+        ),
+        unfavourable as (
+            select v.city_id, v.sport, r.rule_id, count(*) as hours
+            from {VERDICT} as v
+            cross join (select distinct rule_id from {RULE}) as r
+            where v.model = 'B' and v.level = 'unfavourable'
+                and v.valid_at < v.issued_at + interval {ATLAS_HOURS} hour
+                and list_contains(v.deciding_rules, r.rule_id)
+            group by v.city_id, v.sport, r.rule_id
+            qualify row_number() over (
+                partition by v.city_id, v.sport order by count(*) desc, r.rule_id) = 1
+        )
+        select d.city_name, d.country_code, d.koppen_class, d.acsm_heat_region,
+               counted.favourable_24h::bigint as favourable_24h,
+               counted.favourable_48h::bigint as favourable_48h,
+               {minute("longest.window_start")} as longest_start,
+               longest.hours as longest_hours,
+               unfavourable.rule_id as top_unfavourable_rule,
+               unfavourable.hours as top_unfavourable_hours,
+               d.city_id, round(d.latitude, 2) as latitude, round(d.longitude, 2) as longitude,
+               counted.sport
+        from counted
+        inner join {CITY} as d on d.city_id = counted.city_id
+        left join longest on longest.city_id = counted.city_id and longest.sport = counted.sport
+        left join unfavourable
+            on unfavourable.city_id = counted.city_id and unfavourable.sport = counted.sport
+        order by counted.sport, favourable_24h desc, d.city_name, d.city_id
+        """,
+    )
+    # Models A and B on each city, hour and sport, side by side, from one grouped read.
+    paired = f"""
+        with hours as (
+            select city_id, valid_at, sport,
+                   max(list_position({LEVELS}, level) - 1) filter (where model = 'A') as a_rank,
+                   max(list_position({LEVELS}, level) - 1) filter (where model = 'B') as b_rank,
+                   any_value(deciding_rules) filter (where model = 'B') as b_rules,
+                   max(issued_at) as issued_at
+            from {VERDICT} group by city_id, valid_at, sport having count(distinct model) = 2
+        )
+        select * from hours where valid_at < issued_at + interval {ATLAS_HOURS} hour
+    """
+    agreement = _rows(
+        connection,
+        f"select sport, count(*) as hours, "
+        f"count(*) filter (where a_rank is not distinct from b_rank) as agree, "
+        f"count(*) filter (where b_rank > a_rank) as b_worse from ({paired}) group by sport",
+    )
+    worse = _rows(
+        connection,
+        f"select r.rule_id, s.sport, count(h.sport) as hours "
+        f"from (select distinct rule_id from {RULE} where not in_model_a) as r "
+        f"cross join (select unnest(['running', 'cycling']) as sport) as s "
+        f"left join ({paired}) as h on h.sport = s.sport and h.b_rank > h.a_rank "
+        f"and list_contains(h.b_rules, r.rule_id) "
+        f"group by r.rule_id, s.sport order by s.sport, hours desc, r.rule_id",
+    )
+    return AtlasGold(
+        kpis=kpis,
+        cities={
+            sport: [
+                {column: value for column, value in row.items() if column != "sport"}
+                for row in cities
+                if row["sport"] == sport
+            ]
+            for sport in SPORTS
+        },
+        agreement={row["sport"]: row for row in agreement},
+        worse_by_rule={
+            sport: [
+                {"rule_id": row["rule_id"], "hours": row["hours"]}
+                for row in worse
+                if row["sport"] == sport
+            ]
+            for sport in SPORTS
+        },
+    )
+
+
 def empty_queries(queries: Queries) -> list[str]:
     """One failure for each query that returned no rows."""
     return [
@@ -264,6 +427,50 @@ def compare_earthquakes(queries: Queries, gold: Gold, *, with_table: bool = True
     return failures
 
 
+def compare_atlas(queries: Queries, gold: AtlasGold) -> list[str]:
+    """Failures of the Atlas board against `gold`; empty when it is right."""
+    failures = empty_queries(queries)
+    missing = [name for name in ATLAS_QUERIES if name not in queries]
+    if missing:
+        return failures + [f"queries missing from the render: {', '.join(missing)}"]
+    if int(gold.kpis["cities_judged"]) == 0:
+        failures.append("gold has no verdicts: there is nothing to show")
+    kpis = queries["kpis"]
+    if len(kpis) != 1:
+        return failures + [f"kpis: expected one row, the board has {len(kpis)}"]
+    failures += _differs_rows("kpis", kpis, [gold.kpis])
+    for sport in SPORTS:
+        failures += _differs_rows(f"{sport} cities", queries[f"{sport}_cities"], gold.cities[sport])
+        agreement = queries[f"{sport}_agreement"]
+        if len(agreement) != 1:
+            failures.append(f"{sport} agreement: expected one row, the board has {len(agreement)}")
+        else:
+            row, counts = agreement[0], gold.agreement.get(sport)
+            if counts is None:
+                failures.append(f"{sport} agreement: gold has no hours judged by both models")
+                continue
+            failures += _differs_rows(
+                f"{sport} agreement",
+                [row],
+                [{name: counts[name] for name in counts if name != "sport"}],
+            )
+            for name, count in (("agree_share", "agree"), ("b_worse_share", "b_worse")):
+                expected = counts[count] / counts["hours"]
+                if not math.isclose(row[name], expected, rel_tol=0, abs_tol=SHARE_TOLERANCE):
+                    failures.append(
+                        f"{sport} agreement: {name}: the board has {row[name]!r}, "
+                        f"gold has {expected!r}"
+                    )
+        failures += _differs_rows(
+            f"{sport} worse by rule", queries[f"{sport}_worse_by_rule"], gold.worse_by_rule[sport]
+        )
+    return failures
+
+
+def check_endurance_atlas(queries: Queries, connection: duckdb.DuckDBPyConnection) -> list[str]:
+    return compare_atlas(queries, read_atlas_gold(connection))
+
+
 def check_earthquakes(queries: Queries, connection: duckdb.DuckDBPyConnection) -> list[str]:
     return compare_earthquakes(queries, read_gold(connection))
 
@@ -277,6 +484,7 @@ def check_earthquakes_short(queries: Queries, connection: duckdb.DuckDBPyConnect
 BOARD_CHECKS: dict[str, Callable[[Queries, duckdb.DuckDBPyConnection], list[str]]] = {
     "earthquakes": check_earthquakes,
     "earthquakes_short": check_earthquakes_short,
+    "endurance_atlas": check_endurance_atlas,
 }
 
 
