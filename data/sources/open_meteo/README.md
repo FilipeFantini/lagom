@@ -62,7 +62,12 @@ those rows. Open-Meteo keeps these runs complete from 2024-01-19.
 `schema_contract` freezes data types and columns: a new column or a changed type
 fails the run instead of evolving the table. The rows are built from the
 declared names, so what protects against a surprise in the API is the response
-check below.
+check below. The city table is the one exception, because the code, not the API,
+defines it: when its declared columns (`CITY_COLUMN_TYPES`) differ from those dlt
+recorded in the lake, a run first rebuilds that table alone with dlt's
+`drop_resources` refresh, logs `the city table's columns changed (...)`, and then
+loads as usual. The other tables and the history progress are untouched
+([ADR-0058](../../../docs/adr/0058-the-endurance-rule-set.md), decision 4).
 
 ## The call budget
 

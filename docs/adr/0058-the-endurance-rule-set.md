@@ -134,7 +134,13 @@ hour's final verdict.** See decision 9.
    region 1 for Cfb and Cfc; region 2 for every other class. The class of
    each of the 203 cities is a column of the city seed, read from the map of
    Beck et al. (2023) at 1 km; the dimension joins the region, and a test
-   fails if a class is missing from the seed.
+   fails if a class is missing from the seed. The new column meets the city
+   table's frozen contract in the lake, chosen by the operator over evolving
+   that table or resetting it by hand: when the columns the code declares
+   differ from those dlt recorded, the run rebuilds the city table alone
+   (dlt's `drop_resources` refresh) and then loads as usual. The table holds
+   only `cities.csv` and is replaced on every run, so nothing is lost; rows
+   with an undeclared column are still refused.
 
 5. **Cold by wind chill only,** the 2001 JAG/TI formula. It is defined for air
    at or below 10 °C and wind at or above 4.8 km/h; outside that the engine

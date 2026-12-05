@@ -690,3 +690,88 @@ def test_an_error_that_is_not_json_is_reported_with_the_start_of_its_body(
 
     with pytest.raises(pipeline.OpenMeteoError, match=r"HTTP 403: <html>blocked</html>"):
         one_live_request()
+
+
+# ------------------------------------------------------------- the city table's columns
+
+
+def _as_an_older_lake(m: pytest.MonkeyPatch) -> None:
+    """Load as the code did before `koppen_class`: the lake's city table lacks it."""
+    older = {k: v for k, v in pipeline.CITY_COLUMN_TYPES.items() if k != "koppen_class"}
+    m.setattr(pipeline, "CITY_COLUMN_TYPES", older)
+    as_row = pipeline.City.as_row
+    m.setattr(
+        pipeline.City,
+        "as_row",
+        lambda self: {k: v for k, v in as_row(self).items() if k != "koppen_class"},
+    )
+
+
+def test_a_city_column_added_in_the_code_rebuilds_the_city_table_alone(
+    serve: Serve,
+    destination: Destination[Any, Any],
+    config_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    serve()
+    with pytest.MonkeyPatch.context() as m:
+        _as_an_older_lake(m)
+        live(destination, config_path)
+    first_issue = query(destination, "select count(*) from bronze.open_meteo_forecast")
+
+    with caplog.at_level(logging.INFO, logger=pipeline.SOURCE_NAME):
+        live(destination, config_path, now=NOW + timedelta(hours=2))
+
+    assert "added ['koppen_class'], removed [], retyped []" in caplog.text
+    assert query(
+        destination, "select city_id, koppen_class from bronze.open_meteo_cities order by 1"
+    ) == [("delhi", "BSh"), ("madrid", "BSk")]
+    # The forecast table was not dropped: the first issue is still there beside the second.
+    assert query(
+        destination, "select count(distinct issued_at) from bronze.open_meteo_forecast"
+    ) == [(2,)]
+    assert first_issue == [(2 * 48,)]
+
+
+def test_the_rebuild_keeps_the_history_progress(
+    serve: Serve, sent: Sent, destination: Destination[Any, Any], config_path: Path
+) -> None:
+    serve()
+    with pytest.MonkeyPatch.context() as m:
+        _as_an_older_lake(m)
+        first = history(destination, config_path, max_weighted_calls=11.0)
+
+    second = history(destination, config_path)
+
+    assert counts(destination) == HISTORY_COUNTS
+    assert second.requests == 12 - first.requests
+    windows = [(r["host"], r["latitude"], r["start_date"]) for r in sent()]
+    assert len(windows) == len(set(windows)) == 12
+
+
+def test_unchanged_city_columns_rebuild_nothing(
+    serve: Serve,
+    destination: Destination[Any, Any],
+    config_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    serve()
+    live(destination, config_path)
+
+    with caplog.at_level(logging.INFO, logger=pipeline.SOURCE_NAME):
+        live(destination, config_path, now=NOW + timedelta(hours=2))
+
+    assert "rebuilding it" not in caplog.text
+
+
+def test_a_city_row_with_an_undeclared_column_is_still_refused(
+    serve: Serve, destination: Destination[Any, Any], config_path: Path
+) -> None:
+    serve()
+    live(destination, config_path)
+    as_row = pipeline.City.as_row
+
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(pipeline.City, "as_row", lambda self: {**as_row(self), "undeclared": "x"})
+        with pytest.raises(Exception, match="undeclared"):
+            live(destination, config_path, now=NOW + timedelta(hours=2))

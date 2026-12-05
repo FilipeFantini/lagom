@@ -910,6 +910,49 @@ def _new_pipeline(destination: str | Destination[Any, Any], settings: Settings) 
     )
 
 
+def _rebuild_cities_if_changed(
+    pipeline: dlt.Pipeline, settings: Settings, cities: Sequence[City]
+) -> None:
+    """Rebuild the city table, alone, when its columns in the code differ from the lake's.
+
+    The table's contract is frozen, so a run refuses a column the lake's table lacks, and
+    so the first run after a reviewed change to `CITY_COLUMN_TYPES` would fail. The table
+    holds nothing but `cities.csv` and is replaced on every run, so dropping it loses
+    nothing: dlt's `drop_resources` refresh drops it and what dlt's schema records of it,
+    and loads it again from the code's columns. The other tables, and the history
+    progress kept in the `open_meteo` resource's state, are not selected and stay. The
+    contract stays frozen for the rows: a row with a column the code does not declare is
+    still refused. A rebuild that fails midway leaves no city table, which the next run
+    creates as on a first load.
+    """
+    pipeline.sync_destination()
+    if not pipeline.default_schema_name:
+        return
+    stored = pipeline.default_schema.tables.get(settings.cities_table)
+    if stored is None:
+        return
+    lake = {
+        name: column.get("data_type")
+        for name, column in stored["columns"].items()
+        if not name.startswith("_dlt_")
+    }
+    if lake == CITY_COLUMN_TYPES:
+        return
+    added = sorted(set(CITY_COLUMN_TYPES) - set(lake))
+    removed = sorted(set(lake) - set(CITY_COLUMN_TYPES))
+    retyped = sorted(
+        n for n in set(lake) & set(CITY_COLUMN_TYPES) if lake[n] != CITY_COLUMN_TYPES[n]
+    )
+    logger.info(
+        "the city table's columns changed (added %s, removed %s, retyped %s): rebuilding it",
+        added,
+        removed,
+        retyped,
+    )
+    source = _source(settings, cities, lambda: iter(())).with_resources(CITIES_RESOURCE_NAME)
+    pipeline.run(source, refresh="drop_resources")
+
+
 def _run(pipeline: dlt.Pipeline, source: DltSource) -> None:
     """Run the pipeline; surface this module's own error, which dlt wraps, as itself."""
     try:
@@ -980,6 +1023,7 @@ def run_live(
     client = OpenMeteoClient(settings.http, sleep=sleep, clock=clock)
     source = _source(settings, cities, lambda: _live_rows(settings, client, cities, resources, now))
     pipeline = _new_pipeline(destination, settings)
+    _rebuild_cities_if_changed(pipeline, settings, cities)
     _run(pipeline, source)
     report = RunReport(requests=client.requests, weighted_calls=client.weighted_calls)
     _count_rows(pipeline, report, settings)
@@ -1030,6 +1074,7 @@ def run_history(
     ends = settled_ends(settings, now, until)
     client = OpenMeteoClient(settings.http, sleep=sleep, clock=clock)
     pipeline = _new_pipeline(destination, settings)
+    _rebuild_cities_if_changed(pipeline, settings, cities)
     report = RunReport()
     first_batch = True
     while True:
