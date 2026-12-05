@@ -96,11 +96,11 @@ resident for the agent, and the panel survives the node. Rejected: a write
 token to a third party in the cluster, against the operator's "no token"
 constraint, and the node's metrics held by that third party.
 
-**C. Prometheus instead of VictoriaMetrics.** The reference. Rejected: for the
-same series it needs a separate scraper configuration either way and uses
-more memory on a small node (estimate from both projects' documentation, not
-measured here); VictoriaMetrics accepts the same scrape configuration and
-the same query language, so the exit to Prometheus is a swap.
+**C. Prometheus instead of VictoriaMetrics.** The reference. Rejected: it
+uses more memory for the same series on a small node (estimate from both
+projects' documentation, not measured here). VictoriaMetrics accepts the same
+scrape configuration and the same query language, so the exit to Prometheus
+is a swap.
 
 **D. Grafana reading Dagster's own Postgres tables.** No push code. Rejected:
 Dagster's schema is internal and changes between releases, so every upgrade
