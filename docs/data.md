@@ -219,8 +219,11 @@ dashboards render peaked at 804 MiB in staging against real data
 The [publishing procedure](runbook.md#the-dashboards-publishing-path)
 shows how to read the process group's peak from the run log. The run logs the
 container's peak (`memory peak of the run's container: N MiB`) after each
-dashboards step, after each Open-Meteo load, and after the dbt step that ends
-a `usgs` or Open-Meteo run. The run's last such line is its whole peak; a
+dashboards step, after each Open-Meteo load, after the dbt step that ends
+a `usgs` or Open-Meteo run, and after the lake maintenance's compaction. That compaction was
+OOM-killed on 2026-12-04 and 12-05 in prod, once the history had grown: its DuckDB had no
+memory limit and took 80 % of the run's 1 GiB beside the Dagster process. It now has dbt's
+limit (256MB) and spill directory. The run's last such line is its whole peak; a
 history run that made no request skips dbt and ends at its load. The peak is a
 running maximum, so a step
 that stays below the earlier one leaves it unchanged. In staging's first run

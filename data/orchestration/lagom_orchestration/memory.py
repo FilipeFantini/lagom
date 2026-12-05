@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from dagster import AssetExecutionContext
+from dagster import AssetExecutionContext, OpExecutionContext
 
 # The container's peak memory, from its cgroup (v2): the run's process and
 # every command it started, as the kernel counted them against the limit. A
@@ -23,7 +23,9 @@ def memory_peak_mib(path: Path = CGROUP_MEMORY_PEAK) -> float | None:
         return None
 
 
-def log_memory_peak(context: AssetExecutionContext, path: Path = CGROUP_MEMORY_PEAK) -> None:
+def log_memory_peak(
+    context: AssetExecutionContext | OpExecutionContext, path: Path = CGROUP_MEMORY_PEAK
+) -> None:
     """The container's peak so far: after each step, so each one's cost is visible."""
     peak = memory_peak_mib(path)
     context.log.info(
