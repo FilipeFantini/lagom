@@ -229,7 +229,10 @@ peak: the run process's own resident peak, the largest finished subprocess's (db
 DuckDB, after the dbt step), and how often the container reached its limit and had a process
 OOM-killed (`memory.events`). The container's peak counts the page cache, which the kernel
 takes back before it kills anything, so a peak at the limit with no kill is not by itself a
-shortage: the resident peaks say how close the processes came. The peak is a
+shortage: the resident peaks say how close the processes came. The subprocess figure is an
+upper bound: Linux starts a subprocess from the parent's memory, so it is never below the run
+process's peak at the time dbt started, and it says something of dbt alone only when it is
+above that. The peak is a
 running maximum, so a step
 that stays below the earlier one leaves it unchanged. In staging's first run
 with dbt's documentation (2026-11-20, against real data), the peak was 736 MiB

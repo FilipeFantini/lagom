@@ -83,11 +83,11 @@ def test_the_largest_finished_subprocess_is_measured() -> None:
 
 def test_the_breakdown_line_names_the_limit_events(tmp_path: Path) -> None:
     events = tmp_path / "memory.events"
-    events.write_text("max 3\noom_kill 0\n")
+    events.write_text("max 3\noom_kill 2\n")
     log = _Log()
     context: Any = SimpleNamespace(log=log)
 
     log_memory_peak(context, tmp_path / "missing", events)
 
     assert log.lines[1].startswith("resident memory peak: this process ")
-    assert log.lines[1].endswith("container limit reached 3 times, OOM kills 0")
+    assert log.lines[1].endswith("container limit reached 3 times, OOM kills 2")

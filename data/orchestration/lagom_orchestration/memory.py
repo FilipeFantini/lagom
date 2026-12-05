@@ -53,7 +53,9 @@ def resident_peaks_mib() -> tuple[float, float]:
 
     Resident memory is what the processes hold, without the page cache. dbt runs as a
     subprocess the step waits for, so after the dbt step the second number is dbt's peak
-    (DuckDB included). A subprocess still running is not counted.
+    (DuckDB included). A subprocess still running is not counted. It is an upper bound:
+    the kernel carries the parent's peak into a child started with vfork (Python's
+    subprocess), so it is never below this process's peak when dbt started.
     """
     return _max_rss_mib(resource.RUSAGE_SELF), _max_rss_mib(resource.RUSAGE_CHILDREN)
 
