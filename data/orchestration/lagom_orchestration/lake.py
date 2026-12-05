@@ -10,12 +10,17 @@ for a retention that depends on the environment (ADR-0057, decision 4): the rows
 older than it are deleted first, so that the expiry and the cleanup that follow
 can release their files.
 
+The endurance verdicts of each forecast issue (ADR-0058, decision 9) follow the forecasts: the
+rows of `endurance.verdict_hourly` issued before the same cut-off are deleted in the same step.
+`endurance.verdict_kept`, the permanent verdicts, is never touched.
+
 The same module gives the read-only catalog role its privileges (ADR-0044), as
 the catalog's owner, because the owner is the one who creates the tables.
 """
 
 import os
 from datetime import UTC, datetime, timedelta
+from typing import NamedTuple
 
 import duckdb
 import psycopg
@@ -31,6 +36,12 @@ SNAPSHOT_RETENTION = "7 days"
 FORECAST_SCHEMA = "bronze"
 FORECAST_TABLE = "open_meteo_forecast"
 FORECAST_ISSUED_COLUMN = "issued_at"
+
+# The verdict of each hour of each forecast issue (lagom_orchestration/verdicts.py), and the
+# column that dates the issue it came from. Its sibling `verdict_kept` has no retention.
+VERDICT_SCHEMA = "endurance"
+VERDICT_HOURLY_TABLE = "verdict_hourly"
+VERDICT_ISSUED_COLUMN = "issued_at"
 
 # The catalog's read-only login (ADR-0044). CloudNativePG creates it from
 # `spec.managed.roles` in postgres-<env>/cluster.yaml; the grants below are
@@ -73,10 +84,15 @@ def _execute(connection: duckdb.DuckDBPyConnection, statement: str) -> duckdb.Du
         raise RuntimeError(message) from None
 
 
-def forecast_retention_statements(
-    retention_days: int, now: datetime, alias: str = "lake"
+def retention_statements(
+    schema: str,
+    table: str,
+    issued_column: str,
+    retention_days: int,
+    now: datetime,
+    alias: str = "lake",
 ) -> tuple[str, str]:
-    """The SQL that counts, and the SQL that deletes, the forecast issues past the retention.
+    """The SQL that counts, and the SQL that deletes, the rows of an issue past the retention.
 
     Both read one cut-off, `retention_days` before `now`, written into the statements
     as a literal, so the count of the first is exactly the number of rows the second
@@ -92,19 +108,49 @@ def forecast_retention_statements(
     if now.tzinfo is None:
         raise ValueError(f"now must be timezone-aware (UTC); got naive {now.isoformat()}")
     cutoff = (now - timedelta(days=retention_days)).astimezone(UTC).isoformat()
-    table = f"{_identifier(alias)}.{_identifier(FORECAST_SCHEMA)}.{_identifier(FORECAST_TABLE)}"
-    where = f"{_identifier(FORECAST_ISSUED_COLUMN)} < {_literal(cutoff)}::TIMESTAMPTZ"
-    return f"SELECT count(*) FROM {table} WHERE {where}", f"DELETE FROM {table} WHERE {where}"
+    name = f"{_identifier(alias)}.{_identifier(schema)}.{_identifier(table)}"
+    where = f"{_identifier(issued_column)} < {_literal(cutoff)}::TIMESTAMPTZ"
+    return f"SELECT count(*) FROM {name} WHERE {where}", f"DELETE FROM {name} WHERE {where}"
 
 
-def forecast_table_exists(connection: duckdb.DuckDBPyConnection, alias: str = "lake") -> bool:
-    """Whether a live run has loaded the forecast table yet: asked of the catalog, not guessed."""
+def forecast_retention_statements(
+    retention_days: int, now: datetime, alias: str = "lake"
+) -> tuple[str, str]:
+    """`retention_statements` for the forecast issues."""
+    return retention_statements(
+        FORECAST_SCHEMA, FORECAST_TABLE, FORECAST_ISSUED_COLUMN, retention_days, now, alias
+    )
+
+
+def verdict_retention_statements(
+    retention_days: int, now: datetime, alias: str = "lake"
+) -> tuple[str, str]:
+    """`retention_statements` for the verdicts of each issue, at the forecasts' cut-off."""
+    return retention_statements(
+        VERDICT_SCHEMA, VERDICT_HOURLY_TABLE, VERDICT_ISSUED_COLUMN, retention_days, now, alias
+    )
+
+
+def table_exists(
+    connection: duckdb.DuckDBPyConnection, schema: str, table: str, alias: str = "lake"
+) -> bool:
+    """Whether `schema.table` exists in the lake: asked of the catalog, not guessed."""
     row = connection.execute(
         "SELECT count(*) FROM information_schema.tables "
         "WHERE table_catalog = ? AND table_schema = ? AND table_name = ?",
-        [alias, FORECAST_SCHEMA, FORECAST_TABLE],
+        [alias, schema, table],
     ).fetchone()
     return row is not None and row[0] > 0
+
+
+def forecast_table_exists(connection: duckdb.DuckDBPyConnection, alias: str = "lake") -> bool:
+    """Whether a live run has loaded the forecast table yet."""
+    return table_exists(connection, FORECAST_SCHEMA, FORECAST_TABLE, alias)
+
+
+def verdict_table_exists(connection: duckdb.DuckDBPyConnection, alias: str = "lake") -> bool:
+    """Whether a live run has stored the verdicts yet."""
+    return table_exists(connection, VERDICT_SCHEMA, VERDICT_HOURLY_TABLE, alias)
 
 
 def table_has_rows(
@@ -115,16 +161,20 @@ def table_has_rows(
     A table not made yet and an empty one are both "no": the question is whether a first
     load is still to come. Any other failure raises.
     """
-    present = connection.execute(
-        "SELECT count(*) FROM information_schema.tables "
-        "WHERE table_catalog = ? AND table_schema = ? AND table_name = ?",
-        [alias, schema, table],
-    ).fetchone()
-    if present is None or present[0] == 0:
+    if not table_exists(connection, schema, table, alias):
         return False
     name = f"{_identifier(alias)}.{_identifier(schema)}.{_identifier(table)}"
     row = _execute(connection, f"SELECT EXISTS (SELECT 1 FROM {name})").fetchone()
     return bool(row and row[0])
+
+
+def _delete_counted(connection: duckdb.DuckDBPyConnection, statements: tuple[str, str]) -> int:
+    count_sql, delete_sql = statements
+    row = _execute(connection, count_sql).fetchone()
+    if row is None:
+        raise RuntimeError(f"no count returned by: {count_sql}")
+    _execute(connection, delete_sql)
+    return int(row[0])
 
 
 def delete_expired_forecasts(
@@ -137,12 +187,19 @@ def delete_expired_forecasts(
     only moves forward. The deleted rows' files are released later, when
     `ducklake_expire_snapshots` drops the snapshots that still see them.
     """
-    count_sql, delete_sql = forecast_retention_statements(retention_days, now, alias)
-    row = _execute(connection, count_sql).fetchone()
-    if row is None:
-        raise RuntimeError(f"no count returned by: {count_sql}")
-    _execute(connection, delete_sql)
-    return int(row[0])
+    return _delete_counted(connection, forecast_retention_statements(retention_days, now, alias))
+
+
+def delete_expired_verdicts(
+    connection: duckdb.DuckDBPyConnection, retention_days: int, now: datetime, alias: str = "lake"
+) -> int:
+    """Delete the verdicts of the issues older than `retention_days` before `now`; return the rows.
+
+    The same cut-off as the forecasts', on the issue's time. Only `verdict_hourly`: the
+    permanent `verdict_kept` is another table and is not named here. The table must exist
+    (`verdict_table_exists`), and a second run deletes nothing more.
+    """
+    return _delete_counted(connection, verdict_retention_statements(retention_days, now, alias))
 
 
 def run_maintenance(connection: duckdb.DuckDBPyConnection, alias: str = "lake") -> None:
@@ -150,22 +207,36 @@ def run_maintenance(connection: duckdb.DuckDBPyConnection, alias: str = "lake") 
         _execute(connection, statement)
 
 
+class Deleted(NamedTuple):
+    """The rows the retention deleted from each table; None where no run has made it yet."""
+
+    forecasts: int | None
+    verdicts: int | None
+
+
 def retain_and_compact(
     connection: duckdb.DuckDBPyConnection,
     retention_days: int,
     now: datetime,
     alias: str = "lake",
-) -> int | None:
-    """The nightly maintenance: the forecast retention first, then compaction, expiry, cleanup.
+) -> Deleted:
+    """The nightly maintenance: the retention first, then compaction, expiry, cleanup.
 
-    The expired forecasts go first so that the expiry and the cleanup that follow can
-    release their files. Returns the rows deleted, or None when no live run has loaded the
-    forecast table yet, which is not an error: the compaction runs either way.
+    The expired forecasts and verdicts go first so that the expiry and the cleanup that follow
+    can release their files. Returns the rows deleted from each, None for a table that no
+    live run has made yet, which is not an error: the compaction runs either way.
     """
-    deleted = (
-        delete_expired_forecasts(connection, retention_days, now, alias)
-        if forecast_table_exists(connection, alias)
-        else None
+    deleted = Deleted(
+        forecasts=(
+            delete_expired_forecasts(connection, retention_days, now, alias)
+            if forecast_table_exists(connection, alias)
+            else None
+        ),
+        verdicts=(
+            delete_expired_verdicts(connection, retention_days, now, alias)
+            if verdict_table_exists(connection, alias)
+            else None
+        ),
     )
     run_maintenance(connection, alias)
     return deleted

@@ -1,0 +1,370 @@
+# The Global Endurance Atlas (ADR-0057, decision 8): for each city the project follows, how
+# the next 48 hours of its newest forecast look for running and for cycling, by the rule
+# engine's model B, and how much model A (temperature, precipitation and wind only) misses.
+#
+# It reads gold only, through ref(): fct_endurance_verdict_hourly, fct_endurance_window,
+# dim_endurance_city and dim_endurance_rule. Gold holds the levels, the windows and the
+# rules; this board only counts and orders them. check_boards.py compares every query below
+# with gold after every render.
+#
+# "The next 48 hours" is relative to each city's own issue (its newest forecast), not to the
+# clock: no SQL here reads the clock, so a page built from an old issue shows that issue, and
+# its first line says when the issues were made. A static page: it has no variables.
+#
+# The id is what check_boards.py finds the board's comparison by.
+id: endurance_atlas
+title: Global Endurance Atlas
+source: lake
+
+style:
+  # The watermark the cluster step looks for, once per page
+  # (lagom_orchestration/dashboards.py, WATERMARK): the same line as the earthquakes boards.
+  timestamp:
+    position: top
+    format: 'Page built at %Y-%m-%d %H:%M %Z'
+  text:
+    column: {max_number: 1}
+  # The look of ofantini.com, as the earthquakes boards (partials/earthquakes.yml says why).
+  background: '#f2ead6'
+  font: {color: '#17252b'}
+  fonts:
+    heading: {family: "'Inter Variable'", weight: 800, color: '#17252b'}
+    section: {family: "'Inter Variable'", weight: 800, color: '#17252b'}
+    subtitle: {family: "'Inter Variable'", color: '#4b5b5f'}
+    body: {family: "'Inter Variable'", color: '#17252b'}
+    label: {family: "'Source Code Pro'", color: '#17252b'}
+    caption: {family: "'Inter Variable'", color: '#4b5b5f'}
+    numeral: {family: "'Inter Variable'", weight: 800, color: '#17252b'}
+  charts:
+    tooltip:
+      max_width: 460
+      background: '#f8f1dd'
+      border: {color: '#17252b', width: 1, radius: 0}
+
+queries:
+  # The figures of the headline: how many cities have a verdict, out of how many the project
+  # follows, and the oldest and newest issue among them, in UTC.
+  kpis:
+    sql: |
+      select
+          count(distinct city_id) as cities_judged,
+          (select count(*) from {{ ref('dim_endurance_city') }}) as cities_followed,
+          strftime(min(issued_at) at time zone 'UTC', '%Y-%m-%d %H:%M') as oldest_issue,
+          strftime(max(issued_at) at time zone 'UTC', '%Y-%m-%d %H:%M') as newest_issue
+      from {{ ref('fct_endurance_verdict_hourly') }}
+
+  # Model B's hours in the next 48 hours of each city's issue, both sports.
+  hours_b:
+    sql: |
+      select city_id, sport, level, deciding_rules,
+             valid_at < issued_at + interval 24 hour as in_next_24h
+      from {{ ref('fct_endurance_verdict_hourly') }}
+      where model = 'B' and valid_at < issued_at + interval 48 hour
+
+  # The three figures of the table that need more than a count, each a query of its own.
+  # Model B's favourable hours in the first 24 and in all 48, for each city and sport.
+  favourable_hours:
+    sql: |
+      select city_id, sport,
+             count(*) filter (where in_next_24h and level = 'favourable') as favourable_24h,
+             count(*) filter (where level = 'favourable') as favourable_48h
+      from {{ queries.hours_b }}
+      group by city_id, sport
+  # The longest favourable window of each city and sport is the longest that starts in the
+  # 48 hours (the first of them on a tie), with its whole length, which can run past them.
+  windows:
+    sql: |
+      select city_id, sport, window_start, hours,
+             row_number() over (
+                 partition by city_id, sport order by hours desc, window_start
+             ) as place
+      from {{ ref('fct_endurance_window') }}
+      where model = 'B' and window_start < issued_at + interval 48 hour
+  # Each rule in each of a city's unfavourable hours, for the one that most often set it.
+  unfavourable_rules:
+    sql: |
+      select city_id, sport, unnest(deciding_rules) as rule_id
+      from {{ queries.hours_b }}
+      where level = 'unfavourable'
+  # The rule in most of the city's unfavourable hours (the first by name on a tie); an hour
+  # can have more than one.
+  top_unfavourable:
+    sql: |
+      select city_id, sport, rule_id, count(*) as hours,
+             row_number() over (
+                 partition by city_id, sport order by count(*) desc, rule_id
+             ) as place
+      from {{ queries.unfavourable_rules }}
+      group by city_id, sport, rule_id
+
+  # The cities the project follows, with what the table and the map say of each.
+  city_list:
+    sql: |
+      select city_id, city_name, country_code, koppen_class, acsm_heat_region,
+             round(latitude, 2) as latitude, round(longitude, 2) as longitude
+      from {{ ref('dim_endurance_city') }}
+
+  # One row for each city and sport. (A `{{ queries.x }}` carries its own alias, its name.)
+  cities:
+    sql: |
+      select
+          city_list.city_name, city_list.country_code, city_list.koppen_class,
+          city_list.acsm_heat_region,
+          favourable_hours.favourable_24h, favourable_hours.favourable_48h,
+          strftime(windows.window_start at time zone 'UTC', '%Y-%m-%d %H:%M') as longest_start,
+          windows.hours as longest_hours,
+          top_unfavourable.rule_id as top_unfavourable_rule,
+          top_unfavourable.hours as top_unfavourable_hours,
+          city_list.city_id, city_list.latitude, city_list.longitude, favourable_hours.sport
+      from {{ queries.favourable_hours }}
+      inner join {{ queries.city_list }} on favourable_hours.city_id = city_list.city_id
+      left join {{ queries.windows }}
+          on favourable_hours.city_id = windows.city_id
+          and favourable_hours.sport = windows.sport and windows.place = 1
+      left join {{ queries.top_unfavourable }}
+          on favourable_hours.city_id = top_unfavourable.city_id
+          and favourable_hours.sport = top_unfavourable.sport and top_unfavourable.place = 1
+
+  running_cities:
+    sql: |
+      select * exclude (sport) from {{ queries.cities }} where sport = 'running'
+      order by favourable_24h desc, city_name, city_id
+  cycling_cities:
+    sql: |
+      select * exclude (sport) from {{ queries.cities }} where sport = 'cycling'
+      order by favourable_24h desc, city_name, city_id
+
+  # Models A and B on the same city, hour and sport, with each level as a rank
+  # (favourable 0, caution 1, unfavourable 2; an hour that is not judged has none).
+  pairs:
+    sql: |
+      select b.sport, b.deciding_rules as b_rules,
+             case a.level when 'favourable' then 0 when 'caution' then 1
+                          when 'unfavourable' then 2 end as a_rank,
+             case b.level when 'favourable' then 0 when 'caution' then 1
+                          when 'unfavourable' then 2 end as b_rank
+      from {{ ref('fct_endurance_verdict_hourly') }} as b
+      inner join {{ ref('fct_endurance_verdict_hourly') }} as a
+          on a.city_id = b.city_id and a.valid_at = b.valid_at and a.sport = b.sport
+      where b.model = 'B' and a.model = 'A' and b.valid_at < b.issued_at + interval 48 hour
+  # How often they agree, and how often B is worse. B has every rule A has, so where both
+  # judge an hour and B is worse, a rule A lacks reached the level. The rest (B not judged
+  # where A was) is neither.
+  running_agreement:
+    sql: |
+      select count(*) as hours,
+             count(*) filter (where a_rank is not distinct from b_rank) as agree,
+             count(*) filter (where b_rank > a_rank) as b_worse,
+             count(*) filter (where a_rank is not distinct from b_rank) * 1.0 / count(*)
+                 as agree_share,
+             count(*) filter (where b_rank > a_rank) * 1.0 / count(*) as b_worse_share
+      from {{ queries.pairs }} where sport = 'running'
+  cycling_agreement:
+    sql: |
+      select count(*) as hours,
+             count(*) filter (where a_rank is not distinct from b_rank) as agree,
+             count(*) filter (where b_rank > a_rank) as b_worse,
+             count(*) filter (where a_rank is not distinct from b_rank) * 1.0 / count(*)
+                 as agree_share,
+             count(*) filter (where b_rank > a_rank) * 1.0 / count(*) as b_worse_share
+      from {{ queries.pairs }} where sport = 'cycling'
+  # The rules A lacks: gold marks them, `in_model_a` is false.
+  rules_a_lacks:
+    sql: |
+      select distinct rule_id from {{ ref('dim_endurance_rule') }} where not in_model_a
+  # The rules that decided B's level in the hours where B is worse than A. B has every rule
+  # A has, so each such hour has at least one rule A lacks among them.
+  worse_rules:
+    sql: |
+      select sport, unnest(b_rules) as rule_id from {{ queries.pairs }} where b_rank > a_rank
+  # The hours where B is worse, by the rules A lacks that decided B's level. One row for each
+  # such rule even when it decided no hour, so the chart is never empty. An hour can count
+  # for more than one rule.
+  running_worse_by_rule:
+    sql: |
+      select rules_a_lacks.rule_id, count(worse_rules.rule_id) as hours
+      from {{ queries.rules_a_lacks }}
+      left join {{ queries.worse_rules }}
+          on rules_a_lacks.rule_id = worse_rules.rule_id and worse_rules.sport = 'running'
+      group by rules_a_lacks.rule_id order by hours desc, rules_a_lacks.rule_id
+  cycling_worse_by_rule:
+    sql: |
+      select rules_a_lacks.rule_id, count(worse_rules.rule_id) as hours
+      from {{ queries.rules_a_lacks }}
+      left join {{ queries.worse_rules }}
+          on rules_a_lacks.rule_id = worse_rules.rule_id and worse_rules.sport = 'cycling'
+      group by rules_a_lacks.rule_id order by hours desc, rules_a_lacks.rule_id
+
+charts:
+  k_judged:
+    type: kpi
+    query: kpis
+    label: Cities judged
+    value: cities_judged
+    style:
+      value:
+        format: integer
+  k_followed:
+    type: kpi
+    query: kpis
+    label: Cities followed
+    value: cities_followed
+    style:
+      value:
+        format: integer
+  k_oldest:
+    type: kpi
+    query: kpis
+    label: Oldest forecast issue (UTC)
+    value: oldest_issue
+  k_newest:
+    type: kpi
+    query: kpis
+    label: Newest forecast issue (UTC)
+    value: newest_issue
+  running_map:
+    type: point_map
+    query: running_cities
+    title: Favourable hours for running in the next 24 hours
+    subtitle: Model B, one point per city. The darker the point, the more of the 24 hours are favourable.
+    color: favourable_24h
+    field_labels: {favourable_24h: Favourable hours}
+    geo_source: world-countries
+    basemap: {source: world-countries, fill: '#e2d6b8', stroke: '#f2ead6'}
+    style:
+      color: {gradient: {palette: dbt-seq-green}}
+      marks: {point: {size: 160, opacity: 0.9}}
+  cycling_map:
+    type: point_map
+    query: cycling_cities
+    title: Favourable hours for cycling in the next 24 hours
+    subtitle: Model B, one point per city. The darker the point, the more of the 24 hours are favourable.
+    color: favourable_24h
+    field_labels: {favourable_24h: Favourable hours}
+    geo_source: world-countries
+    basemap: {source: world-countries, fill: '#e2d6b8', stroke: '#f2ead6'}
+    style:
+      color: {gradient: {palette: dbt-seq-green}}
+      marks: {point: {size: 160, opacity: 0.9}}
+  running_table:
+    type: table
+    query: running_cities
+    title: Running, by city
+    subtitle: Model B, from the city's own newest issue. The window is the longest favourable one that starts in the 48 hours. Times are UTC.
+    style:
+      columns:
+        city_name: {label: City}
+        country_code: {label: Country}
+        koppen_class: {label: Köppen}
+        acsm_heat_region: {label: ACSM region}
+        favourable_24h: {label: Favourable 24 h}
+        favourable_48h: {label: Favourable 48 h}
+        longest_start: {label: Window start (UTC)}
+        longest_hours: {label: Window hours}
+        top_unfavourable_rule: {label: Unfavourable mostly by}
+        top_unfavourable_hours: {label: Hours}
+        city_id: {visible: false}
+        latitude: {visible: false}
+        longitude: {visible: false}
+  cycling_table:
+    type: table
+    query: cycling_cities
+    title: Cycling, by city
+    subtitle: Model B, from the city's own newest issue. The window is the longest favourable one that starts in the 48 hours. Times are UTC.
+    style:
+      columns:
+        city_name: {label: City}
+        country_code: {label: Country}
+        koppen_class: {label: Köppen}
+        acsm_heat_region: {label: ACSM region}
+        favourable_24h: {label: Favourable 24 h}
+        favourable_48h: {label: Favourable 48 h}
+        longest_start: {label: Window start (UTC)}
+        longest_hours: {label: Window hours}
+        top_unfavourable_rule: {label: Unfavourable mostly by}
+        top_unfavourable_hours: {label: Hours}
+        city_id: {visible: false}
+        latitude: {visible: false}
+        longitude: {visible: false}
+  k_running_agree:
+    type: kpi
+    query: running_agreement
+    label: Hours where models A and B agree
+    value: agree_share
+    style:
+      value:
+        format: percent_whole
+  k_running_worse:
+    type: kpi
+    query: running_agreement
+    label: Hours where B is worse than A
+    value: b_worse_share
+    style:
+      value:
+        format: percent_whole
+  running_worse:
+    type: bar
+    query: running_worse_by_rule
+    title: Why B is worse than A, running
+    subtitle: Hours where B is worse, by the rules A lacks that decided B's level.
+    x: rule_id
+    y: hours
+    x_label: Rule A lacks
+    y_label: Hours
+    style:
+      color: {static: '#263f43'}
+      marks: {bar: {labels: {visible: true, position: above, font: {color: '#17252b'}}}}
+  k_cycling_agree:
+    type: kpi
+    query: cycling_agreement
+    label: Hours where models A and B agree
+    value: agree_share
+    style:
+      value:
+        format: percent_whole
+  k_cycling_worse:
+    type: kpi
+    query: cycling_agreement
+    label: Hours where B is worse than A
+    value: b_worse_share
+    style:
+      value:
+        format: percent_whole
+  cycling_worse:
+    type: bar
+    query: cycling_worse_by_rule
+    title: Why B is worse than A, cycling
+    subtitle: Hours where B is worse, by the rules A lacks that decided B's level.
+    x: rule_id
+    y: hours
+    x_label: Rule A lacks
+    y_label: Hours
+    style:
+      color: {static: '#263f43'}
+      marks: {bar: {labels: {visible: true, position: above, font: {color: '#17252b'}}}}
+
+rows:
+  - text: "**{{ queries.kpis.one.cities_judged }}** of {{ queries.kpis.one.cities_followed }} cities judged, from forecasts issued between **{{ queries.kpis.one.oldest_issue }}** and **{{ queries.kpis.one.newest_issue }}** UTC. Both times come from the data, not from when this page was built."
+  - cols: [k_judged, k_followed, k_oldest, k_newest]
+  - title: Running
+    rows:
+      - running_map
+      - running_table
+      - cols: [k_running_agree, k_running_worse]
+      - running_worse
+  - title: Cycling
+    rows:
+      - cycling_map
+      - cycling_table
+      - cols: [k_cycling_agree, k_cycling_worse]
+      - cycling_worse
+  - text: |
+      **About these numbers**
+
+      - **Who the levels are for:** a healthy, recreational adult who is not acclimatized to heat. They are a recommendation, not a guarantee of safety or a training prescription.
+      - **Next 48 hours:** from each city's own newest forecast issue. The 24-hour column counts the first 24 hours of those, and the longest window is the longest that starts in the 48 hours; it can run past them.
+      - **Levels:** each hour is favourable, caution or unfavourable by the most severe rule that applies, for model B (every rule) and model A (temperature, precipitation and wind only). **Not judged** (an input is missing) is never counted as favourable.
+      - **Wind limits** are Lagom's own mapping of the Hong Kong Observatory's Beaufort table to levels; no sport body publishes wind limits for running or cycling.
+      - **Air quality:** the US AQI is computed from forecast concentrations with EPA's NowCast, which is defined for observed series. Applying it to a forecast is our assumption.
+      - **Rules:** every limit, with its source, is in the [rule set](https://github.com/FilipeFantini/lagom/blob/main/docs/adr/0058-the-endurance-rule-set.md) (ADR-0058).
+      - **Static page:** it cannot filter or search.

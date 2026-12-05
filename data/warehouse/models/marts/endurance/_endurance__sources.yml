@@ -1,0 +1,39 @@
+version: 2
+
+# The verdicts of the endurance rule engine (ADR-0058, decision 9). Unlike bronze, no dlt
+# load writes these tables: the Dagster asset `endurance/verdicts` does, in Python, as the
+# last step but one of an `open_meteo_live` run (lagom_orchestration/verdicts.py). The gold
+# models below read them, so each table carries that asset's key in `meta.dagster`:
+# dagster-dbt then draws the models after the asset, and Dagster runs the models that read
+# them in a step of their own, after it.
+sources:
+  - name: endurance
+    description: >
+      The rule engine's verdicts, one row for each city, hour, model (A or B) and sport,
+      written by the `endurance/verdicts` asset into the schema `endurance` of the lake.
+    schema: endurance
+    tables:
+      - name: verdict_hourly
+        description: >
+          The verdicts of every forecast issue, kept for the forecasts' own retention (7 days
+          in staging, 30 in prod). The key is (city_id, issued_at, valid_at, model, sport).
+        config:
+          meta:
+            dagster:
+              asset_key: [endurance, verdicts]
+          # Written by every live run, which starts every 2 hours, so `computed_at` is up
+          # to about 2.5 hours old just before the next run: the forecast's own thresholds.
+          loaded_at_field: computed_at
+          freshness:
+            warn_after: {count: 3, period: hour}
+            error_after: {count: 6, period: hour}
+
+      - name: verdict_kept
+        description: >
+          The permanent verdicts: for each city, hour, model and sport, the `final` verdict
+          (from the newest issue at or before the hour) and the `day_before` verdict (from the
+          newest issue at or before 24 hours earlier). The key adds `horizon`.
+        config:
+          meta:
+            dagster:
+              asset_key: [endurance, verdicts]

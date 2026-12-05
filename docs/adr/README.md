@@ -63,6 +63,7 @@ decision, consequences, and how to reverse it.
 | [0055](0055-superset-spike.md) | Superset 6.1.0 is rejected for Lagom's dashboards | Rejected |
 | [0056](0056-the-data-console.md) | The data console: one static entry point built by the pipeline | Accepted; amends [0044](0044-per-job-credentials-and-the-dashboards-publishing-path.md) (stale pages are deleted only under the producer's prefix) |
 | [0057](0057-outdoor-endurance-monitor.md) | The Outdoor Endurance Monitor: a second data project on the batch stack | Accepted, not built; amends [0042](0042-the-dashboards-return-to-dbt-charts.md) decision 2, and the `.html`-only publication of [0044](0044-per-job-credentials-and-the-dashboards-publishing-path.md) and [0056](0056-the-data-console.md), for this project's stlite pages; revisits [0043](0043-the-dashboards-filter-in-the-browser.md)'s outcome for them |
+| [0058](0058-the-endurance-rule-set.md) | The endurance rule set: limits with sources, one engine, and what is kept | Accepted; amends [0057](0057-outdoor-endurance-monitor.md) decision 5 (the indices) and decision 4 (what is kept) |
 
 ## Ways of working
 

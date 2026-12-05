@@ -12,6 +12,7 @@
 !data/warehouse/profiles.yml
 !data/warehouse/macros/
 !data/warehouse/models/
+!data/warehouse/seeds/
 !data/warehouse/tests/
 !data/dashboards/dbt_charts.yml
 !data/dashboards/profiles.yml

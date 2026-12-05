@@ -1,0 +1,111 @@
+version: 2
+
+# The Outdoor Endurance Monitor's two reference tables (ADR-0057, ADR-0058). Seeds are
+# CSV files in the repository that `dbt build` loads into the `seeds` schema. Each column
+# has an explicit type in dbt_project.yml (`+column_types`), so an edit of a CSV cannot
+# change a column's type by what dbt guesses from the first rows.
+
+seeds:
+  - name: endurance_acsm_heat_regions
+    description: >
+      The ACSM heat region (1, 2 or 3) of each of the 30 Köppen-Geiger classes of Beck et
+      al. (2023). The ACSM Expert Consensus Statement on Exertional Heat Illness (Roberts
+      et al., Curr Sports Med Rep 2023;22(4):134-149, Table 7) gives each region its own
+      WBGT bands and says in its note c that "humid subtropical and hot desert climates
+      best fit in category 3 and marine cooler climates in category 1". The operator
+      decided the mapping (ADR-0058): region 3 for the tropical classes (Af, Am, Aw), the
+      humid subtropical classes Cfa and Cwa, and the hot desert class BWh; region 1 for the
+      cool marine classes Cfb and Cfc; region 2 for every other class. A class not in this
+      table leaves a city without a region, and a test of `dim_endurance_city` fails.
+    config:
+      meta: {owner: FilipeFantini}
+    columns:
+      - name: koppen_class
+        description: Köppen-Geiger class, as in the legend of Beck et al. (2023). The primary key.
+        data_tests:
+          - unique
+          - not_null
+      - name: acsm_heat_region
+        description: ACSM Table 7 climate category, 1 (coolest) to 3 (hottest).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3]
+                quote: false
+
+  - name: endurance_rules
+    description: >
+      The rule set of the endurance monitor, one row for each rule and severity
+      (ADR-0057 decision 5, ADR-0058). The rule engine
+      (`data/orchestration/lagom_orchestration/endurance/`) reads this file and judges
+      each hour: favourable when no rule fires, caution or unfavourable by the most severe
+      rule that does, and not judged when a rule's variable cannot be computed. Model A
+      applies the rules whose `inputs` are all conventional variables (temperature,
+      precipitation, wind, gusts); model B applies every rule. The audience is a healthy,
+      recreational adult who is not acclimatized. Every limit has its citation and URL in
+      the row. A hash of the file's bytes is the `rule_version` stored with each verdict,
+      so any edit is a new version.
+    config:
+      meta: {owner: FilipeFantini}
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [rule_id, severity, sport, heat_region]
+    columns:
+      - name: rule_id
+        description: Name of the rule. The rows of one rule share their variable and comparator.
+        data_tests: [not_null]
+      - name: severity
+        description: The level the rule gives an hour that reaches the limit.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [caution, unfavourable]
+      - name: variable
+        description: The quantity compared with the limit, computed by the engine from the inputs.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [wbgt_c, us_aqi, wind_chill_c, precipitation_mm, uv_index, wind_speed_kmh, wind_gusts_kmh]
+      - name: comparator
+        description: How the variable is compared with the limit, variable first (`>`, `>=` or `<=`).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [">", ">=", "<="]
+      - name: limit_value
+        description: The limit, in the variable's unit (degrees Celsius, US AQI points, millimetres an hour, UV index, kilometres an hour).
+        data_tests: [not_null]
+      - name: sport
+        description: The sport the rule applies to, or `all`.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [running, cycling, all]
+      - name: heat_region
+        description: The ACSM heat region (1, 2 or 3) the rule applies to, or `all`. Only the heat rule is by region.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["1", "2", "3", all]
+      - name: inputs
+        description: >
+          The raw columns of `fct_forecast_hourly` the variable is computed from,
+          separated by spaces. A rule belongs to model A when every one of them is a
+          conventional variable.
+        data_tests: [not_null]
+      - name: citation
+        description: The source of the limit.
+        data_tests: [not_null]
+      - name: source_url
+        description: Where the source can be read.
+        data_tests: [not_null]
+      - name: note
+        description: Why this limit and how the source's tiers map to it.
+        data_tests: [not_null]

@@ -204,12 +204,23 @@ jobs:
           lake="$(mktemp -d)"
           export LAGOM_LAKE_CATALOG="ducklake:${lake}/catalog.ducklake"
           export LAGOM_LAKE_DATA_PATH="${lake}/data/"
-          uv run --project data/orchestration --locked \
-            python data/warehouse/ci/load_fixture.py
-          uv run --project data/orchestration --locked dbt build \
-            --target lake --no-partial-parse \
+          u="uv run --project data/orchestration --locked"
+          $u python data/warehouse/ci/load_fixture.py
+          # The order of an `open_meteo_live` run (lagom_orchestration/definitions.py): the
+          # forecast's gold, then the verdicts the rule engine stores from it
+          # (data/warehouse/ci/store_verdicts.py, the real step over the fixture), then every
+          # model, which includes the ones that read the verdicts and a test that compares them
+          # with the forecast. The first build is the live job's own selection, and
+          # `cautious` keeps out of it the tests that also read a model it does not build.
+          $u dbt build --target lake --no-partial-parse --indirect-selection cautious \
+            --select "+fct_forecast_hourly +dim_endurance_city" \
+            --project-dir data/warehouse --profiles-dir data/warehouse
+          $u python data/warehouse/ci/store_verdicts.py
+          $u dbt build --target lake --no-partial-parse \
             --project-dir data/warehouse --profiles-dir data/warehouse
         env:
+          # store_verdicts.py imports the code location's lake and engine modules.
+          PYTHONPATH: data/orchestration
           LAGOM_LAKE_METADATA_SCHEMA: main
           LAGOM_R2_ACCESS_KEY_ID: ci-placeholder
           LAGOM_R2_SECRET_ACCESS_KEY: ci-placeholder
@@ -277,8 +288,14 @@ jobs:
           export LAGOM_LAKE_CATALOG="ducklake:${lake}/catalog.ducklake"
           export LAGOM_LAKE_DATA_PATH="${lake}/data/"
           u="uv run --project data/orchestration --locked --group dashboards"
-          # As the `warehouse` job.
+          # As the `warehouse` job, in the order of an `open_meteo_live` run: the forecast's
+          # gold, the verdicts stored from it, then every model (the Atlas board reads the
+          # models over the verdicts).
           $u python data/warehouse/ci/load_fixture.py
+          $u dbt build --target lake --no-partial-parse --indirect-selection cautious \
+            --select "+fct_forecast_hourly +dim_endurance_city" \
+            --project-dir data/warehouse --profiles-dir data/warehouse
+          $u python data/warehouse/ci/store_verdicts.py
           $u dbt build --target lake --no-partial-parse \
             --project-dir data/warehouse --profiles-dir data/warehouse
           # DuckLake keeps a table of up to 10 rows in its catalog and writes no

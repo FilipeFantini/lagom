@@ -2,11 +2,11 @@
 
 Every source's assets plus the dbt project, whose models become assets
 downstream of the sources they read. One job loads and builds the earthquakes,
-twice a day; two load and build the Open-Meteo weather, one every two hours and one
-daily for its history (ADR-0057); another keeps DuckLake compact, daily; and a last
-renders the dashboards and publishes them, with dbt's documentation, after each
-successful earthquake run (lagom_orchestration/dashboards.py). Two sensors raise the
-alarm through Healthchecks.io (lagom_orchestration/alarm.py).
+twice a day; two load and build the Open-Meteo weather, one every two hours (which also judges
+the new forecast issue, ADR-0058) and one daily for its history (ADR-0057); another keeps
+DuckLake compact, daily; and a last renders the dashboards and publishes them, with dbt's
+documentation, after each successful earthquake run (lagom_orchestration/dashboards.py). Two
+sensors raise the alarm through Healthchecks.io (lagom_orchestration/alarm.py).
 
 Paths are relative to the repository layout, which the image keeps under /app.
 """
@@ -18,6 +18,7 @@ from typing import Any
 
 from dagster import (
     AssetExecutionContext,
+    AssetKey,
     AssetSelection,
     DefaultScheduleStatus,
     Definitions,
@@ -38,6 +39,7 @@ from lagom_orchestration.dashboards import build_render_trigger, run_docs, run_r
 from lagom_orchestration.environment import open_meteo_policy
 from lagom_orchestration.lake import attach_lake, grant_reader_access, retain_and_compact
 from lagom_orchestration.memory import log_memory_peak
+from lagom_orchestration.verdicts import store_issue_verdicts
 
 REPO = Path(__file__).resolve().parents[3]
 WAREHOUSE = REPO / "data" / "warehouse"
@@ -140,22 +142,59 @@ OPEN_METEO_TAGS = {**RUN_TAGS, "lagom/pipeline": "open_meteo"}
 # adds a model's ancestors), so the `usgs` job, which selects what is downstream of its
 # own source, never builds them, nor they it. Silver is a view and costs nothing to
 # rebuild; the gold tables are not, so a job builds only the gold it changes:
-#   live     the cities and the newest forecasts: dim_endurance_city, fct_forecast_hourly
+#   live     the cities and the newest forecasts: dim_endurance_city, fct_forecast_hourly; the
+#            rule set, dim_endurance_rule; and the models over the verdicts the run stores
+#            (fct_endurance_verdict_hourly, fct_endurance_window), see below
 #   history  the past days: fct_conditions_hourly (millions of rows, incremental: a run
 #            rebuilds only the hours its loads changed), and the ERA5 view
 # Both build the city dimension, which each gold fact joins, so that a job never reads a
 # dimension it has not made, and its tests find what they read among what it builds.
+#
+# One `@dbt_assets`, three steps. The models over the verdicts read the tables the asset
+# `endurance/verdicts` writes (the dbt source says so in its `meta.dagster`), and that asset
+# reads the models built before it, so the dbt models are both its parents and its children. A
+# Dagster multi-asset that can be subsetted is cut into a step for each part of the graph a run
+# selects: here the models and seeds the verdicts do not need, then the ones they read, and
+# after the verdicts' step the two models over them (tests/test_definitions.py runs the live
+# selection and pins that order). No second `@dbt_assets` is needed. Each step is its own
+# `dbt build` of the models it holds with their tests. The last one also runs
+# `reconcile_verdicts_vs_forecast`, a singular test over a model of each step, which fails the
+# run if the verdicts are not those of the forecast gold serves (seen in a real run of the live
+# selection over the CI fixture, 2026-12-05).
 OPEN_METEO_LIVE_MODELS = build_dbt_asset_selection(
-    [warehouse], dbt_select="+fct_forecast_hourly +dim_endurance_city"
+    [warehouse],
+    dbt_select=(
+        "+fct_forecast_hourly +dim_endurance_city +dim_endurance_rule +fct_endurance_window"
+    ),
 )
 OPEN_METEO_HISTORY_MODELS = build_dbt_asset_selection(
     [warehouse], dbt_select="+fct_conditions_hourly +dim_endurance_city stg_open_meteo__era5"
 )
 
-# Every two hours: the newest forecasts, then the models. The history job runs on its own.
+
+# The verdicts of the issue the live run has just built (ADR-0058, decision 9): the endurance rule
+# engine applied to each city's newest forecast, stored in the lake. It reads gold's forecast and
+# cities and silver's air quality (the hours before the issue that the AQI's windows need), so
+# Dagster runs it after the dbt step that builds them. Only the live job selects it.
+@asset(
+    key_prefix="endurance",
+    group_name="endurance",
+    deps=[
+        AssetKey(["gold", "fct_forecast_hourly"]),
+        AssetKey(["gold", "dim_endurance_city"]),
+        AssetKey(["silver", "stg_open_meteo__air_quality"]),
+    ],
+)
+def verdicts(context: AssetExecutionContext) -> None:
+    """Judge each city's newest issue for models A and B and store the verdicts in the lake."""
+    store_issue_verdicts(context)
+
+
+# Every two hours: the newest forecasts, then the models, then the verdicts of the issue they
+# hold (`endurance/verdicts`, above). The history job runs on its own.
 open_meteo_live_job = define_asset_job(
     "open_meteo_live",
-    selection=AssetSelection.assets(open_meteo_live_bronze) | OPEN_METEO_LIVE_MODELS,
+    selection=AssetSelection.assets(open_meteo_live_bronze, verdicts) | OPEN_METEO_LIVE_MODELS,
     tags=OPEN_METEO_TAGS,
 )
 # A history run's stop, in place of the 25 minutes every other run gets from the instance's
@@ -251,11 +290,19 @@ def compact_lake(context: OpExecutionContext) -> None:
         deleted = retain_and_compact(connection, retention_days, datetime.now(UTC))
     finally:
         connection.close()
-    if deleted is None:
+    if deleted.forecasts is None:
         context.log.info("no Open-Meteo forecast table yet: nothing to delete")
     else:
         context.log.info(
-            f"deleted {deleted} Open-Meteo forecast rows issued more than {retention_days} days ago"
+            f"deleted {deleted.forecasts} Open-Meteo forecast rows issued more than "
+            f"{retention_days} days ago"
+        )
+    if deleted.verdicts is None:
+        context.log.info("no endurance verdict table yet: nothing to delete")
+    else:
+        context.log.info(
+            f"deleted {deleted.verdicts} endurance verdict rows issued more than "
+            f"{retention_days} days ago (the kept verdicts stay)"
         )
     context.log.info("DuckLake merged, expired and cleaned")
     log_memory_peak(context)
@@ -282,6 +329,7 @@ defs = Definitions(
         open_meteo_live_bronze,
         open_meteo_history_bronze,
         warehouse,
+        verdicts,
         pages,
         docs,
     ],

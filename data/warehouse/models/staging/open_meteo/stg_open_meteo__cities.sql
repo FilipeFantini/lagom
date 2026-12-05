@@ -12,6 +12,7 @@ select
     elevation_m::bigint as elevation_m,
     timezone::text as timezone,
     population::bigint as population,
+    koppen_class::text as koppen_class,
     in_staging::boolean as in_staging,
     selection_note::text as selection_note
 from {{ source('open_meteo', 'cities') }}

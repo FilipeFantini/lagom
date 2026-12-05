@@ -16,6 +16,13 @@ models:
       - name: city_id
         description: Stable lowercase slug of the city. The primary key.
         data_tests: [unique, not_null]
+      - name: koppen_class
+        description: Köppen-Geiger class of the city's location (Beck et al. 2023), one of the 30 of its legend.
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [Af, Am, Aw, BWh, BWk, BSh, BSk, Csa, Csb, Csc, Cwa, Cwb, Cwc, Cfa, Cfb, Cfc, Dsa, Dsb, Dsc, Dsd, Dwa, Dwb, Dwc, Dwd, Dfa, Dfb, Dfc, Dfd, ET, EF]
 
   - name: stg_open_meteo__forecast
     description: >

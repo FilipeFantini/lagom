@@ -460,7 +460,12 @@ LIVE_MODELS = {
     "stg_open_meteo__air_quality",
     "dim_endurance_city",
     "fct_forecast_hourly",
+    "dim_endurance_rule",
+    "fct_endurance_verdict_hourly",
+    "fct_endurance_window",
 }
+# The models that read the verdicts the live run stores: built after the verdicts' step.
+VERDICT_MODELS = {"fct_endurance_verdict_hourly", "fct_endurance_window"}
 HISTORY_MODELS = {
     "stg_open_meteo__cities",
     "dim_endurance_city",
@@ -491,6 +496,145 @@ def test_each_open_meteo_job_loads_its_bronze_then_builds_the_models_it_changes(
     for job in (live, history):
         assert AssetKey(["usgs", "events"]) not in job.asset_layer.executable_asset_keys
         assert not any(k.path[0] == "dashboards" for k in job.asset_layer.executable_asset_keys)
+
+
+VERDICTS = AssetKey(["endurance", "verdicts"])
+GOLD = "gold"
+
+
+def _step_of(job, key):  # type: ignore[no-untyped-def]
+    """The name of the step (node) of `job` that produces the asset `key`."""
+    from dagster._core.definitions.dependency import NodeHandle
+
+    return next(
+        node.name
+        for node in job.graph.nodes
+        if key in job.asset_layer.get_selected_entity_keys_for_node(NodeHandle(node.name, None))
+    )
+
+
+def _upstream_steps(job, step):  # type: ignore[no-untyped-def]
+    """Every step that must finish before `step` starts, transitively."""
+    structure = job.graph.dependency_structure
+    found: set[str] = set()
+    pending = [step]
+    while pending:
+        for deps in structure.input_to_upstream_outputs_for_node(pending.pop()).values():
+            for dep in deps:
+                if dep.node.name not in found:
+                    found.add(dep.node.name)
+                    pending.append(dep.node.name)
+    return found
+
+
+def test_the_verdicts_asset_reads_the_models_and_the_models_over_them_read_it(defs) -> None:  # type: ignore[no-untyped-def]
+    """The dbt source maps both verdict tables to `endurance/verdicts`, so the graph says the
+    models over them come after the asset that writes them."""
+    graph = defs.resolve_asset_graph()
+    assert graph.get(VERDICTS).parent_keys == {
+        AssetKey(["gold", "fct_forecast_hourly"]),
+        AssetKey(["gold", "dim_endurance_city"]),
+        AssetKey(["silver", "stg_open_meteo__air_quality"]),
+    }
+    assert graph.get(AssetKey([GOLD, "fct_endurance_verdict_hourly"])).parent_keys == {VERDICTS}
+    assert graph.get(AssetKey([GOLD, "fct_endurance_window"])).parent_keys == {
+        AssetKey([GOLD, "fct_endurance_verdict_hourly"])
+    }
+    assert graph.get(AssetKey([GOLD, "dim_endurance_rule"])).parent_keys == {
+        AssetKey(["seeds", "endurance_rules"])
+    }
+
+
+def test_the_live_job_builds_the_models_over_the_verdicts_after_the_verdicts_step(defs) -> None:  # type: ignore[no-untyped-def]
+    """One `@dbt_assets` is both upstream and downstream of the verdicts: Dagster cuts it into
+    steps, and the models over the verdicts are in a later step than the models the verdicts
+    read. No other job runs the verdicts or the models over them."""
+    live = _job(defs, "open_meteo_live")
+    assert VERDICTS in live.asset_layer.executable_asset_keys
+    verdicts = _step_of(live, VERDICTS)
+    reads = {
+        _step_of(live, AssetKey(key))
+        for key in (
+            ["gold", "fct_forecast_hourly"],
+            ["gold", "dim_endurance_city"],
+            ["silver", "stg_open_meteo__air_quality"],
+        )
+    }
+    # The step before the verdicts' holds what they read, and is finished when they start.
+    assert reads <= _upstream_steps(live, verdicts)
+    for model in VERDICT_MODELS:
+        step = _step_of(live, AssetKey([GOLD, model]))
+        assert step not in reads | {verdicts}
+        assert verdicts in _upstream_steps(live, step)
+        assert reads <= _upstream_steps(live, step)
+    # The rule dimension reads only a seed: it may be built with the first step.
+    assert verdicts not in _upstream_steps(
+        live, _step_of(live, AssetKey([GOLD, "dim_endurance_rule"]))
+    )
+    for name in ("usgs", "open_meteo_history", "dashboards"):
+        job = _job(defs, name)
+        assert VERDICTS not in job.asset_layer.executable_asset_keys
+        assert not VERDICT_MODELS & _models(job)
+        assert "dim_endurance_rule" not in _models(job)
+
+
+def test_a_live_run_calls_dbt_before_and_after_the_verdicts(defs, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Run the live job's models and verdicts with dbt and the verdict step replaced by
+    recorders: the order the calls come in is the order a run makes them, and the last dbt call
+    holds exactly the models over the verdicts."""
+    from dagster import AssetSelection, MaterializeResult, materialize
+    from dagster_dbt import DbtCliResource
+
+    from lagom_orchestration import definitions
+
+    calls: list[tuple[str, frozenset[str]]] = []
+
+    class _Invocation:
+        def __init__(self, keys):  # type: ignore[no-untyped-def]
+            self.keys = keys
+
+        def stream(self):  # type: ignore[no-untyped-def]
+            # What dbt reports for each model it built: a step with nothing to report has
+            # nothing downstream of it run.
+            return iter([MaterializeResult(asset_key=key) for key in self.keys])
+
+    class _Dbt(DbtCliResource):
+        def cli(self, args, *, context=None, **kwargs):  # type: ignore[no-untyped-def]
+            models = frozenset(
+                key.path[-1]
+                for key in context.selected_asset_keys
+                if key.path[0] in {"silver", "gold"}
+            )
+            calls.append(("dbt", models))
+            # In the order of the graph: a multi-asset must yield a model after its parents.
+            deps = context.assets_def.asset_deps
+            keys = context.selected_asset_keys
+            ordered: list[AssetKey] = []
+            while len(ordered) < len(keys):
+                ordered += sorted(
+                    (key for key in keys - set(ordered) if not (deps[key] & (keys - set(ordered)))),
+                    key=str,
+                )
+            return _Invocation(ordered)
+
+    monkeypatch.setattr(definitions, "log_memory_peak", lambda context: None)
+    monkeypatch.setattr(
+        definitions, "store_issue_verdicts", lambda context: calls.append(("verdicts", frozenset()))
+    )
+    result = materialize(
+        [definitions.warehouse, definitions.verdicts],
+        selection=AssetSelection.assets(definitions.verdicts) | definitions.OPEN_METEO_LIVE_MODELS,
+        resources={"dbt": _Dbt(project_dir=str(WAREHOUSE))},
+    )
+
+    assert result.success
+    names = [name for name, _ in calls]
+    assert names.count("verdicts") == 1
+    after = calls[names.index("verdicts") + 1 :]
+    before = calls[: names.index("verdicts")]
+    assert [models for _, models in after] == [frozenset(VERDICT_MODELS)]
+    built_before = frozenset().union(*(models for _, models in before))
+    assert built_before == LIVE_MODELS - VERDICT_MODELS
 
 
 def test_the_usgs_job_never_builds_the_open_meteo_models(defs) -> None:  # type: ignore[no-untyped-def]
@@ -561,7 +705,7 @@ def test_the_maintenance_op_needs_the_environment_and_fails_before_touching_the_
 
 
 def test_the_maintenance_op_passes_the_environments_retention_and_the_clock(  # type: ignore[no-untyped-def]
-    defs, monkeypatch
+    defs, monkeypatch, capsys
 ) -> None:
     from datetime import UTC, datetime
     from unittest.mock import MagicMock
@@ -569,12 +713,13 @@ def test_the_maintenance_op_passes_the_environments_retention_and_the_clock(  # 
     from dagster import build_op_context
 
     import lagom_orchestration.definitions as definitions
+    from lagom_orchestration.lake import Deleted
 
     seen = {}
 
     def retain(connection, retention_days, now):  # type: ignore[no-untyped-def]
         seen.update(connection=connection, retention_days=retention_days, now=now)
-        return 12
+        return Deleted(forecasts=12, verdicts=5)
 
     connection = MagicMock()
     monkeypatch.setenv("LAGOM_ENVIRONMENT", "prod")
@@ -586,6 +731,9 @@ def test_the_maintenance_op_passes_the_environments_retention_and_the_clock(  # 
     assert seen["connection"] is connection and seen["retention_days"] == 30
     assert abs((datetime.now(UTC) - seen["now"]).total_seconds()) < 60
     connection.close.assert_called_once()
+    log = capsys.readouterr().err
+    assert "deleted 12 Open-Meteo forecast rows issued more than 30 days ago" in log
+    assert "deleted 5 endurance verdict rows issued more than 30 days ago" in log
 
 
 @pytest.mark.parametrize(

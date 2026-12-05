@@ -66,6 +66,8 @@ def lake(tmp_path, monkeypatch):  # type: ignore[no-untyped-def]
         f"DELETE FROM {AIR_QUALITY[0]}",
         "CREATE SCHEMA probe",
     )
+    # The dimension, an ancestor of the fact, joins the heat-region seed, which `run` does not load.
+    dbt(tmp_path, "seed")
     dbt(tmp_path, "run", "--select", "+fct_conditions_hourly")
     return tmp_path
 

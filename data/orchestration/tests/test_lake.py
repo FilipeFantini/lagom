@@ -5,6 +5,7 @@ import psycopg
 import pytest
 
 from lagom_orchestration.lake import (
+    Deleted,
     _execute,
     _literal,
     attach_lake,
@@ -16,6 +17,8 @@ from lagom_orchestration.lake import (
     reader_grant_statements,
     retain_and_compact,
     table_has_rows,
+    verdict_retention_statements,
+    verdict_table_exists,
 )
 
 
@@ -320,6 +323,21 @@ def test_the_retention_statements_share_one_cut_off() -> None:
     assert count.endswith(cutoff) and delete.endswith(cutoff)
 
 
+def test_the_verdict_retention_has_the_forecasts_cut_off_on_the_verdicts_table() -> None:
+    """Verdicts and forecasts leave together: the same instant, the issue's time."""
+    count, delete = verdict_retention_statements(7, NOW)
+
+    assert count == (
+        'SELECT count(*) FROM "lake"."endurance"."verdict_hourly" '
+        "WHERE \"issued_at\" < '2026-11-21T12:00:00+00:00'::TIMESTAMPTZ"
+    )
+    assert delete.startswith('DELETE FROM "lake"."endurance"."verdict_hourly" WHERE ')
+    assert "verdict_kept" not in count + delete
+    assert [s.split(" WHERE ")[1] for s in forecast_retention_statements(7, NOW)] == [
+        s.split(" WHERE ")[1] for s in (count, delete)
+    ]
+
+
 @pytest.mark.parametrize("days", [0, -7, 1.5, True, "7"])
 def test_a_retention_that_is_not_a_positive_number_of_days_is_refused(days) -> None:  # type: ignore[no-untyped-def]
     with pytest.raises(ValueError, match="retention_days"):
@@ -383,6 +401,17 @@ def test_the_forecast_table_is_found_only_when_it_exists(local_lake) -> None:  #
     connection.close()
 
 
+def test_the_verdict_table_is_found_only_when_it_exists(local_lake) -> None:  # type: ignore[no-untyped-def]
+    connection = attach_lake()
+    assert not verdict_table_exists(connection)
+    connection.execute("CREATE SCHEMA lake.endurance")
+    connection.execute("CREATE TABLE lake.endurance.verdict_kept (issued_at TIMESTAMPTZ)")
+    assert not verdict_table_exists(connection)  # its sibling is not the table
+    connection.execute("CREATE TABLE lake.endurance.verdict_hourly (issued_at TIMESTAMPTZ)")
+    assert verdict_table_exists(connection)
+    connection.close()
+
+
 def test_deleting_from_a_missing_table_fails_loudly(local_lake) -> None:  # type: ignore[no-untyped-def]
     connection = attach_lake()
     with pytest.raises(duckdb.Error):
@@ -401,7 +430,8 @@ def test_the_nightly_maintenance_deletes_the_expired_forecasts_and_then_compacts
     first = retain_and_compact(connection, 7, NOW)
     second = retain_and_compact(connection, 7, NOW)  # idempotent: nothing more to delete
 
-    assert (first, second) == (2, 0)
+    # No verdict table here: its count is None, not 0.
+    assert (first, second) == (Deleted(2, None), Deleted(0, None))
     assert _issues(connection) == [0, 3]
     assert connection.execute("SELECT count(*) FROM lake.main.t").fetchone() == (1,)
     connection.close()
@@ -414,7 +444,7 @@ def test_the_nightly_maintenance_still_compacts_when_no_forecast_table_exists_ye
     connection.execute("CREATE TABLE lake.main.t (v INTEGER)")
     connection.execute("INSERT INTO lake.main.t VALUES (1)")
 
-    assert retain_and_compact(connection, 7, NOW) is None
+    assert retain_and_compact(connection, 7, NOW) == Deleted(None, None)
     assert connection.execute("SELECT count(*) FROM lake.main.t").fetchone() == (1,)
     connection.close()
 

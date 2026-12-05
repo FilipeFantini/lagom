@@ -35,6 +35,30 @@ models:
       +grants: "{{ {'select': ['gold_reader']} if target.type == 'postgres' else {} }}"
       +post-hook: "{{ 'grant usage on schema ' ~ this.schema ~ ' to gold_reader' if target.type == 'postgres' else '' }}"
 
+# Seeds (the endurance monitor's reference tables, ADR-0058) go to a schema of their own,
+# `seeds`, which macros/generate_schema_name.sql uses as it is. Every column has a type, so
+# an edit of a CSV cannot change one by what dbt guesses from the first rows.
+seeds:
+  lagom:
+    +schema: seeds
+    endurance_acsm_heat_regions:
+      +column_types:
+        koppen_class: varchar
+        acsm_heat_region: integer
+    endurance_rules:
+      +column_types:
+        rule_id: varchar
+        severity: varchar
+        variable: varchar
+        comparator: varchar
+        limit_value: double precision
+        sport: varchar
+        heat_region: varchar
+        inputs: varchar
+        citation: varchar
+        source_url: varchar
+        note: varchar
+
 data_tests:
   lagom:
     # Postgres only: DuckLake has no per-table grants (ADR-0023).

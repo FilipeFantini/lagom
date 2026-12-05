@@ -24,7 +24,7 @@ quota pacing and the retry. The Python contains none of them.
 
 | Table | API | Variables | Key | Write disposition |
 |---|---|---|---|---|
-| `open_meteo_cities` | the city list | 11 columns of [`cities.csv`](cities.csv) | `city_id` | `replace` |
+| `open_meteo_cities` | the city list | 12 columns of [`cities.csv`](cities.csv) | `city_id` | `replace` |
 | `open_meteo_forecast` | Forecast, 7 days, hourly | 17 weather variables | `(city_id, valid_at, issued_at)` | `merge` |
 | `open_meteo_air_quality` | Air Quality, 5 days, hourly | 16: PM10, PM2.5, CO, NO₂, SO₂, ozone, dust, UV, US and European AQI, six pollens | `(city_id, valid_at)` | `merge`, latest wins |
 | `open_meteo_previous_runs` | Previous Runs, by window | the 17 weather variables at day 0, and 5 of them at 1 to 7 days earlier | `(city_id, valid_at, lead_day)` | `merge` |
@@ -62,7 +62,12 @@ those rows. Open-Meteo keeps these runs complete from 2024-01-19.
 `schema_contract` freezes data types and columns: a new column or a changed type
 fails the run instead of evolving the table. The rows are built from the
 declared names, so what protects against a surprise in the API is the response
-check below.
+check below. The city table is the one exception, because the code, not the API,
+defines it: when its declared columns (`CITY_COLUMN_TYPES`) differ from those dlt
+recorded in the lake, a run first rebuilds that table alone with dlt's
+`drop_resources` refresh, logs `the city table's columns changed (...)`, and then
+loads as usual. The other tables and the history progress are untouched
+([ADR-0058](../../../docs/adr/0058-the-endurance-rule-set.md), decision 4).
 
 ## The call budget
 
@@ -287,9 +292,12 @@ request. Silver is a set of views, so only gold is rewritten
 
 [`cities.csv`](cities.csv) has 203 rows, the seed of the project. Columns:
 `city_id` (a stable lowercase slug), `name`, `country_code`, `continent`,
-`latitude`, `longitude`, `elevation_m`, `timezone`, `population`, `in_staging`
-and `selection_note` (why the city is in the list). There is no climate column:
-the climate regimes are what the project finds in the data, not what it assumes.
+`latitude`, `longitude`, `elevation_m`, `timezone`, `population`, `koppen_class`,
+`in_staging` and `selection_note` (why the city is in the list). `koppen_class` is the one
+climate column, and it is a lookup, not something the data was asked: the project uses it
+for one thing, the ACSM heat region of each city's heat limits
+([ADR-0058](../../../docs/adr/0058-the-endurance-rule-set.md)). The climate regimes the
+analysis finds are still the data's.
 
 **The criterion** is variety, for a broad analysis: 6 continents (58 cities in
 Asia, 39 in Europe, 34 in Africa, 32 in North America, 26 in South America, 14 in
@@ -321,6 +329,17 @@ and population are the geocoder's, which are
 The script and the raw responses are not in the repository; the CSV is the
 artefact, and a test checks that it stays varied.
 
+**The Köppen class** of each city is its class in the 1991-2020 map of Beck, H.E., McMullen,
+L.E., Vergopolo, N.R. *et al.*, [*High-resolution (1 km) Köppen-Geiger maps for 1901-2099
+based on constrained CMIP6 projections*](https://doi.org/10.1038/s41597-023-02549-6),
+Scientific Data 10, 724 (2023), data set on
+[figshare](https://doi.org/10.6084/m9.figshare.21789074.v2), CC BY 4.0: the file
+`1991_2020/koppen_geiger_0p00833333.tif`, read at the pixel of the city's coordinates.
+Three cities whose pixel was water, Tromsø, Anchorage and Ushuaia, took the nearest land
+pixel, one pixel (about 1 km) away. The classes are the 30 of the map's legend, and
+`load_cities` rejects any other. The lookup script is not in the repository, as with the
+geocoding; the column is the artefact.
+
 **The staging subset** is five strongly contrasting cities: Delhi (polluted
 subtropical megacity), La Paz (3,782 m, southern hemisphere), Singapore
 (equatorial, humid), Madrid (Mediterranean plateau, pollen) and Fairbanks
@@ -344,7 +363,8 @@ the weights, including the published examples; the budget's stop and resume; the
 batches, and a failure between them; a response that is not in UTC, ragged, with
 a missing, extra, null or non-numeric value; and the retry, its exhaustion for a
 429, a 5xx and a timeout, and a 400 that is not retried. A test of the committed
-city list asserts its variety.
+city list asserts its variety, including a class from each Köppen group, and a class outside
+the legend fails the load.
 
 Checks as CI runs them:
 
@@ -362,7 +382,9 @@ Weather data by [Open-Meteo.com](https://open-meteo.com/), CC BY 4.0
 [CAMS](https://atmosphere.copernicus.eu/) data, Copernicus Atmosphere Monitoring
 Service information, modified by Open-Meteo. Place names, coordinates, elevations
 and populations are from [GeoNames](https://www.geonames.org/), CC BY 4.0, through
-Open-Meteo's geocoding. The free tier is for non-commercial use; a change of terms
+Open-Meteo's geocoding. The Köppen-Geiger classes are from Beck et al. (2023), *Scientific
+Data* 10, 724, [doi:10.1038/s41597-023-02549-6](https://doi.org/10.1038/s41597-023-02549-6),
+CC BY 4.0 (the 1991-2020 map at 1 km, read at each city). The free tier is for non-commercial use; a change of terms
 or of the quota stops ingestion, loudly. The pages that show the data must carry
 these credits.
 
