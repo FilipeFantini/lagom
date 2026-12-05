@@ -11,8 +11,9 @@ One image, `lagom-orchestration`, runs both the code server and every run Pod.
 | `lagom_orchestration/dashboards.py` | The `dashboards` job's step (render, check, watermark, upload to R2) and the sensor that starts it after each `usgs` run ([ADR-0044](../../docs/adr/0044-per-job-credentials-and-the-dashboards-publishing-path.md)) |
 | `lagom_orchestration/dbt_docs.py` | The `dashboards` job's second step: dbt's documentation as one checked page, published as `docs/index.html` ([ADR-0056](../../docs/adr/0056-the-data-console.md)) |
 | `lagom_orchestration/metadata_contract.py` | CI's check that every gold model and every board declares what the documentation needs; it runs in CI, not in a job |
-| `lagom_orchestration/endurance/` | The endurance rule engine ([ADR-0058](../../docs/adr/0058-the-endurance-rule-set.md)): pure functions over arrays, with no Dagster and no lake. `indices.py` (WBGT by `thermofeel`, the sun's angle, wind chill), `aqi.py` (the US AQI from concentrations) and `rules.py` (loads and checks the warehouse's `endurance_rules` seed, judges hours by model A or B). **No job calls it yet**; its tests run in CI |
-| `lagom_orchestration/lake.py` | Attaching the environment's DuckLake (read-only on request), its daily maintenance (with the Open-Meteo forecast retention), and the grants of the catalog's read-only role |
+| `lagom_orchestration/endurance/` | The endurance rule engine ([ADR-0058](../../docs/adr/0058-the-endurance-rule-set.md)): pure functions over arrays, with no Dagster and no lake. `indices.py` (WBGT by `thermofeel`, the sun's angle, wind chill), `aqi.py` (the US AQI from concentrations) and `rules.py` (loads and checks the warehouse's `endurance_rules` seed, judges hours by model A or B). The `open_meteo_live` job's last step calls it through `verdicts.py` |
+| `lagom_orchestration/verdicts.py` | The step that stores the verdicts ([ADR-0058](../../docs/adr/0058-the-endurance-rule-set.md), decision 9): reads each city's newest issue from gold, with the 12 hours of air quality before it from silver, judges models A and B, and writes `endurance.verdict_hourly` and `endurance.verdict_kept` in one DuckLake transaction |
+| `lagom_orchestration/lake.py` | Attaching the environment's DuckLake (read-only on request), its daily maintenance (with the retention of the Open-Meteo forecasts and of the hourly verdicts), and the grants of the catalog's read-only role |
 | `Dockerfile` | Built from the repository root: it bundles `data/sources/*/ingestion`, `data/sources/*/assets` (and the Open-Meteo city list), `data/warehouse` (with its seeds) and the dashboards' boards (`data/dashboards`), and installs dbt Charts |
 | `tests/` | The code location loads, and its graph, schedules and alarm sensors are the intended ones; the endurance engine's indices, AQI and rules |
 
@@ -27,7 +28,15 @@ One image, `lagom-orchestration`, runs both the code server and every run Pod.
   cities (staging 5, prod 203); then `dbt build` of the cities' and the forecast's models
   (`+fct_forecast_hourly +dim_endurance_city`). Every key is reported on every run, air
   quality with `rows_loaded` 0 outside its hours, because Dagster skips the models after
-  an asset that reports nothing.
+  an asset that reports nothing. The last step is the asset `endurance/verdicts`, which
+  depends on the forecast, the cities and the air quality, so it runs after the dbt step: it
+  judges each city's new issue with the endurance rule engine (models A and B, running and
+  cycling) and stores the verdicts in the lake, in the schema `endurance`: `verdict_hourly`,
+  one row for each issue, hour, model and sport, and `verdict_kept`, the permanent `final` and
+  `day_before` verdict of each hour. It writes in one transaction, so a rerun of the same
+  issue changes nothing, fails if the forecast is empty, and logs the verdicts by model and
+  level, `wbgt_not_converged` and the run's memory peak. It limits its DuckDB to 256MB, as dbt's
+  `lake` target does ([data](../../docs/data.md#endurance-verdicts)).
 - `open_meteo_history`, daily at 03:40 UTC: the asset `open_meteo_history_bronze` loads
   past days of previous runs, air quality and ERA5, in that order (ERA5 last), within
   3,000 weighted calls (`--max-weighted-calls`); then `dbt build` of the history models
@@ -41,7 +50,9 @@ One image, `lagom-orchestration`, runs both the code server and every run Pod.
   ([source](../sources/open_meteo/README.md#history-the-backfill-and-the-weekly-runs)). The
   air quality it loads belongs to the live asset's key: Dagster allows one producer a key.
 - `lake_maintenance`, daily at 04:15 UTC: first delete the Open-Meteo forecast issues older
-  than the environment's retention (7 days in staging, 30 in prod; it logs the count);
+  than the environment's retention (7 days in staging, 30 in prod; it logs the count), and the
+  `endurance.verdict_hourly` rows of those issues by the same cut-off (it logs that count too;
+  `verdict_kept` is never touched, and a table not made yet is not an error);
   then merge small files, expire snapshots
   older than 7 days, and delete the files nothing references (DuckDB held to
   `LAGOM_DUCKDB_MEMORY_LIMIT`, spilling to `/tmp/duckdb`, as in dbt's builds; the step logs the

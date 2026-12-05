@@ -189,6 +189,15 @@ hour's final verdict.** See decision 9.
    with what was observed, and it is bounded: one row for each city and hour,
    twice.
 
+   *How the kept verdicts are written.* Issues only grow, so each run of the live job stores
+   its issue and replaces, in `endurance.verdict_kept`, the `final` verdict of every hour at
+   or after the issue and the `day_before` verdict of every hour at or after the issue plus 24
+   hours. An hour before the issue is not in it, so it keeps the last issue at or before it,
+   and no job has to close an hour once it has passed. An issue never replaces a kept row of a
+   newer one, so storing an old issue late cannot move an hour back. The verdicts of every
+   issue are in `endurance.verdict_hourly`, which `lake_maintenance` trims to the forecasts'
+   retention; it never touches `verdict_kept`.
+
 ## Consequences
 
 **Positive.** Every limit can be opened at its source, and every verdict names

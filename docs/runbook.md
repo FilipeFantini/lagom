@@ -1038,7 +1038,23 @@ loaded the same rows. A different `--since` than the one the history started wit
 it compacts, and logs `deleted N Open-Meteo forecast rows issued more than 7 days ago`. The
 files release when the snapshots that still see the rows expire, 7 days later, so R2 shrinks
 a week after the rows go. A second run deletes nothing. `no Open-Meteo forecast table yet`
-is the log before the first live run, and is not an error.
+is the log before the first live run, and is not an error. The same step deletes the hourly
+endurance verdicts of those issues from `endurance.verdict_hourly` and logs `deleted N endurance
+verdict rows issued more than 7 days ago (the kept verdicts stay)`: `verdict_kept` is
+permanent and the step never touches it. `no endurance verdict table yet` is the log before
+the first live run that stores verdicts, and is not an error.
+
+**The verdicts of a live run.** The last step of `open_meteo_live`, `endurance/verdicts`, logs
+`judged N hours of M cities, K verdicts stored`, the verdicts by model and level, `wbgt_not_converged:
+N hours` and the run's memory peak. It fails, and the alarm calls, if `fct_forecast_hourly` is
+empty or a city has no heat region: the dbt step before it has then failed or the city seed is
+incomplete, and the tables hold the last good issue. A failed step writes nothing (one
+transaction); running the job again stores the issue, and a second run of the same issue changes
+no row but `computed_at`. Nothing else is needed after a deploy: the step creates the schema
+`endurance` and its two tables on its first run. The read-only role needs no step
+for them: its default privileges on the catalog's schema cover what DuckLake creates
+([the catalog's read-only role](#the-catalogs-read-only-role)); the first read of the new tables
+from a read-only session is not tested yet.
 
 **Check after a deploy.** In the first live run: the weighted calls it logs against the
 formula in the source README (about 345 for 203 cities, 8.5 for 5); each job's duration and

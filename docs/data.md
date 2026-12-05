@@ -13,6 +13,9 @@ flowchart LR
     bronze --> dbt["dbt on DuckDB"]
     dbt --> silver["Silver · latest revision per event, or bronze typed as views"]
     silver --> gold["Gold · earthquakes and daily counts; city conditions and forecasts"]
+    gold --> verdicts["Endurance verdicts · the rule engine on each forecast issue"]
+    silver --> verdicts
+    verdicts --> lakeTables["DuckLake tables, schema endurance"]
     gold --> charts["dbt Charts"]
     charts --> pages["Static pages in R2"]
 ```
@@ -78,6 +81,41 @@ a seed of the warehouse ([ADR-0058](adr/0058-the-endurance-rule-set.md)). The
 [warehouse documentation](../data/warehouse/README.md#the-open-meteo-models) explains the
 views, the null policy and the hard limits that fail a build.
 
+### Endurance verdicts
+
+The last step of an `open_meteo_live` run, the Dagster asset `endurance/verdicts`, runs after
+the dbt step and applies the endurance rule engine
+([ADR-0058](adr/0058-the-endurance-rule-set.md)) to each city's newest forecast issue, the rows
+of `fct_forecast_hourly`. It judges every hour for models A and B and for running and cycling,
+and writes the result to two DuckLake tables in the schema `endurance`. They are written by
+Python, not dbt, so they are not gold models and no board reads them yet.
+
+- `verdict_hourly`: one row for each city, issue, hour, model and sport, 4 verdicts for each
+  city and hour. The columns are the key (`city_id`, `issued_at`, `valid_at`, `model`,
+  `sport`), the `level` (`favourable`, `caution`, `unfavourable`, or null when not judged), the
+  `deciding_rules` and `unjudged_rules` that explain it, the `rule_version`, one double column
+  for each variable of the rule seed (WBGT, US AQI, wind chill, rain, UV, wind and gusts, null
+  where the model's rules do not use it or an input is missing) and `computed_at`.
+- `verdict_kept`: the same columns and a `horizon`, one row for each city, hour, model, sport and
+  horizon. It is permanent, and holds each hour's `final` verdict (from the newest issue at or
+  before the hour) and `day_before` verdict (from the newest issue at or before 24 hours
+  earlier): what phase 3 and the pages compare with what was observed.
+
+Both come from one transaction, so a rerun of the same issue gives the same rows. The air quality's
+windows read the 12 hours before the issue, which the step takes from silver, judges and does not
+store. A run fails if `fct_forecast_hourly` is empty, or a city has no heat region, instead of
+storing nothing. The step logs the verdicts by model and level, the hours whose WBGT did not
+converge, and the run's memory peak.
+
+**Retention.** `lake_maintenance` deletes the `verdict_hourly` rows of the issues older than the
+forecasts' retention (7 days in staging, 30 in prod), by the same cut-off, and never touches
+`verdict_kept`. At 203 cities one issue is 203 cities by 168 hours by 4 verdicts, 136,416 rows,
+and a run makes 12 a day. On a Mac, against a synthetic lake on disk at that size
+(2026-12-05), the step took 2.3 seconds and about 260 MiB of resident memory over the
+process's imports; the Pod's peak and the tables' growth in R2 are not measured yet. The
+first runs in staging and prod give them (`memory peak` in the run's log, the lake's size in
+Cloudflare).
+
 Gold holds earthquakes that have a magnitude. USGS now and then publishes
 one without; it stays in silver, and a warning test counts it on every build
 (see [what the models decide](../data/warehouse/README.md#what-the-models-decide)).
@@ -105,9 +143,9 @@ warehouse project into one image.
 | Job | Trigger (UTC) | Work |
 |---|---|---|
 | `usgs` | At 06:00 and 18:00 | Ingest USGS revisions, then build and test silver and gold |
-| `open_meteo_live` | Every two hours at :20 (`20 */2 * * *`) | Load the newest weather forecasts for the environment's cities, and air quality at 10:20 and 22:20 (and on any run while its table has no rows); then build the cities' and the forecast's models |
+| `open_meteo_live` | Every two hours at :20 (`20 */2 * * *`) | Load the newest weather forecasts for the environment's cities, and air quality at 10:20 and 22:20 (and on any run while its table has no rows); then build the cities' and the forecast's models, then judge the new forecast issue and store its [verdicts](#endurance-verdicts) |
 | `open_meteo_history` | Daily at 03:40 | Load past days within 3,000 weighted calls (a six-week backfill from 2024-02-01, then about one request a week per city); then build the history models, only if it loaded something. Stopped after an hour, not the 25 minutes of every other run |
-| `lake_maintenance` | Daily at 04:15 | Delete the Open-Meteo forecast issues past the environment's retention (7 days in staging, 30 in prod), compact small files, expire snapshots older than seven days, delete unreferenced files and refresh the catalog reader's grants |
+| `lake_maintenance` | Daily at 04:15 | Delete the Open-Meteo forecast issues and their hourly verdicts past the environment's retention (7 days in staging, 30 in prod), compact small files, expire snapshots older than seven days, delete unreferenced files and refresh the catalog reader's grants |
 | `dashboards` | After a successful `usgs` run | Render, reconcile and publish reports, then dbt's documentation |
 
 The Open-Meteo jobs take their turn in the same run slot, under a pipeline tag of their own

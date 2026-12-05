@@ -493,6 +493,33 @@ def test_each_open_meteo_job_loads_its_bronze_then_builds_the_models_it_changes(
         assert not any(k.path[0] == "dashboards" for k in job.asset_layer.executable_asset_keys)
 
 
+VERDICTS = AssetKey(["endurance", "verdicts"])
+
+
+def test_the_live_job_judges_the_issue_after_the_models_it_reads(defs) -> None:  # type: ignore[no-untyped-def]
+    """The verdicts are one step of the live run, ordered after the dbt step that builds the
+    forecast, the cities and the air quality they read, and no other job runs them."""
+    graph = defs.resolve_asset_graph()
+    assert graph.get(VERDICTS).parent_keys == {
+        AssetKey(["gold", "fct_forecast_hourly"]),
+        AssetKey(["gold", "dim_endurance_city"]),
+        AssetKey(["silver", "stg_open_meteo__air_quality"]),
+    }
+    live = _job(defs, "open_meteo_live")
+    assert VERDICTS in live.asset_layer.executable_asset_keys
+    # The step's inputs come from the dbt step's outputs: Dagster runs it after the step.
+    steps = live.graph.dependency_structure
+    node = next(n for n in live.graph.nodes if n.name == "endurance__verdicts")
+    upstream = {
+        d.node.name
+        for dep in steps.input_to_upstream_outputs_for_node(node.name).values()
+        for d in dep
+    }
+    assert upstream == {"warehouse"}
+    for name in ("usgs", "open_meteo_history", "dashboards"):
+        assert VERDICTS not in _job(defs, name).asset_layer.executable_asset_keys
+
+
 def test_the_usgs_job_never_builds_the_open_meteo_models(defs) -> None:  # type: ignore[no-untyped-def]
     usgs = _job(defs, "usgs")
     assert _models(usgs) == {"stg_usgs__events", "fct_earthquakes", "agg_earthquakes_daily_region"}
@@ -561,7 +588,7 @@ def test_the_maintenance_op_needs_the_environment_and_fails_before_touching_the_
 
 
 def test_the_maintenance_op_passes_the_environments_retention_and_the_clock(  # type: ignore[no-untyped-def]
-    defs, monkeypatch
+    defs, monkeypatch, capsys
 ) -> None:
     from datetime import UTC, datetime
     from unittest.mock import MagicMock
@@ -569,12 +596,13 @@ def test_the_maintenance_op_passes_the_environments_retention_and_the_clock(  # 
     from dagster import build_op_context
 
     import lagom_orchestration.definitions as definitions
+    from lagom_orchestration.lake import Deleted
 
     seen = {}
 
     def retain(connection, retention_days, now):  # type: ignore[no-untyped-def]
         seen.update(connection=connection, retention_days=retention_days, now=now)
-        return 12
+        return Deleted(forecasts=12, verdicts=5)
 
     connection = MagicMock()
     monkeypatch.setenv("LAGOM_ENVIRONMENT", "prod")
@@ -586,6 +614,9 @@ def test_the_maintenance_op_passes_the_environments_retention_and_the_clock(  # 
     assert seen["connection"] is connection and seen["retention_days"] == 30
     assert abs((datetime.now(UTC) - seen["now"]).total_seconds()) < 60
     connection.close.assert_called_once()
+    log = capsys.readouterr().err
+    assert "deleted 12 Open-Meteo forecast rows issued more than 30 days ago" in log
+    assert "deleted 5 endurance verdict rows issued more than 30 days ago" in log
 
 
 @pytest.mark.parametrize(
