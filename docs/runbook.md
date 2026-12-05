@@ -619,7 +619,11 @@ through [staging then prod](#deploy). Check:
 3. Read the run's logged memory peak, which includes subprocesses and short
    spikes that `kubectl top` can miss. Compare it with the
    [job limit](platform.md#resource-budget). Investigate within 100 MiB
-   of the limit before changing resource requests.
+   of the limit before changing resource requests. That peak counts the page
+   cache: the `resident memory peak` line after it gives the processes' own
+   peaks and how often the container reached its limit (`max`) or had a
+   process killed (`oom_kill`). A peak at the limit with resident peaks well
+   below it and no kill is reclaimed cache, not a shortage.
 4. In an approved failure drill with a UI, launch `dashboards` with a copy of
    its job tag and set `PGPASSWORD` to `wrong-password-for-test`. Confirm
    validation fails, logs and the alert omit the test and real passwords,
@@ -629,7 +633,7 @@ The `dashboards` run also publishes dbt's documentation
 ([ADR-0056](adr/0056-the-data-console.md)), after the reports. In
 the same run, check:
 
-5. The log says `published docs/index.html` and holds two `memory peak` lines,
+5. The log says `published docs/index.html` and holds two `memory peak of the run's container` lines,
    one after the reports and one after the documentation. The second is the run's
    peak so far; the documentation's own cost is read from the two, and compared
    with the job limit as in step 3.
