@@ -224,7 +224,12 @@ a `usgs` or Open-Meteo run, and after the lake maintenance's compaction. That co
 OOM-killed on 2026-12-04 and 12-05 in prod, once the history had grown: its DuckDB had no
 memory limit and took 80 % of the run's 1 GiB beside the Dagster process. It now has dbt's
 limit (256MB) and spill directory. The run's last such line is its whole peak; a
-history run that made no request skips dbt and ends at its load. The peak is a
+history run that made no request skips dbt and ends at its load. A second line splits that
+peak: the run process's own resident peak, the largest finished subprocess's (dbt and its
+DuckDB, after the dbt step), and how often the container reached its limit and had a process
+OOM-killed (`memory.events`). The container's peak counts the page cache, which the kernel
+takes back before it kills anything, so a peak at the limit with no kill is not by itself a
+shortage: the resident peaks say how close the processes came. The peak is a
 running maximum, so a step
 that stays below the earlier one leaves it unchanged. In staging's first run
 with dbt's documentation (2026-11-20, against real data), the peak was 736 MiB
