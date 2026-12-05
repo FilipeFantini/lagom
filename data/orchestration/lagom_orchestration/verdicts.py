@@ -59,10 +59,7 @@ from lagom_orchestration.lake import (
 )
 from lagom_orchestration.memory import log_memory_peak
 
-# DuckDB's share of the run's Pod (1 GiB, with Dagster and the interpreter): the same as dbt's
-# `lake` target (data/warehouse/profiles.yml), and its spill directory, which is writable there.
-DUCKDB_MEMORY_LIMIT = "256MB"
-DUCKDB_TEMP_DIRECTORY = "/tmp/duckdb"
+# DuckDB's memory limit and spill directory come from `attach_lake`, as for the maintenance.
 # One thread: each DuckDB thread holds buffers of its own, and the step lasts a few seconds
 # either way (2.3 s at prod's size, with one thread or ten; 45 MiB less resident with one).
 DUCKDB_THREADS = 1
@@ -422,8 +419,6 @@ def store_issue_verdicts(context: AssetExecutionContext) -> None:
     """
     connection = attach_lake()
     try:
-        connection.execute(f"SET memory_limit = '{DUCKDB_MEMORY_LIMIT}'")
-        connection.execute(f"SET temp_directory = '{DUCKDB_TEMP_DIRECTORY}'")
         connection.execute(f"SET threads = {DUCKDB_THREADS}")
         written = compute_and_store(connection, load_rules(), datetime.now(UTC))
     finally:
