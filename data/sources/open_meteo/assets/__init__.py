@@ -25,15 +25,24 @@ loaded from its file under a name of its own, as the USGS assets do.
 import importlib.util
 import sys
 from collections.abc import Callable, Iterator, Sequence
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-from dagster import AssetExecutionContext, AssetKey, AssetSpec, MaterializeResult, multi_asset
+from dagster import (
+    AssetExecutionContext,
+    AssetKey,
+    AssetSpec,
+    MaterializeResult,
+    MetadataValue,
+    multi_asset,
+)
 from lagom_orchestration.environment import open_meteo_policy
-from lagom_orchestration.lake import attach_lake, table_has_rows
+from lagom_orchestration.lake import _execute, _identifier, attach_lake, table_has_rows
 from lagom_orchestration.memory import log_memory_peak
+from lagom_orchestration.observability import STAGE_TAG
 
 PIPELINE_PATH = Path(__file__).resolve().parents[1] / "ingestion" / "pipeline.py"
 
@@ -102,12 +111,37 @@ def _key(table: str) -> AssetKey:
     return AssetKey(["open_meteo", table])
 
 
-def _metadata(report: Any, table: str) -> dict[str, Any]:
-    return {
-        "rows_loaded": report.rows.get(f"open_meteo_{table}", 0),
+def _metadata(report: Any, table: str, watermarks: dict[str, MetadataValue]) -> dict[str, Any]:
+    rows = report.rows.get(f"open_meteo_{table}", 0)
+    metadata = {
+        "rows": rows,
+        "rows_loaded": rows,
         "requests": report.requests,
         "weighted_calls": round(report.weighted_calls, 1),
     }
+    if table in watermarks:
+        metadata["watermark"] = watermarks[table]
+    return metadata
+
+
+def _watermarks(report: Any, columns: dict[str, str]) -> dict[str, MetadataValue]:
+    loaded = {
+        table: column for table, column in columns.items() if report.rows.get(f"open_meteo_{table}")
+    }
+    if not loaded:
+        return {}
+    settings = pipeline.load_config(pipeline.CONFIG_PATH)
+    watermarks: dict[str, MetadataValue] = {}
+    with closing(attach_lake(read_only=True)) as connection:
+        for table, column in loaded.items():
+            name = settings.endpoints[table].table
+            relation = f"lake.{_identifier(settings.dataset_name)}.{_identifier(name)}"
+            result = _execute(
+                connection, f"SELECT epoch(max({_identifier(column)})) FROM {relation}"
+            ).fetchone()
+            if result is not None and result[0] is not None:
+                watermarks[table] = MetadataValue.timestamp(result[0])
+    return watermarks
 
 
 @multi_asset(
@@ -117,18 +151,21 @@ def _metadata(report: Any, table: str) -> dict[str, Any]:
             _key("cities"),
             group_name=LIVE_GROUP,
             kinds=KINDS,
+            tags={STAGE_TAG: "ingest"},
             description="The city list of the environment, replaced on every run (bronze).",
         ),
         AssetSpec(
             _key("forecast"),
             group_name=LIVE_GROUP,
             kinds=KINDS,
+            tags={STAGE_TAG: "ingest"},
             description="The weather forecast as issued, hourly for 7 days (bronze).",
         ),
         AssetSpec(
             _key("air_quality"),
             group_name=LIVE_GROUP,
             kinds=KINDS,
+            tags={STAGE_TAG: "ingest"},
             description="The newest air-quality forecast, hourly for 5 days (bronze).",
         ),
     ],
@@ -148,14 +185,19 @@ def open_meteo_live_bronze(context: AssetExecutionContext) -> Iterator[Materiali
         f"loaded {sum(report.rows.values())} rows for {', '.join(resources)} "
         f"({report.requests} requests, {report.weighted_calls:.1f} weighted calls)"
     )
+    watermarks = _watermarks(report, {"forecast": "issued_at", "air_quality": "fetched_at"})
     log_memory_peak(context)
-    yield MaterializeResult(asset_key=_key("cities"), metadata=_metadata(report, "cities"))
-    yield MaterializeResult(asset_key=_key("forecast"), metadata=_metadata(report, "forecast"))
+    yield MaterializeResult(
+        asset_key=_key("cities"), metadata=_metadata(report, "cities", watermarks)
+    )
+    yield MaterializeResult(
+        asset_key=_key("forecast"), metadata=_metadata(report, "forecast", watermarks)
+    )
     # Reported on every run, `rows_loaded` 0 outside the two air-quality hours: Dagster skips
     # the models after an asset that reports nothing, and the forecast's gold must be rebuilt
     # after every run. The table is as current as the 12-hour model behind it.
     yield MaterializeResult(
-        asset_key=_key("air_quality"), metadata=_metadata(report, "air_quality")
+        asset_key=_key("air_quality"), metadata=_metadata(report, "air_quality", watermarks)
     )
 
 
@@ -166,6 +208,7 @@ def open_meteo_live_bronze(context: AssetExecutionContext) -> Iterator[Materiali
             _key("previous_runs"),
             group_name=LIVE_GROUP,
             kinds=KINDS,
+            tags={STAGE_TAG: "ingest"},
             skippable=True,
             description="What the weather model said, by lead time, hour by hour (bronze).",
         ),
@@ -173,6 +216,7 @@ def open_meteo_live_bronze(context: AssetExecutionContext) -> Iterator[Materiali
             _key("era5"),
             group_name=LIVE_GROUP,
             kinds=KINDS,
+            tags={STAGE_TAG: "ingest"},
             skippable=True,
             description="The ERA5 reanalysis, an independent reference (bronze).",
         ),
@@ -203,6 +247,7 @@ def open_meteo_history_bronze(context: AssetExecutionContext) -> Iterator[Materi
         f"{report.remaining_weighted_calls:.1f} weighted calls; "
         f"waiting for more days: {report.waiting_pairs} (resource, city) pairs"
     )
+    watermarks = _watermarks(report, {"previous_runs": "valid_at", "era5": "valid_at"})
     log_memory_peak(context)
     metadata = {
         "remaining_requests": report.remaining_requests,
@@ -219,5 +264,5 @@ def open_meteo_history_bronze(context: AssetExecutionContext) -> Iterator[Materi
         return
     for table in ("previous_runs", "era5"):
         yield MaterializeResult(
-            asset_key=_key(table), metadata={**_metadata(report, table), **metadata}
+            asset_key=_key(table), metadata={**_metadata(report, table, watermarks), **metadata}
         )

@@ -37,7 +37,7 @@ lagom:
     # endpoint's host, so the scheme is cut off.
     # data/dashboards/profiles.yml is a copy of this target plus one `scope`
     # line; a test there fails if the two drift, so change both together.
-    lake:
+    lake: &lake
       type: duckdb
       path: ":memory:"
       extensions: [ducklake, httpfs, postgres]
@@ -49,7 +49,8 @@ lagom:
           region: auto
           url_style: path
       attach:
-        - path: "{{ env_var('LAGOM_LAKE_CATALOG') }}"
+        - &lake_attachment
+          path: "{{ env_var('LAGOM_LAKE_CATALOG') }}"
           alias: lake
           options:
             data_path: "{{ env_var('LAGOM_LAKE_DATA_PATH') }}"
@@ -67,3 +68,10 @@ lagom:
       config_options:
         memory_limit: "{{ env_var('LAGOM_DUCKDB_MEMORY_LIMIT', '256MB') }}"
         temp_directory: /tmp/duckdb
+
+    # Freshness reads the same relations using the existing lake reader.
+    lake_read_only:
+      <<: *lake
+      attach:
+        - <<: *lake_attachment
+          read_only: true

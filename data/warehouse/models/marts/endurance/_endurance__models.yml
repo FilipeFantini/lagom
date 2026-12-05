@@ -111,7 +111,7 @@ models:
       an hour is rebuilt when a load rewrote either of its inputs.
     config:
       contract: {enforced: true}
-      meta: {owner: FilipeFantini}
+      meta: {owner: FilipeFantini, watermark_column: valid_at}
     data_tests:
       - unique_combination:
           arguments:
@@ -270,7 +270,7 @@ models:
       air quality, and pollen is null outside Europe: both expected.
     config:
       contract: {enforced: true}
-      meta: {owner: FilipeFantini}
+      meta: {owner: FilipeFantini, watermark_column: issued_at}
     data_tests:
       - unique_combination:
           arguments:
@@ -491,7 +491,7 @@ models:
       `endurance/verdicts` asset stores.
     config:
       contract: {enforced: true}
-      meta: {owner: FilipeFantini}
+      meta: {owner: FilipeFantini, watermark_column: issued_at}
     data_tests:
       - unique_combination:
           arguments:
@@ -578,7 +578,7 @@ models:
       `fct_endurance_verdict_hourly` by gaps and islands, with no clock.
     config:
       contract: {enforced: true}
-      meta: {owner: FilipeFantini}
+      meta: {owner: FilipeFantini, watermark_column: issued_at}
     data_tests:
       - unique_combination:
           arguments:

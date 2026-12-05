@@ -1,3 +1,5 @@
+{{ config(meta={'dagster': {'ref': {'name': 'fct_conditions_hourly'}}}) }}
+
 -- The conditions table has one row for each city and hour that Previous Runs has
 -- a day-0 value for, and no other. The count of distinct (city, hour) is
 -- written out here again from silver, not read from gold: if the join to air

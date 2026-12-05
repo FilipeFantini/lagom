@@ -1,3 +1,5 @@
+{{ config(meta={'dagster': {'ref': {'name': 'fct_earthquakes'}}}) }}
+
 -- The fact table is silver filtered to earthquakes that have a magnitude and
 -- nothing else, so the counts must match. The two filters are written out here
 -- again, the same as in fct_earthquakes: if gold dropped or added any other

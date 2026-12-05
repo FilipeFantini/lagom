@@ -640,6 +640,9 @@ def test_the_asset_logs_the_rows_by_model_and_level_and_the_unconverged_hours(  
 
     store_issue_verdicts(context)
 
+    (metadata,) = context.add_output_metadata.call_args.args
+    assert metadata["rows"] == 2 * HOURS * 4
+    assert metadata["watermark"].value == ISSUE.timestamp()
     lines = [call.args[0] for call in context.log.info.call_args_list]
     assert any(line.startswith(f"judged {2 * HOURS} hours of 2 cities") for line in lines)
     assert f"model A, caution: {2 * HOURS * 2} verdicts" in lines

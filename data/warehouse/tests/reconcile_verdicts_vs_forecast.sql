@@ -1,3 +1,5 @@
+{{ config(meta={'dagster': {'ref': {'name': 'fct_endurance_verdict_hourly'}}}) }}
+
 -- The verdicts of a city are of the forecast issue gold serves, and there are four for each
 -- of its hours: two models (A and B) by two sports (running and cycling). Returns a row, and
 -- so fails, for each city whose issue differs between the two tables or that is in one table

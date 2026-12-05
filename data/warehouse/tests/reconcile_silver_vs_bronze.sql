@@ -1,3 +1,5 @@
+{{ config(meta={'dagster': {'ref': {'name': 'stg_usgs__events'}}}) }}
+
 -- Silver keeps exactly one row per event, so its row count must equal the
 -- number of distinct ids in bronze. Returns a row, and so fails, if not.
 -- Bronze is read live: a load that lands between the silver build and this

@@ -165,6 +165,7 @@ warehouse project into one image.
 | `open_meteo_history` | Daily at 03:40 | Load past days within 3,000 weighted calls (a six-week backfill from 2024-02-01, then about one request a week per city); then build the history models, only if it loaded something. Stopped after an hour, not the 25 minutes of every other run |
 | `lake_maintenance` | Daily at 04:15 | Delete the Open-Meteo forecast issues and their hourly verdicts past the environment's retention (7 days in staging, 30 in prod), compact small files, expire snapshots older than seven days, delete unreferenced files and refresh the catalog reader's grants |
 | `dashboards` | After a successful `usgs` run | Render, reconcile and publish reports, then dbt's documentation |
+| `source_freshness` | Hourly at :50 | Read the lake and check every dbt source with a freshness threshold, including the verdicts |
 
 The Open-Meteo jobs take their turn in the same run slot, under a pipeline tag of their own
 (`open_meteo`, one at a time, since both save the same dlt state), and use the same
@@ -183,6 +184,37 @@ Healthchecks.io check. The writer jobs still use the catalog owner's
 connection string and a shared write token for the environment's lake. See
 [ADR-0044](adr/0044-per-job-credentials-and-the-dashboards-publishing-path.md)
 for the per-job credential design and the remaining boundaries.
+
+### Observability contract
+
+Each declared job has a `lagom/project` tag: `usgs` for the earthquake
+pipeline and boards, `endurance` for the weather and verdict pipeline, and
+`platform` for shared maintenance and freshness. Each asset has a
+`lagom/stage` tag: `ingest`, `transform`, `verdict`, `publish`, or
+`maintenance`. dbt data tests appear as checks on their assets in Dagster,
+the `test` stage. The freshness and maintenance steps also declare their
+stage on the ops (Dagster's executable steps).
+
+| Materialization | `rows` | `watermark` (newest timestamp, UTC) |
+|---|---|---|
+| USGS bronze | Rows normalized for the load | Earthquake event time, when the run loaded rows |
+| Open-Meteo bronze | Rows normalized per table, including zero on a skipped fetch | Forecast issue time, air-quality fetch time, or previous-runs and ERA5 valid time, when the run loaded rows for the table |
+| Gold tables | Exact table count after the dbt step | Earthquake event time, conditions valid time, or forecast and verdict issue time, declared per model |
+| Endurance verdicts | Hourly verdict rows written for the selected issues | Latest issue used in the write |
+
+Cities and rule dimensions have no event timestamp. Silver, seeds, and
+publication report their step and materialization events without row
+measurements. The measurements for successful dbt steps are read after dbt
+releases the catalog; a failed invocation still reports the models and
+checks it completed. Normalized rows are a load count, while gold counts
+cover the whole resulting table after an incremental build.
+
+The hourly freshness run shares the existing run slot and uses the
+read-only lake login and token. It checks the source definitions without
+waiting for a successful ingest. The thresholds follow the jobs' cadence
+and data availability ([warehouse tests](../data/warehouse/README.md#tests)).
+dbt warnings keep the run green; an error or missing result fails it through
+the [pipeline heartbeat](runbook.md#pipeline-heartbeat).
 
 ## Dashboards and publication
 
@@ -284,6 +316,12 @@ the gold schema only. The
 [privilege test](../data/warehouse/README.md#tests) applies to that target.
 
 ### Memory of a run
+
+The `source_freshness` USGS fixture run on macOS (2026-12-05,
+`pytest -s -q data/orchestration/tests/test_freshness.py`) measured peak
+resident memory of 294 MiB for Dagster and 203 MiB for dbt (separate process
+maxima). The same run slot and limits apply. The staging run's container
+peak and scan cost against its full lake still need to be measured.
 
 Each environment budgets one Dagster run at a time. Requests and limits
 are recorded under [Resource budget](platform.md#resource-budget). The

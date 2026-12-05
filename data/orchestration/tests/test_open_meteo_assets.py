@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-from dagster import AssetKey, build_asset_context
+from dagster import AssetKey, MetadataValue, build_asset_context
 from data.sources.open_meteo import assets
 
 from lagom_orchestration.environment import ENVIRONMENT_VAR
@@ -77,6 +77,15 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
 
     monkeypatch.setattr(assets.pipeline, "run_live", live)
     monkeypatch.setattr(assets.pipeline, "run_history", history)
+    monkeypatch.setattr(
+        assets,
+        "_watermarks",
+        lambda report, columns: {
+            table: MetadataValue.timestamp(datetime(2026, 11, 28, tzinfo=UTC))
+            for table in columns
+            if report.rows.get(f"open_meteo_{table}")
+        },
+    )
     return made
 
 
@@ -113,7 +122,10 @@ def test_a_live_run_in_staging_loads_the_staging_cities_at_an_ordinary_hour(
         AssetKey(["open_meteo", "air_quality"]),
     }
     assert results[AssetKey(["open_meteo", "forecast"])]["rows_loaded"] == 840
+    assert results[AssetKey(["open_meteo", "forecast"])]["rows"] == 840
+    assert "watermark" in results[AssetKey(["open_meteo", "forecast"])]
     assert results[AssetKey(["open_meteo", "air_quality"])]["rows_loaded"] == 0
+    assert "watermark" not in results[AssetKey(["open_meteo", "air_quality"])]
 
 
 def test_a_live_run_in_prod_at_an_air_quality_hour_loads_all_cities_and_air_quality(
@@ -179,7 +191,7 @@ def test_a_history_run_that_made_no_request_reports_nothing_so_the_models_are_no
 
 
 def test_a_history_run_that_loaded_only_one_resource_still_reports_both_keys(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, calls: list[tuple[str, dict[str, Any]]]
 ) -> None:
     """ERA5 is due a few days after the others: a run with ERA5 alone must rebuild the models.
 
