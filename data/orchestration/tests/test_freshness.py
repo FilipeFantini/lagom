@@ -63,10 +63,21 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.mark.parametrize(
-    ("hours", "status"), [(12, "pass"), (14, "warn"), (26, "error"), (None, "error")]
+    ("hours", "status", "missing_verdicts"),
+    [
+        (12, "pass", False),
+        (14, "warn", False),
+        (26, "error", False),
+        (None, "error", False),
+        (12, "error", True),
+    ],
 )
 def test_freshness_thresholds_and_alarm(
-    project: Path, hours: int | None, status: str, capsys: pytest.CaptureFixture[str]
+    project: Path,
+    hours: int | None,
+    status: str,
+    missing_verdicts: bool,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     with closing(attach_lake()) as lake:
         lake.execute("CREATE SCHEMA lake.bronze")
@@ -79,6 +90,13 @@ def test_freshness_thresholds_and_alarm(
                 "INSERT INTO lake.bronze.usgs_events VALUES (?)", [int(newest.timestamp() * 1000)]
             )
             message = f"usgs.events: {status}, newest at {newest.isoformat()} ({hours:.2f} h old)"
+
+    if missing_verdicts:
+        copyfile(
+            WAREHOUSE / "models/marts/endurance/_endurance__sources.yml",
+            project / "models/_endurance__sources.yml",
+        )
+        message = "endurance.verdict_hourly: dbt returned no freshness result"
 
     dbt = DbtCliResource(project_dir=project, profiles_dir=project, target="lake_read_only")
     with DagsterInstance.ephemeral() as instance:

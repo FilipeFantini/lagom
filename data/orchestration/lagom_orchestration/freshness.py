@@ -24,15 +24,30 @@ def check_source_freshness(context: OpExecutionContext, freshness_dbt: DbtCliRes
         log_memory_peak(context)
         try:
             results = invocation.get_artifact("sources.json")["results"]
+            sources = invocation.get_artifact("manifest.json")["sources"]
         except FileNotFoundError:
             # dbt's raw errors can contain connection details. Report a safe
             # message here, including when a failed invocation produced no artifact.
-            raise Failure("dbt source freshness did not produce sources.json") from None
+            raise Failure("dbt source freshness did not produce its result and manifest") from None
 
-    if not results:
+    expected = {
+        source_id
+        for source_id, source in sources.items()
+        if any(
+            limit.get("count") is not None
+            for name, limit in (source.get("freshness") or {}).items()
+            if name in {"warn_after", "error_after"} and limit
+        )
+    }
+    if not results and not expected:
         raise Failure("dbt source freshness checked no sources")
 
-    errors = []
+    # dbt can omit a source whose query raised from sources.json.
+    reported = {result["unique_id"] for result in results}
+    errors = [
+        f"{source_id.split('.', 2)[-1]}: dbt returned no freshness result"
+        for source_id in sorted(expected - reported)
+    ]
     for result in results:
         source = result["unique_id"].split(".", 2)[-1]
         status = result["status"]
