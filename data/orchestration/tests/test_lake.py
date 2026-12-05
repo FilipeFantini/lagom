@@ -229,7 +229,7 @@ def test_attach_adds_the_read_only_option_only_when_asked(  # type: ignore[no-un
     monkeypatch, read_only: bool, option: bool
 ) -> None:
     recorder = _Recorder()
-    monkeypatch.setattr("lagom_orchestration.lake.duckdb.connect", lambda: recorder)
+    monkeypatch.setattr("lagom_orchestration.lake.duckdb.connect", lambda config: recorder)
     # No password in the string: libpq reads PGPASSWORD (ADR-0044).
     _lake_env(monkeypatch, "ducklake:postgres:host=postgres-rw dbname=lagom user=lake_reader")
     from lagom_orchestration.lake import attach_lake
@@ -445,3 +445,31 @@ def test_the_asset_asks_the_lake_it_writes_to_whether_air_quality_has_rows(  # t
     connection.execute("INSERT INTO lake.bronze.open_meteo_air_quality VALUES ('delhi')")
     connection.close()
     assert assets._air_quality_loaded() is True
+
+
+def test_attach_limits_duckdb_memory_and_spills_to_tmp(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """The maintenance connection is sized for a run Pod, like the dbt `lake` target."""
+    from lagom_orchestration.lake import attach_lake
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("LAGOM_DUCKDB_MEMORY_LIMIT", raising=False)
+    _lake_env(monkeypatch, f"ducklake:{tmp_path / 'catalog.ducklake'}")
+    monkeypatch.setenv("LAGOM_LAKE_DATA_PATH", f"{tmp_path / 'data'}/")
+    monkeypatch.setenv("LAGOM_LAKE_METADATA_SCHEMA", "main")
+    connection = attach_lake()
+    settings = dict(
+        connection.execute(
+            "SELECT name, value FROM duckdb_settings() "
+            "WHERE name IN ('memory_limit', 'temp_directory')"
+        ).fetchall()
+    )
+    connection.close()
+    assert settings["memory_limit"] == "244.1 MiB"  # 256 MB as DuckDB prints it
+    assert settings["temp_directory"] == "/tmp/duckdb"
+
+
+def test_the_memory_limit_follows_the_variable_dbt_reads(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from lagom_orchestration.lake import duckdb_config
+
+    monkeypatch.setenv("LAGOM_DUCKDB_MEMORY_LIMIT", "512MB")
+    assert duckdb_config()["memory_limit"] == "512MB"

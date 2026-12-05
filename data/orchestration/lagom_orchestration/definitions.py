@@ -258,6 +258,7 @@ def compact_lake(context: OpExecutionContext) -> None:
             f"deleted {deleted} Open-Meteo forecast rows issued more than {retention_days} days ago"
         )
     context.log.info("DuckLake merged, expired and cleaned")
+    log_memory_peak(context)
 
 
 @op

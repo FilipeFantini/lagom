@@ -37,6 +37,14 @@ FORECAST_ISSUED_COLUMN = "issued_at"
 # the owner's to give, so they live here.
 READER_ROLE = "lake_reader"
 
+# DuckDB's settings in a run Pod, the same as the dbt `lake` target's
+# (data/warehouse/profiles.yml). Without them DuckDB takes 80 % of the 1 GiB
+# the Dagster process shares, and a compaction that grew with the Open-Meteo
+# history was OOM-killed (2026-12-04 and 12-05). It spills to /tmp, the Pod's
+# writable emptyDir, instead of `.tmp` in the read-only working directory.
+DUCKDB_TEMP_DIRECTORY = "/tmp/duckdb"
+DEFAULT_DUCKDB_MEMORY_LIMIT = "256MB"
+
 
 def maintenance_statements(alias: str = "lake") -> list[str]:
     """The SQL run against an attached DuckLake, in order."""
@@ -227,6 +235,19 @@ def _literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
+def duckdb_config() -> dict[str, str | bool | int | float | list[str]]:
+    """DuckDB's memory limit and spill directory, given when the connection opens.
+
+    LAGOM_DUCKDB_MEMORY_LIMIT is the variable the dbt `lake` target reads, so one
+    setting moves both. DuckDB refuses to move its temporary directory once it is
+    used, hence the settings at connect time rather than a later SET.
+    """
+    return {
+        "memory_limit": os.environ.get("LAGOM_DUCKDB_MEMORY_LIMIT", DEFAULT_DUCKDB_MEMORY_LIMIT),
+        "temp_directory": DUCKDB_TEMP_DIRECTORY,
+    }
+
+
 def attach_lake(alias: str = "lake", *, read_only: bool = False) -> duckdb.DuckDBPyConnection:
     """An in-memory DuckDB with the environment's DuckLake attached.
 
@@ -241,7 +262,7 @@ def attach_lake(alias: str = "lake", *, read_only: bool = False) -> duckdb.DuckD
     the catalog URI when attach fails; `_execute` redacts that before the
     exception can reach a log or the alarm.
     """
-    connection = duckdb.connect()
+    connection = duckdb.connect(config=duckdb_config())
     for extension in ("ducklake", "httpfs", "postgres"):
         _execute(connection, f"INSTALL {extension}; LOAD {extension}")
     key_id = _literal(_require("LAGOM_R2_ACCESS_KEY_ID"))
