@@ -349,7 +349,7 @@ so it adds no request.
 |---|---|
 | A second server (real environment isolation, or high availability) | a real client |
 | Terraform for what is outside the cluster (server, firewall, Tailscale policy, Cloudflare DNS, R2) | the next node is created or rebuilt. Deferred by the operator: the state backend is the choice that needs its ADR; existing resources are adopted with `import` ([ADR-0022](adr/0022-platform-as-a-portfolio-of-architectures.md)) |
-| Infrastructure observability (metrics and logs) | the USGS showcase is published, and this follow-up is prioritized in the Project. Measure the candidate metrics and logs stack before adoption ([ADR-0022](adr/0022-platform-as-a-portfolio-of-architectures.md)) |
+| Infrastructure observability (metrics) | decided by the operator on 2026-12-05 ([ADR-0059](adr/0059-observability-every-stage-and-the-node.md)): VictoriaMetrics, node-exporter, kube-state-metrics and Grafana in `observability`, measured before they stay; this row leaves when [#199](https://github.com/FilipeFantini/lagom/issues/199) is built. Logs stay absent: run logs are in Dagster |
 | PgBouncer (a CloudNativePG `Pooler`) | the first external BI consumer: each Postgres connection costs 5–10 MB, and BI tools open many |
 | Short-lived credentials (a secret store or workload identity), and the writers' credentials split by layer | a real client, or a second team on the cluster ([ADR-0044](adr/0044-per-job-credentials-and-the-dashboards-publishing-path.md) built the first part) |
 | Automated secret rotation | its mechanism is chosen in an ADR; secrets are sealed by hand today ([ADR-0010](adr/0010-sealed-secrets.md)) |
