@@ -214,7 +214,9 @@ read-only lake login and token. It checks the source definitions without
 waiting for a successful ingest. The thresholds follow the jobs' cadence
 and data availability ([warehouse tests](../data/warehouse/README.md#tests)).
 dbt warnings keep the run green; an error or missing result fails it through
-the [pipeline heartbeat](runbook.md#pipeline-heartbeat).
+the [pipeline heartbeat](runbook.md#pipeline-heartbeat). The run compares
+results with the dbt manifest, so the alert names a source even when dbt
+omits it from the results file.
 
 ## Dashboards and publication
 
@@ -317,11 +319,12 @@ the gold schema only. The
 
 ### Memory of a run
 
-The `source_freshness` USGS fixture run on macOS (2026-12-05,
-`pytest -s -q data/orchestration/tests/test_freshness.py`) measured peak
-resident memory of 294 MiB for Dagster and 203 MiB for dbt (separate process
-maxima). The same run slot and limits apply. The staging run's container
-peak and scan cost against its full lake still need to be measured.
+Staging's first `source_freshness` run on 2026-12-05 at 18:50 UTC took
+28 seconds from Job start to completion and peaked at 607 MiB in its
+container (the Dagster run log recorded zero limit hits and zero OOM kills).
+Five sources passed. dbt did not report a freshness result for the verdicts
+before the first Open-Meteo live run on the new image, so this measurement
+does not yet include a successful verdict read.
 
 Each environment budgets one Dagster run at a time. Requests and limits
 are recorded under [Resource budget](platform.md#resource-budget). The
