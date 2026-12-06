@@ -121,8 +121,8 @@ dagster-user-deployments:
     - name: lagom
       image:
         repository: ghcr.io/filipefantini/lagom-orchestration
-        # Stage metadata and scheduled source freshness (ADR-0059).
-        tag: "d616d140ce58753a1717760bcafd0063f6795daf@sha256:54142effcb759f5a6d34447226ac638ab88743a720bb5e35b19c023bfeea1efe"
+        # Stage metadata and freshness alerts that name missing sources (ADR-0059).
+        tag: "bd3c8bcb2c8f02ce7841ab48e70237035e722207@sha256:f7abd41cb85c3404388880df4399fc4879ff359ace1e19d3e0656741545ffc41"
         pullPolicy: IfNotPresent
       dagsterApiGrpcArgs: ["-m", "lagom_orchestration.definitions"]
       port: 3030

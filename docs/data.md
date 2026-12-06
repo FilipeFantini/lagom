@@ -319,12 +319,10 @@ the gold schema only. The
 
 ### Memory of a run
 
-Staging's first `source_freshness` run on 2026-12-05 at 18:50 UTC took
-28 seconds from Job start to completion and peaked at 607 MiB in its
-container (the Dagster run log recorded zero limit hits and zero OOM kills).
-Five sources passed. dbt did not report a freshness result for the verdicts
-before the first Open-Meteo live run on the new image, so this measurement
-does not yet include a successful verdict read.
+Staging's `source_freshness` run on 2026-12-06 at 07:50 UTC took 26
+seconds from Job start to completion. The container peaked at 629 MiB,
+with zero memory limit hits or OOM kills in the Dagster log. All six
+configured sources passed, including the hourly Endurance verdicts.
 
 Each environment budgets one Dagster run at a time. Requests and limits
 are recorded under [Resource budget](platform.md#resource-budget). The
