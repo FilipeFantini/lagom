@@ -123,7 +123,7 @@ dagster-user-deployments:
         # Batch-only orchestration built from main at 4146e6c and pinned in
         # staging by #190 (ADR-0015, ADR-0052, ADR-0053).
         # The code location needs HEARTBEAT_URL, set below.
-        tag: "4146e6ced15bd539d4f1fb495bdf90ec5e0ce892@sha256:3816e6f41ab58e61324d5da591fcd444af60cd070f20825d226d741eda99dd48"
+        tag: "d616d140ce58753a1717760bcafd0063f6795daf@sha256:54142effcb759f5a6d34447226ac638ab88743a720bb5e35b19c023bfeea1efe"
         pullPolicy: IfNotPresent
       dagsterApiGrpcArgs: ["-m", "lagom_orchestration.definitions"]
       port: 3030
