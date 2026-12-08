@@ -335,7 +335,11 @@ dashboards step, after each Open-Meteo load, after the dbt step that ends
 a `usgs` or Open-Meteo run, and after the lake maintenance's compaction. That compaction was
 OOM-killed on 2026-12-04 and 12-05 in prod, once the history had grown: its DuckDB had no
 memory limit and took 80 % of the run's 1 GiB beside the Dagster process. It now has dbt's
-limit (256MB) and spill directory. The run's last such line is its whole peak; a
+limit (256MB) and spill directory. Within that limit it still failed
+([#206](https://github.com/FilipeFantini/lagom/issues/206)): DuckDB holds each part of a file
+it uploads to R2 in memory, and its default part was 76.5 MiB, the allocation the error named.
+The maintenance sets `s3_uploader_max_filesize` to 50GB, which gives 5 MiB parts, the
+smallest S3 and R2 accept. It names each statement in the run's log before running it. The run's last such line is its whole peak; a
 history run that made no request skips dbt and ends at its load. A second line splits that
 peak: the run process's own resident peak, the largest finished subprocess's (dbt and its
 DuckDB, after the dbt step), and how often the container reached its limit and had a process
