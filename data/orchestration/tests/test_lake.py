@@ -85,9 +85,12 @@ def test_maintenance_runs_on_a_real_ducklake(tmp_path, monkeypatch) -> None:  # 
     for value in range(3):
         connection.execute("CREATE TABLE IF NOT EXISTS lake.main.t (v INTEGER)")
         connection.execute(f"INSERT INTO lake.main.t VALUES ({value})")
-    run_maintenance(connection)
+    logged: list[str] = []
+    run_maintenance(connection, log=logged.append)
     assert connection.execute("SELECT count(*) FROM lake.main.t").fetchone() == (3,)
     connection.close()
+    # Each statement is named before it runs, so a failure's log says which one it was.
+    assert logged == [f"running: {statement}" for statement in maintenance_statements("lake")]
 
 
 def test_a_failed_attach_does_not_keep_the_catalog_password(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
@@ -490,12 +493,14 @@ def test_attach_limits_duckdb_memory_and_spills_to_tmp(tmp_path, monkeypatch) ->
     settings = dict(
         connection.execute(
             "SELECT name, value FROM duckdb_settings() "
-            "WHERE name IN ('memory_limit', 'temp_directory')"
+            "WHERE name IN ('memory_limit', 'temp_directory', 's3_uploader_max_filesize')"
         ).fetchall()
     )
     connection.close()
     assert settings["memory_limit"] == "244.1 MiB"  # 256 MB as DuckDB prints it
     assert settings["temp_directory"] == "/tmp/duckdb"
+    # 5 MiB upload parts, not the default 76.5 MiB that ran the compaction out of memory.
+    assert settings["s3_uploader_max_filesize"] == "50GB"
 
 
 def test_the_memory_limit_follows_the_variable_dbt_reads(monkeypatch) -> None:  # type: ignore[no-untyped-def]

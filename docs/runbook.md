@@ -1053,7 +1053,9 @@ is the log before the first live run, and is not an error. The same step deletes
 endurance verdicts of those issues from `endurance.verdict_hourly` and logs `deleted N endurance
 verdict rows issued more than 7 days ago (the kept verdicts stay)`: `verdict_kept` is
 permanent and the step never touches it. `no endurance verdict table yet` is the log before
-the first live run that stores verdicts, and is not an error.
+the first live run that stores verdicts, and is not an error. The compaction, expiry and
+cleanup each log `running: CALL ducklake_...` before they start, so after a failure the last
+such line names the statement that failed.
 
 **The verdicts of a live run.** A step of `open_meteo_live`, `endurance/verdicts`, between two dbt builds, logs
 `judged N hours of M cities, K verdicts stored`, the verdicts by model and level, `wbgt_not_converged:

@@ -19,6 +19,7 @@ the catalog's owner, because the owner is the one who creates the tables.
 """
 
 import os
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
@@ -55,6 +56,14 @@ READER_ROLE = "lake_reader"
 # writable emptyDir, instead of `.tmp` in the read-only working directory.
 DUCKDB_TEMP_DIRECTORY = "/tmp/duckdb"
 DEFAULT_DUCKDB_MEMORY_LIMIT = "256MB"
+
+# DuckDB uploads each Parquet file to R2 in parts, and holds a part in memory, inside the
+# limit above, until it is sent. A part is this size divided by 10,000 (the S3 limit on
+# parts per file), so the default 800GB gives 76.5 MiB parts: the compaction failed on
+# exactly that allocation in staging (2026-12-08, #206). 50GB is the smallest value DuckDB
+# accepts, and gives the 5 MiB parts that S3 and R2 require at least. A file can still
+# reach 50 GB, far beyond any file of this lake.
+S3_UPLOADER_MAX_FILESIZE = "50GB"
 
 
 def maintenance_statements(alias: str = "lake") -> list[str]:
@@ -202,8 +211,19 @@ def delete_expired_verdicts(
     return _delete_counted(connection, verdict_retention_statements(retention_days, now, alias))
 
 
-def run_maintenance(connection: duckdb.DuckDBPyConnection, alias: str = "lake") -> None:
+def run_maintenance(
+    connection: duckdb.DuckDBPyConnection,
+    alias: str = "lake",
+    log: Callable[[str], None] | None = None,
+) -> None:
+    """Run the maintenance statements in order, each named to `log` before it starts.
+
+    A failure then shows in the run's log which statement it was: the error alone does not
+    say whether the compaction, the expiry or the cleanup ran out.
+    """
     for statement in maintenance_statements(alias):
+        if log is not None:
+            log(f"running: {statement}")
         _execute(connection, statement)
 
 
@@ -219,6 +239,7 @@ def retain_and_compact(
     retention_days: int,
     now: datetime,
     alias: str = "lake",
+    log: Callable[[str], None] | None = None,
 ) -> Deleted:
     """The nightly maintenance: the retention first, then compaction, expiry, cleanup.
 
@@ -238,7 +259,7 @@ def retain_and_compact(
             else None
         ),
     )
-    run_maintenance(connection, alias)
+    run_maintenance(connection, alias, log)
     return deleted
 
 
@@ -336,6 +357,8 @@ def attach_lake(alias: str = "lake", *, read_only: bool = False) -> duckdb.DuckD
     connection = duckdb.connect(config=duckdb_config())
     for extension in ("ducklake", "httpfs", "postgres"):
         _execute(connection, f"INSTALL {extension}; LOAD {extension}")
+    # An httpfs setting: it exists only once the extension is loaded.
+    _execute(connection, f"SET s3_uploader_max_filesize = {_literal(S3_UPLOADER_MAX_FILESIZE)}")
     key_id = _literal(_require("LAGOM_R2_ACCESS_KEY_ID"))
     secret = _literal(_require("LAGOM_R2_SECRET_ACCESS_KEY"))
     endpoint = _literal(_require("LAGOM_R2_ENDPOINT").removeprefix("https://"))

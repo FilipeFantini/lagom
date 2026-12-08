@@ -767,8 +767,9 @@ def test_the_maintenance_op_passes_the_environments_retention_and_the_clock(  # 
 
     seen = {}
 
-    def retain(connection, retention_days, now):  # type: ignore[no-untyped-def]
+    def retain(connection, retention_days, now, log):  # type: ignore[no-untyped-def]
         seen.update(connection=connection, retention_days=retention_days, now=now)
+        log("running: CALL ducklake_merge_adjacent_files('lake')")
         return Deleted(forecasts=12, verdicts=5)
 
     connection = MagicMock()
@@ -784,6 +785,8 @@ def test_the_maintenance_op_passes_the_environments_retention_and_the_clock(  # 
     log = capsys.readouterr().err
     assert "deleted 12 Open-Meteo forecast rows issued more than 30 days ago" in log
     assert "deleted 5 endurance verdict rows issued more than 30 days ago" in log
+    # The statements reach the run's log, so a failure there names the one that failed.
+    assert "running: CALL ducklake_merge_adjacent_files('lake')" in log
 
 
 @pytest.mark.parametrize(

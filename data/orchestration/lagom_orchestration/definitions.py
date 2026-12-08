@@ -309,7 +309,9 @@ def compact_lake(context: OpExecutionContext) -> None:
     retention_days = open_meteo_policy().forecast_retention_days
     connection = attach_lake()
     try:
-        deleted = retain_and_compact(connection, retention_days, datetime.now(UTC))
+        deleted = retain_and_compact(
+            connection, retention_days, datetime.now(UTC), log=context.log.info
+        )
     finally:
         connection.close()
     if deleted.forecasts is None:
