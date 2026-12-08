@@ -121,8 +121,8 @@ dagster-user-deployments:
     - name: lagom
       image:
         repository: ghcr.io/filipefantini/lagom-orchestration
-        # Stage metadata and freshness alerts that name missing sources (ADR-0059).
-        tag: "bd3c8bcb2c8f02ce7841ab48e70237035e722207@sha256:f7abd41cb85c3404388880df4399fc4879ff359ace1e19d3e0656741545ffc41"
+        # The lake maintenance uploads its files in 5 MiB parts (#206).
+        tag: "fdb01268c4eabba23dce57bec4a9c390a2c79f4f@sha256:9b2063714a17af349ab32a28b3a6cb698f760ea665ebb600b189f500c425ad52"
         pullPolicy: IfNotPresent
       dagsterApiGrpcArgs: ["-m", "lagom_orchestration.definitions"]
       port: 3030
