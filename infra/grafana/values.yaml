@@ -26,7 +26,7 @@ testFramework:
 # alerting files at start only, and that ConfigMap is not the chart's, so the
 # chart's own checksum does not see it. Bump with every change there.
 podAnnotations:
-  lagom.dev/config-revision: "1"
+  lagom.dev/config-revision: "2"
 
 env:
   # No admin user is created: there is no login form to use it, every user

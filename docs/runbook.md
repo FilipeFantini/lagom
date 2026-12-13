@@ -945,10 +945,11 @@ alerts and the node's headline figures; *Node* has the history.
      --overrides='{"spec":{"containers":[{"name":"alert-drill","image":"busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec","command":["false"],"resources":{"requests":{"cpu":"10m","memory":"8Mi"},"limits":{"memory":"16Mi"}}}]}}'
    ```
 
-   Within about 3 minutes the chat receives `🔴 FIRING · warning ·
-   PodRestarting` naming `default/alert-drill/alert-drill`, with a link to the
-   *Node* panel. Then delete it; its series disappear with it, and the
-   `✅ RESOLVED` message follows within about 10 minutes:
+   Within about 3 minutes the chat receives `🔴 PodRestarting` in bold,
+   naming `default/alert-drill/alert-drill`, then `warning · since …` and an
+   *Open in Grafana* link to the *Node* panel. Then delete it; its series
+   disappear with it, and `✅ PodRestarting · resolved` follows within about
+   10 minutes:
 
    ```bash
    kubectl --context <node-name> -n default delete pod alert-drill
@@ -957,10 +958,11 @@ alerts and the node's headline figures; *Node* has the history.
    No message: read `kubectl -n observability logs deploy/grafana | grep -i telegram`.
    `401 Unauthorized` is the token, `400 chat not found` the chat ID or a bot
    that is not in the chat.
-6. **Healthchecks.io (the operator, once).** In the check's *Integrations*,
-   add Healthchecks.io's own Telegram integration to the same chat. This is
-   the dead-man's switch: it is what reports the node, or Grafana, going
-   silent, and it needs no token in the cluster.
+6. **Healthchecks.io keeps e-mail.** Its check is the dead-man's switch: it
+   reports the node, or Grafana, going silent, which nothing inside the
+   cluster can. Leave its alarms on e-mail, with no Telegram integration, so
+   that no signal reaches the operator twice
+   ([ADR-0061](adr/0061-alerts-from-grafana-to-telegram.md), amendment).
 7. **Measure (ADR-0059, decision 6).** After 24 hours, read
    `kubectl top pods -n observability` at several times, or the *Memory by
    namespace* panel, set each request from it in the component's values, and
