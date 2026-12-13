@@ -1,9 +1,12 @@
 [project]
 name = "lagom-warehouse"
 version = "0.1.0"
-description = "dbt project: silver and gold models on Postgres"
+description = "dbt project: silver and gold models on DuckLake"
 requires-python = ">=3.13,<3.14"
-dependencies = ["dbt-core>=1.10", "dbt-postgres>=1.9"]
+# The adapter and DuckDB of the image (data/orchestration/pyproject.toml), so a parse
+# here sees the dbt the cluster runs. This environment lints and parses; builds run
+# from the orchestration project, as in CI.
+dependencies = ["dbt-core==1.12.6", "dbt-duckdb==1.11.1", "duckdb>=1.5.5,<2"]
 
 [dependency-groups]
 dev = ["sqlfluff>=3"]

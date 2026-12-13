@@ -30,6 +30,69 @@ The main session owns the design. A scoped
 constraints and acceptance criteria, commits locally and hands the result
 back with evidence. The architect audits the diff and opens the pull request.
 
+## Local development
+
+There is no staging: a merged change reaches prod
+([ADR-0060](docs/adr/0060-one-environment-merge-to-prod.md)), so try it on your
+machine first, on a local DuckLake: a catalog file and a data directory, with
+no cluster, no R2 and no credential. dbt's default target, `dev`, attaches it
+from the same `LAGOM_LAKE_*` variables the cluster uses
+([`profiles.yml`](data/warehouse/profiles.yml)). The commands below run from the
+repository root, in bash or zsh, from the orchestration project's environment,
+which has dlt, dbt-duckdb and the code location, as CI's `warehouse` job does.
+
+```sh
+# The lake: a directory outside the repository. `pwd -P` gives its physical
+# path, which dlt records in the catalog (macOS's /var is /private/var).
+lake="$(cd "$(mktemp -d)" && pwd -P)"
+export LAGOM_LAKE_CATALOG="ducklake:$lake/catalog.ducklake" \
+       LAGOM_LAKE_DATA_PATH="$lake/data/" LAGOM_LAKE_METADATA_SCHEMA=main
+u() { uv run --project data/orchestration --locked "$@"; }
+dbt() { u dbt "$@" --target dev --project-dir data/warehouse --profiles-dir data/warehouse; }
+```
+
+**Build everything on the fixtures** (`data/warehouse/ci/`), in the order of an
+`open_meteo_live` run: the forecast's gold, the verdicts the rule engine stores
+from it, then every model. The verdict step attaches the lake through the code
+location, which requires the R2 variables; they are placeholders and nothing
+reads a bucket:
+
+```sh
+u python data/warehouse/ci/load_fixture.py
+dbt build --indirect-selection cautious --select "+fct_forecast_hourly +dim_endurance_city"
+LAGOM_R2_ACCESS_KEY_ID=unused LAGOM_R2_SECRET_ACCESS_KEY=unused LAGOM_R2_ENDPOINT=https://unused.invalid \
+  PYTHONPATH=data/orchestration u python data/warehouse/ci/store_verdicts.py
+dbt build
+```
+
+On 2026-12-13 the two builds ended `PASS=60` and `PASS=185 WARN=1 ERROR=0`; the
+warning is `warn_silver_earthquakes_without_magnitude`, which the fixture
+triggers on purpose.
+
+**Or load real data** into the same lake with dlt, then build what it feeds.
+The Open-Meteo source loads the five cities of the `dev` subset (about 17
+weighted calls, from your own address's quota):
+
+```sh
+export DESTINATION__DUCKLAKE__CREDENTIALS__CATALOG="duckdb:///$lake/catalog.ducklake" \
+       DESTINATION__DUCKLAKE__CREDENTIALS__STORAGE__BUCKET_URL="$lake/data" \
+       DESTINATION__DUCKLAKE__CREDENTIALS__DUCKLAKE_NAME=lagom \
+       DESTINATION__DUCKLAKE__CREDENTIALS__METADATA_SCHEMA=main \
+       RUNTIME__DLTHUB_TELEMETRY=false
+u python data/sources/usgs/ingestion/pipeline.py --destination ducklake \
+  --since 2026-12-05T00:00:00Z --until 2026-12-12T00:00:00Z
+u python data/sources/open_meteo/ingestion/pipeline.py live --destination ducklake --cities dev
+dbt build --indirect-selection cautious --select "source:usgs+" "+fct_forecast_hourly" "+dim_endurance_city"
+```
+
+On 2026-12-13 that loaded 3,904 events and the forecasts of the five cities,
+and the build ended `PASS=94 WARN=1 ERROR=0`. A window of an hour or two may
+leave out a column dlt creates only when a value appears (USGS's `felt`), and
+a unit test then fails; load a week. Delete the lake with `rm -rf "$lake"`.
+Pass `--no-partial-parse` when you switch targets in one checkout. The
+dashboards render locally from the same fixture
+([dashboards README](data/dashboards/README.md#run-it-locally)).
+
 ## What is enforced for agents
 
 The Claude Code [deny list](.claude/settings.json) blocks specific Git forms
@@ -60,18 +123,27 @@ renders and reconciles the boards against fixture gold, checks the metadata
 contract, builds dbt's documentation, and opens every page in a browser to
 check that it requests nothing from outside. It is a fixture
 check and does not publish. The [tool checks](tools/README.md) cover the
-resource budget, manifest policy, image promotion and the relative links
+resource budget, manifest policy and the relative links
 and anchors of the maintained Markdown. The whole history
-is scanned for [secrets](#secrets).
+is scanned for [secrets](#secrets). The [`images`](.github/workflows/images.yml)
+workflow builds and smoke-tests the image of a pull request that changes it, and
+scans it with Trivy: a CRITICAL vulnerability with a fixed version fails it.
+It is not a required check, because the workflow runs only when the image's
+inputs change; the same smoke test and scan run again on `main` before the
+image is published, so an image that fails them is never pushed or pinned.
+These checks are what stands between a merge and prod: merging a change to the
+image publishes it and pins it in prod, with no second pull request
+([ADR-0060](docs/adr/0060-one-environment-merge-to-prod.md)).
 
 ### Branch protection
 
 The `main` repository ruleset requires a pull request and blocks force
-push and deletion, with no bypass. Its required status names are
+push and deletion. Its one bypass actor is deploy keys (`DeployKey`, always),
+for the `deploy` job's image pin
+([ADR-0060](docs/adr/0060-one-environment-merge-to-prod.md)). Its required status names are
 `tools (lint, types, tests)`, `services (lint, types, tests)`,
 `warehouse (lint, parse)`, `secret scan`, `resource budget`,
-`promotion (prod pins only staging's digests)`, `manifest policy`,
-`guardrail approval` and `agent review`. Job renames must be coordinated
+`manifest policy`, `guardrail approval` and `agent review`. Job renames must be coordinated
 with the operator's ruleset update. The dashboard render and `doc links`
 run in CI but their names are outside this required list, so GitHub does
 not block a merge on them.
@@ -98,7 +170,9 @@ gh api repos/FilipeFantini/lagom/actions/policies
 ```
 
 Check for the required status names, the operator as required environment
-reviewer, and the policy limiting the trigger to the two workflows.
+reviewer, the policy limiting the trigger to the two workflows, the ruleset's
+one `DeployKey` bypass, and the `deploy` environment limited to `main` with its
+`DEPLOY_KEY` secret ([runbook](docs/runbook.md#retire-staging-once), step a).
 
 **Recreate the gates**, as operator, before requiring their check names:
 
@@ -151,7 +225,8 @@ reached `main`, describe the gate that now catches it or why none can.
 
 For guarded paths, add a section titled **For the operator**, in plain words.
 Say what changes, what it touches, what could go wrong and how to reverse
-it. For an image pin, cover the changes since the previous pin. Keep the
+it. For an image pinned by hand (a rollback), cover the changes between the
+two pins. Keep the
 diff scoped to the description and omit tool-generated credit trailers.
 
 ## Adding a data source

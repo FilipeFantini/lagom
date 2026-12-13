@@ -15,8 +15,9 @@ sources:
     tables:
       - name: verdict_hourly
         description: >
-          The verdicts of every forecast issue, kept for the forecasts' own retention (7 days
-          in staging, 30 in prod). The key is (city_id, issued_at, valid_at, model, sport).
+          The verdicts of every forecast issue, kept for the forecasts' own retention (30 days
+          in prod, 7 in a local dev lake). The key is (city_id, issued_at, valid_at, model,
+          sport).
         config:
           meta:
             dagster:

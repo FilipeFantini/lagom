@@ -28,7 +28,7 @@ unchecked, which the report says.
 
 What it does not check:
 - That a pinned chart version or image digest exists, or is the one that was
-  tested. promotion_check.py covers the order staging, then prod, for digests.
+  tested.
 - Third-party images pinned by a tag only (nginx:1.30.5-alpine): a tag can be
   moved. Only this repository's own images are held to a digest.
 - Images the operator or a chart creates at runtime, outside the rendered

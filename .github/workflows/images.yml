@@ -1,6 +1,9 @@
-# Builds the container images (ADR-0015). On a pull request it only builds and
-# smoke-tests, so a broken Dockerfile is caught before merge. On a push to main
-# it builds the same way and publishes to GHCR, tagged with the commit SHA.
+# Builds the container images (ADR-0015). On a pull request it only builds,
+# smoke-tests and scans, so a broken Dockerfile or a fixable critical
+# vulnerability shows before merge. On a push to main it builds the same way,
+# runs the same checks on the image, and only then publishes it to GHCR, tagged
+# with the commit SHA, and pins it in prod (ADR-0060): a merge reaches prod
+# without a second pull request, and an image that fails its checks never does.
 # Runs on GitHub's machines, so it costs nothing on the node.
 name: images
 
@@ -73,26 +76,14 @@ jobs:
           load: true
           push: false
           tags: lagom-${{ matrix.name }}:ci
-      # What this proves: the image starts, runs as the numeric UID, and
-      # starts on a read-only root filesystem with only /tmp writable, the way
-      # the cluster runs it. By default it runs the entrypoint's own `--help`,
-      # which imports the whole dependency set but opens no connection; a row
-      # with `smoke` runs that command instead. It does not prove a load or a
-      # build: that needs a database.
-      - name: Smoke test and size
+      # The smoke test and the vulnerability scan, the same checks `publish`
+      # runs before it pushes (.github/scripts/check-image.sh says what each
+      # proves).
+      - name: Smoke test, size and vulnerability scan
         env:
           IMAGE: lagom-${{ matrix.name }}:ci
           SMOKE: ${{ matrix.smoke }}
-        run: |
-          set -euo pipefail
-          test "$(docker run --rm --entrypoint id "$IMAGE" -u)" = "10001"
-          if [ -n "$SMOKE" ]; then
-            docker run --rm --read-only --tmpfs /tmp --entrypoint sh "$IMAGE" -c "$SMOKE"
-          else
-            docker run --rm --read-only --tmpfs /tmp "$IMAGE" --help
-          fi
-          size="$(docker image inspect --format '{{.Size}}' "$IMAGE")"
-          echo "$IMAGE: $((size / 1024 / 1024)) MiB" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: .github/scripts/check-image.sh
 
   # Pushes to main: the only job that can write packages, through the
   # workflow's own GITHUB_TOKEN. No other secret is used.
@@ -103,6 +94,10 @@ jobs:
     permissions:
       contents: read
       packages: write
+    # The digest, for `deploy`. A matrix job's output is the last row's: with one
+    # row, that is the image. A second image needs its own deploy wiring.
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     strategy:
       fail-fast: false
       matrix:
@@ -136,24 +131,107 @@ jobs:
         run: echo "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
       # Tagged with the full commit SHA only, never `latest`: manifests pin the
       # digest and the tag is for readers. The repository name is lowercase on
-      # purpose, as ghcr.io requires. `provenance: false` keeps the result a
-      # single image manifest, so the digest printed below is the image itself.
+      # purpose, as ghcr.io requires. Built into the runner's Docker first, not
+      # pushed, so the checks below run on the very image that is pushed.
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        id: build
         with:
           context: ${{ matrix.context }}
           # Empty for a row that names no file: then the action uses
           # <context>/Dockerfile.
           file: ${{ matrix.file }}
           platforms: linux/arm64
-          push: true
+          load: true
+          push: false
+          # A single image manifest, as before: the digest pushed below is the
+          # image itself, not an index with attestations.
           provenance: false
           tags: ghcr.io/filipefantini/lagom-${{ matrix.name }}:${{ github.sha }}
-      - name: Print the pushed digest
+      # An image that fails these is never pushed, so never pinned: the pull
+      # request's build is not a required check (the workflow is path-filtered),
+      # and this is the gate that holds on main.
+      - name: Smoke test, size and vulnerability scan
         env:
           IMAGE: ghcr.io/filipefantini/lagom-${{ matrix.name }}:${{ github.sha }}
-          DIGEST: ${{ steps.build.outputs.digest }}
+          SMOKE: ${{ matrix.smoke }}
+        run: .github/scripts/check-image.sh
+      # Push the checked image and read the digest the registry gave it.
+      - name: Push, and print the digest
+        id: build
+        env:
+          IMAGE: ghcr.io/filipefantini/lagom-${{ matrix.name }}:${{ github.sha }}
         run: |
           set -euo pipefail
-          test -n "$DIGEST"
-          printf '### %s\n\n`%s@%s`\n' "$IMAGE" "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+          docker push --quiet "$IMAGE"
+          digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE" \
+            | sed -n 's|^ghcr.io/filipefantini/lagom-[a-z0-9-]*@\(sha256:[0-9a-f]\{64\}\)$|\1|p' | head -n 1)"
+          test -n "$digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          printf '### %s\n\n`%s@%s`\n' "$IMAGE" "$IMAGE" "$digest" >> "$GITHUB_STEP_SUMMARY"
+
+  # Pushes to main, after `publish`: pin the new image in prod (ADR-0060). The
+  # only job that writes to the repository. It pushes with a deploy key that the
+  # `main` ruleset lets past its rules (bypass actor `DeployKey`; GitHub does not
+  # document GITHUB_TOKEN as one). The key is a secret of the `deploy`
+  # environment, which only jobs on `main` may use, so no pull request's workflow
+  # can read it. It changes one line, infra/dagster-prod/values.yaml's `tag:`,
+  # through tools/pin_image.py, and Argo CD rolls the code server onto it. What
+  # it pins was built from a commit that had passed every required check and the
+  # review. The pin commit goes past the required checks, which the bypass
+  # allows on purpose; CI still runs on it once it is on main.
+  #
+  # One deploy at a time, in push order. A build of an older commit that ends
+  # after a newer one is not pinned: prod only moves forward along main.
+  deploy:
+    name: deploy (pin in prod)
+    needs: publish
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment: deploy
+    permissions:
+      contents: read
+    concurrency:
+      group: deploy-prod
+      cancel-in-progress: false
+    steps:
+      # The newest main, whole history, so the pinned commit can be compared
+      # with this one. The deploy key stays configured for the push below.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          ssh-key: ${{ secrets.DEPLOY_KEY }}
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - name: Pin the image in prod
+        env:
+          SHA: ${{ github.sha }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+          VALUES: infra/dagster-prod/values.yaml
+        run: |
+          set -euo pipefail
+          pin() { uv run --project tools --locked python tools/pin_image.py "$@"; }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            current="$(pin current "$VALUES")"
+            if [ "$current" = "$SHA" ]; then
+              echo "prod already pins ${SHA}" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            if ! git merge-base --is-ancestor "$current" "$SHA"; then
+              echo "prod pins ${current}, which ${SHA} does not descend from: not pinned" \
+                | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            pin set "$VALUES" "$SHA" "$DIGEST"
+            git commit --quiet -m "chore(prod): deploy the image built from ${SHA:0:7}" -- "$VALUES"
+            # Another merge may have landed since the checkout: start again from it.
+            if git push --quiet origin HEAD:main; then
+              echo "pinned ${SHA}@${DIGEST} in prod" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            git fetch --quiet origin main
+            git reset --quiet --hard origin/main
+          done
+          echo "could not push the pin after 3 attempts" >&2
+          exit 1
+

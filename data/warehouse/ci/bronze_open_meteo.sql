@@ -28,7 +28,7 @@ create or replace table bronze.open_meteo_cities (
     timezone varchar,
     population bigint,
     koppen_class varchar,
-    in_staging boolean,
+    in_dev boolean,
     selection_note varchar
 );
 

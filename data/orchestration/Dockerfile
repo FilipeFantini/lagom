@@ -24,7 +24,12 @@ COPY data/orchestration/pyproject.toml data/orchestration/uv.lock ./
 RUN uv sync --locked --no-dev --group dashboards
 
 FROM base AS runtime
-RUN useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin lagom
+# The base image's own pip is never run here (the code runs from /opt/venv, which
+# uv built without it), and it vendors its own certifi, in which the image scan
+# found a fixable CRITICAL vulnerability (2026-12-13). What is not there cannot be
+# exploited or flagged.
+RUN python -m pip uninstall --yes --quiet pip \
+    && useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin lagom
 COPY --from=build /opt/venv /opt/venv
 # The repository layout, kept under /app: definitions.py finds the dbt project
 # and the sources by their paths relative to it.

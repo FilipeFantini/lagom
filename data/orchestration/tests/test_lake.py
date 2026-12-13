@@ -384,7 +384,7 @@ def test_a_second_run_deletes_nothing_more(local_lake) -> None:  # type: ignore[
 
 
 def test_a_longer_retention_keeps_what_a_shorter_one_deletes(local_lake) -> None:  # type: ignore[no-untyped-def]
-    """Prod keeps 30 days and staging 7: the same table, the same data, another cut-off."""
+    """Prod keeps 30 days and dev 7: the same table, the same data, another cut-off."""
     connection = attach_lake()
     _forecast_table(connection, issues=[40, 29, 8, 2])
 

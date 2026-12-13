@@ -1,35 +1,17 @@
 # Connection settings come from the environment, never from this file, so it
 # can be committed. There is no default for any of them: a missing variable
 # stops dbt with the variable named, instead of connecting somewhere unintended.
+# The variables are in data/orchestration/README.md.
 #
-#   LAGOM_PG_HOST      LAGOM_PG_PORT    LAGOM_PG_USER
-#   LAGOM_PG_PASSWORD  LAGOM_PG_DBNAME  LAGOM_PG_SSLMODE
-#
-# `dev` is the developer's database in staging's Postgres (ADR-0014), reached
-# through `kubectl port-forward`; see README.md in this directory.
+# `dev` is the default: a DuckLake on the developer's machine (ADR-0060). `lake`
+# and `lake_read_only` are what Dagster runs in prod.
 lagom:
   target: dev
   outputs:
-    dev:
-      type: postgres
-      host: "{{ env_var('LAGOM_PG_HOST') }}"
-      port: "{{ env_var('LAGOM_PG_PORT') | as_number }}"
-      user: "{{ env_var('LAGOM_PG_USER') }}"
-      password: "{{ env_var('LAGOM_PG_PASSWORD') }}"
-      dbname: "{{ env_var('LAGOM_PG_DBNAME') }}"
-      sslmode: "{{ env_var('LAGOM_PG_SSLMODE') }}"
-      # dbt requires a default schema. Every model sets its own (silver or
-      # gold), so nothing is built here; generate_schema_name refuses a model
-      # that does not set one.
-      schema: public
-      # One thread: the database is a shared 4 GB node (ADR-0011), and the
-      # models are few and small.
-      threads: 1
-
     # The SME stack (ADR-0023, ADR-0026): DuckDB in the dbt process, tables in
     # DuckLake. LAGOM_LAKE_CATALOG is the DuckLake catalog to attach
-    # ("ducklake:postgres:<libpq string>" in the cluster, a local file in a
-    # test), LAGOM_LAKE_DATA_PATH where its Parquet files rest (the R2 bucket).
+    # ("ducklake:postgres:<libpq string>" in the cluster, a local file in CI and
+    # in `dev`), LAGOM_LAKE_DATA_PATH where its Parquet files rest (the R2 bucket).
     # LAGOM_LAKE_METADATA_SCHEMA is where the catalog keeps DuckLake's tables;
     # it must match dlt's (DESTINATION__DUCKLAKE__CREDENTIALS__METADATA_SCHEMA),
     # and dlt honours it only for a SQL catalog, so a local file uses "main".
@@ -75,3 +57,18 @@ lagom:
       attach:
         - <<: *lake_attachment
           read_only: true
+
+    # Local development (ADR-0060): the `lake` target's DuckLake, attached from the
+    # same LAGOM_LAKE_* variables, with the catalog in a local file and the Parquet
+    # files in a local directory. No secret, so no R2 variable is read: nothing here
+    # can reach a bucket. No `config_options` either: they size a run Pod, not a
+    # laptop. The commands are in CONTRIBUTING.md, Local development.
+    dev:
+      type: duckdb
+      path: ":memory:"
+      extensions: [ducklake]
+      attach:
+        - *lake_attachment
+      database: lake
+      schema: main
+      threads: 1

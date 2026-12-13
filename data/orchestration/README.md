@@ -27,7 +27,7 @@ One image, `lagom-orchestration`, runs both the code server and every run Pod.
   `open_meteo_live_bronze` loads the cities and the newest weather forecasts, and the air
   quality at 10:20 and 22:20 only (CAMS updates every 12 hours) and in any run while its table
   has no row (an environment's first, so the models after it find the table), for the environment's
-  cities (staging 5, prod 203); then `dbt build` of the cities' and the forecast's models and
+  cities (203 in prod, the 5 of the `dev` subset in a local run); then `dbt build` of the cities' and the forecast's models and
   the rule set's (`+fct_forecast_hourly +dim_endurance_city +dim_endurance_rule`). Every key is
   reported on every run, air
   quality with `rows_loaded` 0 outside its hours, because Dagster skips the models after
@@ -69,7 +69,7 @@ One image, `lagom-orchestration`, runs both the code server and every run Pod.
   is a full refresh (`dbt_build_args`;
   [runbook](../../docs/runbook.md#the-open-meteo-jobs)).
 - `lake_maintenance`, daily at 04:15 UTC: first delete the Open-Meteo forecast issues older
-  than the environment's retention (7 days in staging, 30 in prod; it logs the count), and the
+  than the environment's retention (30 days in prod, 7 in a local run; it logs the count), and the
   `endurance.verdict_hourly` rows of those issues by the same cut-off (it logs that count too;
   `verdict_kept` is never touched, and a table not made yet is not an error);
   then merge small files, expire snapshots
@@ -113,7 +113,7 @@ to one run at a time (so the render waits for the pipeline, the live and history
 save the same dlt state, never overlap, and the budget does not change: the queue also
 runs one run at a time of any job), and a `dagster-k8s/config` tag with the memory of the run's Pod
 (`RUN_RESOURCES`) and the Secrets it gets (`WRITER_ENV`, below). Without it a run would inherit the code server's, which is
-about half of what a run needs. Each environment's Application declares
+about half of what a run needs. Prod's Application declares
 the same request for the budget check, and the tests fail if they differ.
 Steps run in the run's own process (`in_process_executor`); dbt is still a
 process of its own.
@@ -170,9 +170,9 @@ its own tag, and a run's Pod gets the two lists together
 | `DESTINATION__DUCKLAKE__CREDENTIALS__*` (`DUCKLAKE_NAME`, `METADATA_SCHEMA`, `STORAGE__BUCKET_URL`, `REGION_NAME`) | the environment's values | dlt's DuckLake destination: what is not secret |
 | `LAGOM_LAKE_DATA_PATH`, `LAGOM_LAKE_METADATA_SCHEMA`, `PGSSLMODE` | the environment's values | the lake's bucket and schema, for dbt and maintenance |
 | `LAGOM_DUCKDB_MEMORY_LIMIT` | a run's `dagster-k8s/config` tag, for a full refresh only | DuckDB's memory limit in dbt's builds and in the lake maintenance; 256MB when unset ([warehouse](../warehouse/README.md#the-open-meteo-models)) |
-| `LAGOM_ENVIRONMENT` | the environment's values (`staging` or `prod`) | the environment's name, which no other variable gives: the Open-Meteo asset and the maintenance step read it, and fail naming it if it is missing or unknown. The code location loads without it, so `usgs` is unaffected |
+| `LAGOM_ENVIRONMENT` | prod's values (`prod`); `dev` for a local run | the environment's name, which no other variable gives: the Open-Meteo asset and the maintenance step read it, and fail naming it if it is missing or unknown. The code location loads without it, so `usgs` is unaffected |
 | `HEARTBEAT_URL` | the environment's values, from the Secret `pipeline-heartbeat` | the check's ping URL (a secret): required by the code location, so every run Pod holds it (ADR-0033 decision 5, still true) |
-| `LAGOM_DASHBOARDS_BUCKET` | the environment's values | the bucket the pages are published to (`lagom-<env>-dashboards`) |
+| `LAGOM_DASHBOARDS_BUCKET` | the environment's values | the bucket the pages are published to (`lagom-prod-dashboards`) |
 | `PG_URI` | each job's tag (`WRITER_ENV`), from `postgres-app` | the catalog owner's connection string |
 | `LAGOM_R2_ACCESS_KEY_ID`, `LAGOM_R2_SECRET_ACCESS_KEY`, `LAGOM_R2_ENDPOINT` | each job's tag, from `r2-lake` | the environment's R2 write token |
 | `DESTINATION__DUCKLAKE__CREDENTIALS__CATALOG` and `…__STORAGE__CREDENTIALS__*`, `LAGOM_LAKE_CATALOG` | each job's tag | composed from the Secrets above with `$(NAME)`, so they sit below them in the tag |
@@ -204,7 +204,8 @@ rm -rf "$T"
 
 The command above needs `HEARTBEAT_URL` too, because the code location does
 not load without it: add `HEARTBEAT_URL=https://hc-ping.invalid/local` to the
-`export` line. The `.invalid` host never resolves, so nothing is pinged; and
+`export` line, and `LAGOM_ENVIRONMENT=dev` for an Open-Meteo job or the
+maintenance (the five `dev` cities, 7 days of forecasts). The `.invalid` host never resolves, so nothing is pinged; and
 the sensors only run under the daemon, which this command does not start.
 
 On the operator's Mac, 2026-10-28: 9,878 events loaded, dbt `PASS=33`, in 35 s,

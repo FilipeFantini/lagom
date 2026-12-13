@@ -32,9 +32,9 @@ This is the part of the project the agents lead. See the [agent rules](../AGENTS
 
 | Resource | What it is |
 |---|---|
-| Hetzner CAX21, `lagom-shared-02` in `fsn1` | the one server: 4 ARM vCPU, 8 GB, Debian 13, no swap. It is the Kubernetes control plane and runs both environments ([ADR-0002](adr/0002-single-node-k3s-hetzner.md), [ADR-0020](adr/0020-move-to-the-8-gb-node.md)). Its price is the one the Hetzner Console shows |
+| Hetzner CAX21, `lagom-shared-02` in `fsn1` | the one server: 4 ARM vCPU, 8 GB, Debian 13, no swap. It is the Kubernetes control plane and runs the one environment, prod ([ADR-0002](adr/0002-single-node-k3s-hetzner.md), [ADR-0020](adr/0020-move-to-the-8-gb-node.md), [ADR-0060](adr/0060-one-environment-merge-to-prod.md)). Its price is the one the Hetzner Console shows |
 | `ofantini.com`, registered and served by Cloudflare | the public entry: the site at the apex, the dashboards at `lagom.ofantini.com`, the operator's tools at `ops.ofantini.com` ([ADR-0030](adr/0030-operator-uis-behind-cloudflare-access.md)) |
-| Cloudflare R2 | object storage: the lake's files, the dashboards' pages, prod's Postgres backups. One bucket per purpose and environment |
+| Cloudflare R2 | object storage: the lake's files, the dashboards' pages, prod's Postgres backups. One bucket per purpose |
 
 **Outside the cluster, principle 2 does not hold yet.** The server, its
 firewall, the Tailscale policy, the Cloudflare zone and its redirect rule,
@@ -105,17 +105,15 @@ commands that would print or create one are denied to Claude Code
 An operator (a controller that runs a database for you) in `cnpg-system`
 reconciles each committed `Cluster` object into a Postgres Pod, its volume,
 Services and credentials. Roles and databases are declared in the same files
-([ADR-0012](adr/0012-cloudnative-pg.md)). One `Cluster` per environment, one
-instance each, PostgreSQL 18.
+([ADR-0012](adr/0012-cloudnative-pg.md)). One `Cluster`, prod's, one
+instance, PostgreSQL 18.
 
-What each Postgres holds:
+What it holds:
 
 - the **DuckLake catalog**, the lake's metadata, in the database `lagom`
   ([data.md](data.md#storage--ducklake-on-r2));
 - **Dagster's metadata** (run history, schedules, asset state) in the database
   `dagster` ([ADR-0026](adr/0026-dagster-one-instance-per-environment.md));
-- in staging, the developer's database `lagom_dev`
-  ([ADR-0014](adr/0014-develop-against-staging.md));
 - in `lagom`, the bronze, silver and gold schemas the retired CronJobs built,
   no longer updated ([ADR-0033](adr/0033-dagster-alerts-through-healthchecks.md)).
 
@@ -123,11 +121,12 @@ What each Postgres holds:
 Secret `postgres-app`; nothing about it is committed, and a rebuild generates a
 new one, so consumers read the Secret and never cache it. There is no
 superuser password (`enableSuperuserAccess: false`); administration goes
-through the Pod's local socket. Other logins (`dagster`, `lagom_dev`,
-`lake_reader`) use passwords from sealed Secrets.
+through the Pod's local socket. Other logins (`dagster`, `lake_reader`) use
+passwords from sealed Secrets.
 
-**Isolation.** A NetworkPolicy on each Postgres admits only its own namespace
-and the CloudNativePG operator, so staging cannot reach prod.
+**Isolation.** A NetworkPolicy on prod's namespace admits only `prod` itself
+and the CloudNativePG operator, so no other namespace reaches its Postgres or
+its Dagster.
 
 ## Backups
 
@@ -149,57 +148,61 @@ cert-manager issues the TLS certificates the plugin and the operator use.
   A re-load brings back the last 30 days of USGS events, the limit the operator
   accepted ([ADR-0019](adr/0019-postgres-backup-deferred.md)).
 
-Staging is not backed up: its data is rebuilt by loading the source again, and
-prod's backup is the protection ([ADR-0046](adr/0046-memory-for-streaming-staging-on-demand-and-one-run-slot.md)).
-
 ## Dagster's deployment
 
-Each environment runs its own Dagster in its namespace, from a pinned Helm
-chart and `infra/dagster-<env>/values.yaml`
+Dagster runs in `prod`, from a pinned Helm chart and
+`infra/dagster-prod/values.yaml`
 ([ADR-0026](adr/0026-dagster-one-instance-per-environment.md)). Resident Pods:
 
 - the **daemon**, which evaluates schedules and sensors and starts queued runs;
 - the **code server**, which loads the code location (the image
   `lagom-orchestration`) and answers the others;
-- the **webserver**, the UI, in prod only; staging's is at zero replicas.
+- the **webserver**, the UI.
 
 A **run** is a Kubernetes Job the daemon creates, with the code server's image
 and the Secrets its job names; it is deleted an hour after it ends, and its
-history stays in Postgres. **One run at a time per environment**, of any job
-(`maxConcurrentRuns: 1`): the budget counts one run per environment, and the
+history stays in Postgres. **One run at a time**, of any job
+(`maxConcurrentRuns: 1`): the budget counts one run, and the
 budget check fails an Application that declares a run without that limit
 ([ADR-0046](adr/0046-memory-for-streaming-staging-on-demand-and-one-run-slot.md)).
 
-The UI has no login of its own, so reaching it is the access control: prod's
+The UI has no login of its own, so reaching it is the access control: it
 is at `ops.ofantini.com/dagster` behind Cloudflare Access
 ([Access channels](#access-channels)). The jobs themselves are in
 [data.md](data.md#orchestration--dagster-jobs).
 
 ## Environments
 
-Three, on one node ([ADR-0007](adr/0007-three-environments.md)):
+One on the node, and a local lake for development
+([ADR-0060](adr/0060-one-environment-merge-to-prod.md)):
 
 | Environment | Where | What runs there |
 |---|---|---|
-| `dev` | the operator's machine, data in staging | dbt and dlt from local `uv` environments against the database `lagom_dev` in staging's Postgres, through `kubectl port-forward` over the tailnet; unit tests need no database ([ADR-0014](adr/0014-develop-against-staging.md)) |
-| `staging` | namespace on the node | its own Postgres (no backup) and Dagster (no UI), the same jobs as prod on its own buckets and secrets; a ResourceQuota (2,432 MiB of memory requests, 4,608 MiB of limits, 10 Pods; the arithmetic is in [`quota.yaml`](../infra/postgres-staging/quota.yaml)) and a LimitRange |
-| `prod` | namespace on the node | its Postgres (backed up), its Dagster with the UI, and the image staging ran, promoted by digest |
+| `dev` | the developer's machine | dbt, dlt and the tests from local `uv` environments, on a local DuckLake: a catalog file and a data directory, no cluster, no R2 and no credential; the Open-Meteo source loads 5 cities and keeps forecasts 7 days ([CONTRIBUTING](../CONTRIBUTING.md#local-development)) |
+| `prod` | namespace on the node | its Postgres (backed up), its Dagster with the UI, and the image built from `main`, pinned by digest |
 
-Staging is real, not nominal, because of four enforced conditions: its own
-Postgres and credentials, a quota, a NetworkPolicy that keeps it from prod,
-and separate secrets. Staging runs continuously, without a webserver. The
-next scheduled run validates a change there. Recreate staging on demand
-for structural validation ([ADR-0007](adr/0007-three-environments.md),
-[ADR-0052](adr/0052-streaming-leaves-the-platform.md)). The accepted limit: neither environment
-is isolated from node failure or from memory pressure on the node.
+A change goes from merge to prod. What catches a defect before it is the CI on
+every pull request ([CONTRIBUTING](../CONTRIBUTING.md#checks)): tests, the
+image's build and smoke test, the fixture lake's `dbt build` with its data
+tests and reconciliations, the dashboards' render against fixture gold, the
+secret scan, CodeQL and Dependabot
+([ADR-0048](adr/0048-dependency-and-code-scanning-for-the-public-repository.md)).
+The accepted limit: a change that passes the fixtures and breaks on real data
+reaches prod. It is reversed by pinning the previous image, the data is rebuilt by
+running the jobs again, prod's Postgres is [backed up](#backups), and DuckLake
+keeps 7 days of snapshots (runbook: [*Deploy*](runbook.md#deploy)).
 
-**Promotion is by image digest** ([ADR-0015](adr/0015-images-on-ghcr.md)).
-Staging and prod each pin their own digest, so a new image reaches staging
-through one pull request and prod through another.
-[`tools/promotion_check.py`](../tools/promotion_check.py) fails a change whose
-prod manifests pin an image without a digest, or a digest staging had not
-pinned on `main` before. It cannot see whether staging's runs succeeded; the
-operator confirms that before the prod pull request.
+**Images are pinned by digest, by the merge itself**
+([ADR-0015](adr/0015-images-on-ghcr.md), [ADR-0060](adr/0060-one-environment-merge-to-prod.md)).
+When a push to `main` publishes an image, the `deploy` job of the `images`
+workflow writes its `<commit sha>@<digest>` into
+`infra/dagster-prod/values.yaml` with [`tools/pin_image.py`](../tools/pin_image.py)
+and pushes that one-line commit to `main`; Argo CD rolls the code server onto
+it. It pushes with a deploy key that the `main` ruleset lets past its rules,
+kept as a secret of the `deploy` environment, which only jobs on `main` can
+use. It never moves prod back to an older commit, and runs one at a time. A
+merge that changes no image (infrastructure or documentation) needs no pin:
+Argo CD applies it directly.
 [`tools/manifest_policy.py`](../tools/manifest_policy.py) fails an Application
 with an implicit `prune`, a chart not pinned to an exact version, a Git source
 outside this repository, or an image without a tag or digest
@@ -212,8 +215,12 @@ location, built from the repository root by
 [`images.yml`](../.github/workflows/images.yml) on a native arm64 runner
 ([`data/orchestration/Dockerfile`](../data/orchestration/Dockerfile)). It
 bundles every source's code, the dbt project, dbt Charts and the boards. A pull
-request builds and smoke-tests it; a push to `main` publishes it tagged with
-the commit SHA and prints the digest. The image is multi-stage, pinned by
+request builds, smoke-tests and scans it: Trivy lists every HIGH and CRITICAL
+known vulnerability in the job summary and fails the build on a CRITICAL one
+that has a fixed version ([`check-image.sh`](../.github/scripts/check-image.sh)).
+A push to `main` runs the same checks on the image it built, and only then
+publishes it, tagged with the commit SHA, and pins it in prod (above): the pull
+request's build is not a required check, so this is the gate that holds. The image is multi-stage, pinned by
 digest at the base, runs as UID 10001 on a read-only root filesystem, and
 writes only under `/tmp` (an `emptyDir`). The first pull of a digest takes
 minutes. Later runs reuse the node's copy.
@@ -295,7 +302,7 @@ CPU limits are not set: CPU is compressible, so a container over its request
 runs slower rather than being killed
 ([engineering protocol §16.5](engineering-protocol.md#165-resource-budget-as-a-quality-gate)).
 
-**Today: 4,734 MiB, 898 under the ceiling.** By component, as the check counts
+**Today: 3,026 MiB, 2,606 under the ceiling.** By component, as the check counts
 them (requests in MiB; how each was set from measurement is in the ADR named):
 
 | Component | Request | Basis |
@@ -306,17 +313,17 @@ them (requests in MiB; how each was set from measurement is in the ADR named):
 | CloudNativePG operator | 64 | `GOMEMLIMIT` 150MiB, limit 192 ([ADR-0012](adr/0012-cloudnative-pg.md)) |
 | Barman Cloud plugin 32; cert-manager controller 48, cainjector 48, webhook 32 | 160 | each with `GOMEMLIMIT` ([ADR-0025](adr/0025-postgres-backup-barman-cloud-to-r2.md), [ADR-0046](adr/0046-memory-for-streaming-staging-on-demand-and-one-run-slot.md)) |
 | Postgres prod: 300 + backup sidecar 64 | 364 | limit 512; `shared_buffers` 96MB, `max_connections` 25, instance manager `GOMEMLIMIT` 96MiB ([`cluster.yaml`](../infra/postgres-prod/cluster.yaml)) |
-| Postgres staging | 300 | the same settings, no sidecar |
 | Dagster prod: webserver 160, daemon 320, code server 320 | 800 | [ADR-0026](adr/0026-dagster-one-instance-per-environment.md); the daemon grows with uptime and is watched |
-| Dagster staging: daemon 320, code server 320 | 640 | no webserver |
 | `cloudflared` | 48 | limit 128, `GOMEMLIMIT` 100MiB ([ADR-0030](adr/0030-operator-uis-behind-cloudflare-access.md)) |
-| Ephemeral: one Dagster run per environment (768 each), the Argo CD chart's hook Job (32) | 1,568 | a run's limit is 1 GiB; its peak on real data is in [data.md](data.md#memory-of-a-run) |
-| **Total** | **4,734** | of 5,632 |
+| Ephemeral: one Dagster run (768), the Argo CD chart's hook Job (32) | 800 | a run's limit is 1 GiB; its peak on real data is in [data.md](data.md#memory-of-a-run) |
+| **Total** | **3,026** | of 5,632 |
 
-Staging requests 1,708 MiB of its 2,432 MiB quota (Postgres 300, Dagster 640,
-its run 768). The room under the ceiling is the margin the node allows, not a
-budget to fill (principle 3). A new batch job takes turns in the one run slot,
-so it adds no request.
+Retiring staging freed 1,708 MiB of requests (Postgres 300, Dagster 640, its
+run 768; [ADR-0060](adr/0060-one-environment-merge-to-prod.md)). The room under
+the ceiling is the margin the node allows, not a budget to fill (principle 3):
+it is wanted first for the observability stack
+([ADR-0059](adr/0059-observability-every-stage-and-the-node.md)). A new batch
+job takes turns in the one run slot, so it adds no request.
 
 ## Accepted risks
 
@@ -340,24 +347,30 @@ so it adds no request.
 - **Scanners find known defects, not intent.** Dependabot reports published
   vulnerabilities and CodeQL reports findings
   ([ADR-0048](adr/0048-dependency-and-code-scanning-for-the-public-repository.md));
-  harmful code that looks ordinary passes both. The reviewer and the
-  operator's approval of each pin are what stop it reaching the node.
+  harmful code that looks ordinary passes both. The reviewer, and the
+  operator's approval of a change to a guarded path, are what stop it reaching
+  the node; since [ADR-0060](adr/0060-one-environment-merge-to-prod.md) the
+  image pin is no longer a separate approval.
+- **The deploy key bypasses `main`'s rules.** Whoever holds it can push
+  anything to `main`, and Argo CD applies it. It is a secret of the `deploy`
+  environment, restricted to jobs on `main`, so only merged, reviewed workflow
+  code can use it; a leak means revoking the key in the repository's
+  *Deploy keys*.
 
 ## Deliberately absent, and when it enters
 
 | Piece | Enters when |
 |---|---|
-| A second server (real environment isolation, or high availability) | a real client |
+| A second server (an isolated environment, or high availability) | a real client |
+| A staging environment | a change that passed CI breaks prod in a way the fixtures could not show, more than once; or a real client ([ADR-0060](adr/0060-one-environment-merge-to-prod.md)) |
 | Terraform for what is outside the cluster (server, firewall, Tailscale policy, Cloudflare DNS, R2) | the next node is created or rebuilt. Deferred by the operator: the state backend is the choice that needs its ADR; existing resources are adopted with `import` ([ADR-0022](adr/0022-platform-as-a-portfolio-of-architectures.md)) |
 | Infrastructure observability (metrics) | decided by the operator on 2026-12-05 ([ADR-0059](adr/0059-observability-every-stage-and-the-node.md)): VictoriaMetrics, node-exporter, kube-state-metrics and Grafana in `observability`, measured before they stay; this row leaves when [#199](https://github.com/FilipeFantini/lagom/issues/199) is built. Logs stay absent: run logs are in Dagster |
 | PgBouncer (a CloudNativePG `Pooler`) | the first external BI consumer: each Postgres connection costs 5–10 MB, and BI tools open many |
 | Short-lived credentials (a secret store or workload identity), and the writers' credentials split by layer | a real client, or a second team on the cluster ([ADR-0044](adr/0044-per-job-credentials-and-the-dashboards-publishing-path.md) built the first part) |
 | Automated secret rotation | its mechanism is chosen in an ADR; secrets are sealed by hand today ([ADR-0010](adr/0010-sealed-secrets.md)) |
 | An in-cluster policy engine (Kyverno, Gatekeeper) | a second writer to the cluster besides Argo CD ([ADR-0013](adr/0013-agent-driven-development-guardrails.md)) |
-| Automated staging digest bump | manual bumps become routine; its pull requests pass the same checks and reviewer ([ADR-0015](adr/0015-images-on-ghcr.md)) |
 | Jobs without an image of their own | GitHub announces billing for Container registry storage or bandwidth ([ADR-0015](adr/0015-images-on-ghcr.md)) |
 | A GitHub account or App for agents, apart from the operator's token | a second developer, an agent action that must be attributed apart, or a runner connector that accepts an App ([ADR-0035](adr/0035-agents-use-the-operators-scoped-token.md)) |
-| Staging folders out of the guarded list | an Argo CD AppProject confines staging's Applications to their namespace ([ADR-0035](adr/0035-agents-use-the-operators-scoped-token.md)) |
 | Per-developer RBAC | a second developer: the operator's kubeconfig is cluster-admin and is not shared |
 
 Status of the work in progress is in the

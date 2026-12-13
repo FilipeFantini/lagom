@@ -11,7 +11,7 @@ jobs and their schedules in [`data/orchestration`](../../orchestration/README.md
 | | |
 |---|---|
 | **Source** | Four free Open-Meteo APIs, no key: Forecast (`api.open-meteo.com`), Air Quality (`air-quality-api.open-meteo.com`), Previous Runs (`previous-runs-api.open-meteo.com`) and Historical Weather, which serves ERA5 (`archive-api.open-meteo.com`). The cities' coordinates come from Open-Meteo's Geocoding API once, and are committed. |
-| **Destination** | dlt `ducklake` destination in staging and prod, dataset `bronze`, tables `open_meteo_*`. The command line takes the destination as a required argument, as USGS's does |
+| **Destination** | dlt `ducklake` destination in prod, or a local lake for development, dataset `bronze`, tables `open_meteo_*`. The command line takes the destination as a required argument, as USGS's does |
 | **Freshness** | Checked by dbt per table ([warehouse tests](../../warehouse/README.md#tests)): forecast 3 h / 6 h, air quality 14 h / 26 h; previous runs and ERA5 by the time of their last load, 9 / 16 days |
 | **Volume** | one forecast run is about 34,000 rows (203 cities × 168 hours); the history is twelve months from 2025-12-01, about 1.8 million rows a year in each history table |
 
@@ -45,7 +45,7 @@ tomorrow cannot change a column's type.
 **Forecasts are kept as issued.** `forecast` has `issued_at`, the run's time
 floored to the hour in UTC, in its key: each hourly run adds the rows of a new
 issue, and a rerun in the same hour merges onto the same rows. `lake_maintenance`
-deletes the rows older than the retention, 30 days in prod and 7 in staging
+deletes the rows older than the retention, 30 days in prod and 7 in a local `dev` run
 ([how the environment is known](#which-cities-an-environment-loads)). `air_quality` has no issue
 in its key: the newest forecast replaces the older one for the same hour, and
 `fetched_at` says when.
@@ -73,7 +73,7 @@ loads as usual. The other tables and the history progress are untouched
 Open-Meteo's free tier allows fewer than 600 weighted calls a minute, 5,000 an
 hour and 10,000 a day ([terms](https://open-meteo.com/en/terms)). The pricing
 page also lists 300,000 a month, which ADR-0057 does not mention. The limit is
-per IP address, so staging and prod share one quota.
+per IP address: prod's runs share the node's, and a local run spends the developer's own.
 
 A request counts as `max(1, variables / 10) × max(1, days / 14)` calls
 (`weighted_calls` in `pipeline.py`). That formula is inferred, not published: the
@@ -88,22 +88,22 @@ the quota's real fall, as the ADR plans.
 | Air quality, 2 a day | 16 | 1.6 | 640 |
 | Previous runs, weekly, 7 days | 17 | 1.7 | 49 |
 | ERA5, weekly, 7 days | 16 | 1.6 | 46 |
-| Staging, 5 cities, the same cadence | | | about 140 |
-| **Total** | | | **about 5,675, 57 % of 10,000** |
+| **Total** | | | **about 5,535, 55 % of 10,000** |
 
 The weekly previous-runs request asked for 52 variables (weight 5.2, 149 a day)
 while it also fetched leads 1 to 7; since the amendment of 2026-12-13 it asks for
 the 17 weather variables only. By the formula the forecast weighs 1.7, which would
-bring the total to about 4,940.
+bring the total to about 4,815. The staging environment's 5 cities added about 140 a
+day until it was retired ([ADR-0060](../../../docs/adr/0060-one-environment-merge-to-prod.md)).
 
-**The monthly limit.** At 5,675 a day, a month is about 170,000 calls, 57 % of
+**The monthly limit.** At 5,535 a day, a month is about 166,000 calls, 55 % of
 300,000. The backfill is not free: from 2025-12-01 to 2026-12-12, 377 days, it is
 27 requests of at most 14 days for each city and resource (the last one shorter,
 weighing the same), and 4.9 calls per city per chunk (1.7 + 1.6 + 1.6), so
 **about 26,900 weighted calls for 203 cities** (27 × 4.9 × 203; 9,300 of them
 previous runs, 8,800 each air quality and ERA5): **about nine days** at the history
 job's 3,000 a day. That is the figure for a restart on 2026-12-13; each fortnight later
-adds a chunk, about 1,000 calls. The staging backfill, 5 cities, is about 660.
+adds a chunk, about 1,000 calls. The backfill of the 5 `dev` cities is about 660.
 
 **Pacing.** `Pacer` spaces the requests so that their weight stays at or below
 300 a minute, half the limit: a request of weight w books `w × 0.2` s before the
@@ -222,7 +222,7 @@ not fetch it again.
 ## Running it
 
 By hand, everything runs from the repository root, because dlt reads `.dlt/` from
-the working directory. In staging and prod Dagster runs it, with the
+the working directory. In prod Dagster runs it, with the
 destination from dlt's environment variables
 ([USGS README](../usgs/README.md#running-it) explains both).
 
@@ -231,15 +231,15 @@ uv run --project data/sources/open_meteo python data/sources/open_meteo/ingestio
 ```
 
 `--destination` and `--cities` have no default, so a run never writes somewhere,
-or for a number of cities, nobody chose. `--cities staging` selects the five
-`in_staging` cities; `all` the whole list.
+or for a number of cities, nobody chose. `--cities dev` selects the five cities
+of the `dev` subset (flagged `in_dev`, below); `all` the whole list.
 
 ### Which cities an environment loads
 
-Dagster does not pass a flag: the assets read `LAGOM_ENVIRONMENT`, which each
-environment's Helm values set on the code server (and so on every run). `staging`
-loads `--cities staging` and keeps the forecasts 7 days; `prod` loads `all` and
-keeps them 30. A missing or unknown value fails the asset, and the maintenance step,
+Dagster does not pass a flag: the assets read `LAGOM_ENVIRONMENT`, which prod's
+Helm values set on the code server (and so on every run). `prod` loads `all` and
+keeps the forecasts 30 days; `dev`, for a local run of the code location, loads
+`--cities dev` and keeps them 7. A missing or unknown value fails the asset, and the maintenance step,
 naming the variable; the code location still loads, so `usgs` is unaffected. The
 mapping is
 [`lagom_orchestration/environment.py`](../../orchestration/lagom_orchestration/environment.py).
@@ -247,20 +247,20 @@ mapping is
 dlt sends anonymous usage telemetry unless `RUNTIME__DLTHUB_TELEMETRY=false` is
 set. The tests set it; set it wherever the pipeline runs.
 
-**The newest forecasts**, for the five staging cities, into a local DuckDB file
+**The newest forecasts**, for the five `dev` cities, into a local DuckDB file
 named `open_meteo.duckdb` in the current directory (git-ignored):
 
 ```sh
 uv run --project data/sources/open_meteo python data/sources/open_meteo/ingestion/pipeline.py \
-  live --destination duckdb --cities staging
+  live --destination duckdb --cities dev
 ```
 
 **History**, 500 weighted calls at most; run it again to continue. With the five
-staging cities, all of it is about 660 calls:
+`dev` cities, all of it is about 660 calls:
 
 ```sh
 uv run --project data/sources/open_meteo python data/sources/open_meteo/ingestion/pipeline.py \
-  history --destination duckdb --cities staging --max-weighted-calls 500
+  history --destination duckdb --cities dev --max-weighted-calls 500
 ```
 
 It prints the rows handed to dlt for each table, the weighted calls spent, and
@@ -269,9 +269,8 @@ picks some of the resources, `--until` stops earlier than the API has settled,
 `--min-days` overrides `history.min_days`, and `--since` is the first day of the
 history (default `history.since`, 2025-12-01).
 
-**Try DuckLake locally**, as in the [USGS README](../usgs/README.md#running-it):
-the same command with `--destination ducklake` from `data/orchestration`'s
-environment, and the catalog and files in a temporary directory.
+**Try DuckLake locally**, so that dbt's `dev` target builds on what it loaded:
+[CONTRIBUTING, Local development](../../../CONTRIBUTING.md#local-development).
 
 ## In Dagster
 
@@ -281,15 +280,13 @@ Two assets in [`assets/__init__.py`](assets/__init__.py), one per job
 
 | Job | When (UTC) | Asset | What |
 |---|---|---|---|
-| `open_meteo_live` | `20 */2 * * *` | `open_meteo_live_bronze` | `live` for the environment's cities: the forecast every run, and air quality at 10:20 and 22:20 only (`AIR_QUALITY_HOURS_UTC`), and in any run while the air-quality table has no row (an environment's first run, so the models after it find the table; the asset looks in the lake, read-only). CAMS updates every 12 hours, so asking more often buys the same values at 1.6 calls a city; these two hours are an assumption to check in staging (the values change between the two fetches) |
+| `open_meteo_live` | `20 */2 * * *` | `open_meteo_live_bronze` | `live` for the environment's cities: the forecast every run, and air quality at 10:20 and 22:20 only (`AIR_QUALITY_HOURS_UTC`), and in any run while the air-quality table has no row (an environment's first run, so the models after it find the table; the asset looks in the lake, read-only). CAMS updates every 12 hours, so asking more often buys the same values at 1.6 calls a city; these two hours are an assumption to check in a run's log (the values change between the two fetches) |
 | `open_meteo_history` | `40 3 * * *` | `open_meteo_history_bronze` | `history` with `--max-weighted-calls 3000`: previous runs, air quality, ERA5 last |
 
 **The budget.** The history run spends at most 3,000 weighted calls: with the live runs
-(about 5,675 a day in prod) a day stays under 10,000 and a month under 300,000, and the
-backfill from 2025-12-01, about 26,900 calls, takes about nine days. Both environments have
-the same budget and share the quota, so only one backfills at a time: staging's (about 660
-calls, one run) finishes before prod's history job first runs. After that, staging's steady
-load is the table's "about 140", already in the total. In steady state a week of
+(about 5,535 a day in prod) a day stays under 10,000 and a month under 300,000, and the
+backfill from 2025-12-01, about 26,900 calls, takes about nine days. A second history run
+on the same day, launched by hand, would pass the daily limit. In steady state a week of
 history is about 1,000 calls (203 cities × 4.9), and `min_days` makes the daily run ask
 only when a week has built up, so the budget is a ceiling there. A full budget is now
 about 1,830 requests, against about 1,070 while Previous Runs carried the leads, so a run
@@ -302,8 +299,8 @@ history models whole ([above](#history-the-backfill-and-the-weekly-runs)). No jo
 schedule sets the tag.
 
 **The environment** picks the cities and the retention, from `LAGOM_ENVIRONMENT`
-([above](#which-cities-an-environment-loads)): staging loads `--cities staging` and keeps
-forecasts 7 days, prod `all` and 30. `lake_maintenance` deletes the older issues of
+([above](#which-cities-an-environment-loads)): prod loads `all` and keeps forecasts 30 days,
+a local `dev` run `--cities dev` and 7. `lake_maintenance` deletes the older issues of
 `open_meteo_forecast`, by `issued_at`, before it compacts.
 
 **What the models build.** The live job builds the cities' and the forecast's models, the
@@ -316,7 +313,7 @@ request. Silver is a set of views, so only gold is rewritten
 [`cities.csv`](cities.csv) has 203 rows, the seed of the project. Columns:
 `city_id` (a stable lowercase slug), `name`, `country_code`, `continent`,
 `latitude`, `longitude`, `elevation_m`, `timezone`, `population`, `koppen_class`,
-`in_staging` and `selection_note` (why the city is in the list). `koppen_class` is the one
+`in_dev` (the `dev` subset, below) and `selection_note` (why the city is in the list). `koppen_class` is the one
 climate column, and it is a lookup, not something the data was asked: the project uses it
 for one thing, the ACSM heat region of each city's heat limits
 ([ADR-0058](../../../docs/adr/0058-the-endurance-rule-set.md)). The climate regimes the
@@ -363,11 +360,16 @@ pixel, one pixel (about 1 km) away. The classes are the 30 of the map's legend, 
 `load_cities` rejects any other. The lookup script is not in the repository, as with the
 geocoding; the column is the artefact.
 
-**The staging subset** is five strongly contrasting cities: Delhi (polluted
+**The `dev` subset** is five strongly contrasting cities: Delhi (polluted
 subtropical megacity), La Paz (3,782 m, southern hemisphere), Singapore
 (equatorial, humid), Madrid (Mediterranean plateau, pollen) and Fairbanks
-(subarctic, continental, the coldest). Staging holds only these so that prod
-keeps the quota.
+(subarctic, continental, the coldest). A local run loads only these, so it is
+small and cheap. The column `in_dev` flags them. It was `in_staging` until the
+staging environment was retired
+([ADR-0060](../../../docs/adr/0060-one-environment-merge-to-prod.md)). The columns of
+`bronze.open_meteo_cities` are frozen (`schema_contract`), so the first run on the new
+image finds the lake's columns differ from the code's and rebuilds that table alone,
+as for any change to its columns (*The resources*, schema contract).
 
 ## Tests
 
@@ -381,7 +383,7 @@ the live API: an unregistered URL raises. `now` is passed in, and so are the
 pacer's clock and sleep. The fixtures in `tests/fixtures/` were recorded from the
 four APIs on 2026-11-28 for Delhi and Madrid, and cut to 48 or 96 hours
 (`tests/conftest.py` says how). They cover each resource's parsing and keys; a
-rerun in the same hour and in the next; `issued_at` flooring; the staging subset;
+rerun in the same hour and in the next; `issued_at` flooring; the `dev` subset;
 the weights, including the published examples; the budget's stop and resume; the
 batches, and a failure between them; a response that is not in UTC, ragged, with
 a missing, extra, null or non-numeric value; and the retry, its exhaustion for a
@@ -426,9 +428,9 @@ these credits.
   (above).
 - **A quota spent mid-run fails the run,** after the batches already committed;
   nothing waits for tomorrow.
-- **Staging and prod share the quota, and nothing coordinates them.** Each paces itself
-  to 300 weighted calls a minute, half the limit, so two runs at the same minute could
-  reach it. Staging has 5 cities, so only its first backfill (about 660 calls, a few minutes)
-  could overlap one of prod's; the retry outlasts a spent minute.
+- **Two runs from one address share its quota, and nothing coordinates them.** Each
+  paces itself to 300 weighted calls a minute, half the limit, so two runs at the same
+  minute could reach it; the run queue keeps prod's Open-Meteo runs one at a time, and the
+  retry outlasts a spent minute.
 - **Forecasts older than the retention are not ours to replay.** Previous Runs serves
   what earlier issues said, by lead, but the project no longer loads it.

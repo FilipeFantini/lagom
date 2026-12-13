@@ -1,4 +1,4 @@
-city_id,name,country_code,continent,latitude,longitude,elevation_m,timezone,population,koppen_class,in_staging,selection_note
+city_id,name,country_code,continent,latitude,longitude,elevation_m,timezone,population,koppen_class,in_dev,selection_note
 delhi,Delhi,IN,Asia,28.65195,77.23149,227,Asia/Kolkata,11034555,BSh,true,"polluted subtropical megacity, monsoon climate"
 mumbai,Mumbai,IN,Asia,19.07283,72.88261,8,Asia/Kolkata,12691836,Am,false,coastal megacity with a strong monsoon
 kolkata,Kolkata,IN,Asia,22.56263,88.36304,11,Asia/Kolkata,4631392,Aw,false,"humid delta megacity, winter haze"

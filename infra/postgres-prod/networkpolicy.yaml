@@ -1,15 +1,15 @@
-# Staging cannot reach prod: ADR-0007's third condition for a real staging.
-# Without this, any Pod in any namespace can open a connection to prod's
-# Postgres, and only its password stands in the way.
+# No other namespace reaches prod's Postgres or its Dagster. Without this, any
+# Pod in any namespace can open a connection to prod's Postgres, and only its
+# password stands in the way.
 #
 # A NetworkPolicy selects Pods and, once one selects a Pod for Ingress, only
 # the traffic it allows reaches that Pod. This one selects every Pod in the
 # namespace and allows traffic from two places: Pods in `prod` itself, and the
 # CloudNativePG operator in `cnpg-system`, which calls each instance manager's
-# status port. Everything else, staging included, is dropped. Dagster's Pods
-# (webserver, daemon, code server and each run) live in `prod` too, so they
-# reach Postgres and one another; the policy selects them as well, which is
-# what keeps staging out of prod's Dagster. There is
+# status port. Everything else is dropped. Dagster's Pods (webserver, daemon,
+# code server and each run) live in `prod` too, so they reach Postgres and one
+# another; the policy selects them as well, which keeps other namespaces out of
+# prod's Dagster. There is
 # deliberately no namespace here: Argo CD's destination (apps/postgres-prod.yaml)
 # sets it.
 #

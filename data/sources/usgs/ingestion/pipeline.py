@@ -171,12 +171,12 @@ def _utc_datetime(text: str) -> datetime:
 
 def main(argv: Sequence[str], now: datetime) -> int:
     parser = argparse.ArgumentParser(description="Load USGS earthquake events into bronze.")
-    # No default: Dagster loads into ducklake, a developer into postgres
-    # (lagom_dev) or duckdb, and a default would pick one of them silently.
+    # No default: Dagster loads into ducklake, a developer into a local ducklake
+    # or duckdb, and a default would pick one of them silently.
     parser.add_argument(
         "--destination",
         required=True,
-        help="dlt destination: ducklake (staging and prod), postgres (lagom_dev) or duckdb",
+        help="dlt destination: ducklake (prod, or a local lake) or duckdb",
     )
     parser.add_argument(
         "--since",

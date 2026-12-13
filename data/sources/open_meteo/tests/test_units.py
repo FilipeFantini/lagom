@@ -334,7 +334,7 @@ def test_the_committed_city_list_is_varied() -> None:
     assert len({c.city_id for c in cities}) == len(cities)
     assert len({(c.latitude, c.longitude) for c in cities}) == len(cities)
     assert {c.continent for c in cities} == pipeline.CONTINENTS
-    assert sum(c.in_staging for c in cities) == 5
+    assert sum(c.in_dev for c in cities) == 5
     assert sum(c.latitude < -10 for c in cities) >= 25  # the southern hemisphere
     assert sum(c.latitude > 60 for c in cities) >= 8  # subarctic and Arctic
     assert min(c.latitude for c in cities) < -50
@@ -348,14 +348,14 @@ def test_the_committed_city_list_is_varied() -> None:
     assert len({c.koppen_class for c in cities}) >= 14
 
 
-def test_the_staging_cities_contrast() -> None:
-    staging = {c.city_id: c for c in pipeline.select_cities(CITIES, "staging")}
+def test_the_dev_cities_contrast() -> None:
+    dev = {c.city_id: c for c in pipeline.select_cities(CITIES, "dev")}
 
-    assert set(staging) == {"delhi", "la_paz", "singapore", "madrid", "fairbanks"}
-    assert staging["la_paz"].elevation_m > 3000
-    assert staging["singapore"].elevation_m < 50
-    assert staging["fairbanks"].latitude > 60
-    assert staging["la_paz"].latitude < 0 < staging["delhi"].latitude
+    assert set(dev) == {"delhi", "la_paz", "singapore", "madrid", "fairbanks"}
+    assert dev["la_paz"].elevation_m > 3000
+    assert dev["singapore"].elevation_m < 50
+    assert dev["fairbanks"].latitude > 60
+    assert dev["la_paz"].latitude < 0 < dev["delhi"].latitude
 
 
 def test_subsets() -> None:
@@ -380,7 +380,7 @@ def write_cities(path: Path, edit: Callable[[list[dict[str, str]]], None]) -> Pa
     [
         (lambda rows: rows[1].update(city_id="delhi"), "duplicate city_id"),
         (lambda rows: rows[0].update(city_id="New Delhi"), "not a lowercase slug"),
-        (lambda rows: rows[0].update(in_staging="yes"), "malformed row"),
+        (lambda rows: rows[0].update(in_dev="yes"), "malformed row"),
         (lambda rows: rows[0].update(latitude="91"), "coordinates out of range"),
         (lambda rows: rows[0].update(latitude="north"), "malformed row"),
         (lambda rows: rows[0].update(continent="Atlantis"), "unknown continent"),

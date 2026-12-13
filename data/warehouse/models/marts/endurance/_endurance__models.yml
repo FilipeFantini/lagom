@@ -27,8 +27,8 @@ models:
     description: >
       Gold. One row per city the project follows, with its coordinates, elevation,
       time zone, Köppen climate class and the ACSM heat region that class gives it.
-      The cities of the environment: the five staging cities in staging, all of them in
-      prod.
+      The cities of the environment: all of them in prod, the five of the dev subset in a
+      local dev lake.
     config:
       contract: {enforced: true}
       meta: {owner: FilipeFantini}

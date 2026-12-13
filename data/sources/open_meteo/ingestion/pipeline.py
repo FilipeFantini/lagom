@@ -35,7 +35,7 @@ RESOURCE_NAME = "open_meteo"
 CITIES_RESOURCE_NAME = "cities"
 LIVE_RESOURCES = ("forecast", "air_quality")
 HISTORY_RESOURCES = ("previous_runs", "air_quality", "era5")
-Subset = Literal["all", "staging"]
+Subset = Literal["all", "dev"]
 CONTINENTS = frozenset({"Africa", "Asia", "Europe", "North America", "Oceania", "South America"})
 # The 30 classes of the legend of Beck et al. (2023), the source of the `koppen_class` column.
 KOPPEN_CLASSES = frozenset(
@@ -53,7 +53,7 @@ CITY_COLUMNS = (
     "timezone",
     "population",
     "koppen_class",
-    "in_staging",
+    "in_dev",
     "selection_note",
 )
 # Tolerance when comparing a sum of fractional weights with a budget.
@@ -254,7 +254,7 @@ class City:
     timezone: str
     population: int
     koppen_class: str
-    in_staging: bool
+    in_dev: bool
     selection_note: str
 
     def as_row(self) -> dict[str, Any]:
@@ -282,7 +282,7 @@ def load_cities(path: Path) -> list[City]:
                     timezone=row["timezone"],
                     population=int(row["population"]),
                     koppen_class=row["koppen_class"],
-                    in_staging={"true": True, "false": False}[row["in_staging"]],
+                    in_dev={"true": True, "false": False}[row["in_dev"]],
                     selection_note=row["selection_note"],
                 )
             except (ValueError, KeyError, TypeError) as err:
@@ -310,15 +310,15 @@ def load_cities(path: Path) -> list[City]:
 
 
 def select_cities(cities: Sequence[City], subset: Subset) -> list[City]:
-    """All cities, or only those flagged `in_staging` (a few strongly contrasting ones)."""
+    """All cities, or the `dev` subset: those flagged `in_dev` (a few contrasting ones)."""
     if subset == "all":
         return list(cities)
-    if subset == "staging":
-        chosen = [city for city in cities if city.in_staging]
+    if subset == "dev":
+        chosen = [city for city in cities if city.in_dev]
         if not chosen:
-            raise ConfigError("no city has in_staging = true")
+            raise ConfigError("no city has in_dev = true")
         return chosen
-    raise ValueError(f"subset must be 'all' or 'staging', got {subset!r}")
+    raise ValueError(f"subset must be 'all' or 'dev', got {subset!r}")
 
 
 # ------------------------------------------------------------- call weight and pacing
@@ -569,7 +569,7 @@ CITY_COLUMN_TYPES = {
     "timezone": "text",
     "population": "bigint",
     "koppen_class": "text",
-    "in_staging": "bool",
+    "in_dev": "bool",
     "selection_note": "text",
 }
 
@@ -1147,19 +1147,19 @@ def main(argv: Sequence[str], now: datetime) -> int:
         ("history", "past days, as far as the budget allows; the next run resumes"),
     ):
         command = commands.add_parser(name, help=text, description=text)
-        # No default: Dagster loads into ducklake, a developer into postgres or duckdb, and a
-        # default would pick one silently.
+        # No default: Dagster loads into ducklake, a developer into a local ducklake or
+        # duckdb, and a default would pick one silently.
         command.add_argument(
             "--destination",
             required=True,
-            help="dlt destination: ducklake (staging and prod), postgres (lagom_dev) or duckdb",
+            help="dlt destination: ducklake (prod, or a local lake) or duckdb",
         )
-        # No default either: staging must not load the whole list by omission.
+        # No default either: a local run must not load the whole list by omission.
         command.add_argument(
             "--cities",
             required=True,
-            choices=("all", "staging"),
-            help="all cities, or only those flagged in_staging",
+            choices=("all", "dev"),
+            help="all cities, or the dev subset (those flagged in_dev)",
         )
     live = commands.choices["live"]
     live.add_argument("--resources", nargs="+", choices=LIVE_RESOURCES, default=LIVE_RESOURCES)

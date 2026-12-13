@@ -45,7 +45,7 @@ VERDICT_HOURLY_TABLE = "verdict_hourly"
 VERDICT_ISSUED_COLUMN = "issued_at"
 
 # The catalog's read-only login (ADR-0044). CloudNativePG creates it from
-# `spec.managed.roles` in postgres-<env>/cluster.yaml; the grants below are
+# `spec.managed.roles` in postgres-prod/cluster.yaml; the grants below are
 # the owner's to give, so they live here.
 READER_ROLE = "lake_reader"
 

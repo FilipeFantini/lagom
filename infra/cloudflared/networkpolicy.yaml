@@ -7,7 +7,7 @@
 # 2. Prod's Dagster webserver admits cloudflared. Prod's own policy,
 #    allow-prod-and-operator, admits only prod and the CloudNativePG operator;
 #    policies add up, so this one opens the webserver's port to this namespace
-#    and nothing else in prod. Staging has no NetworkPolicy, so it needs none.
+#    and nothing else in prod.
 #
 # Not restricted: cloudflared's egress. It needs Cloudflare's edge (port
 # 7844), Access's key endpoint (443), cluster DNS and prod's webserver; a

@@ -1,7 +1,7 @@
 -- Silver: every forecast issue Open-Meteo gave, typed and renamed. One row per
 -- city, hour forecast and issue (`issued_at`, the hour the run was made). Nothing
 -- is dropped here: bronze keeps the issues until `lake_maintenance` deletes those
--- older than the environment's retention (7 days in staging, 30 in prod), and
+-- older than the environment's retention (30 days in prod, 7 in dev), and
 -- gold serves the newest one.
 --
 -- The columns are listed instead of `select *`: if bronze loses or retypes one of

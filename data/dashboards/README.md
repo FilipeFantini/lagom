@@ -11,7 +11,7 @@ keeps a wrong page from passing CI, and the Dagster job `dashboards` that render
 the boards against the real lake after each pipeline run and uploads them to an
 R2 bucket ([ADR-0044](../../docs/adr/0044-per-job-credentials-and-the-dashboards-publishing-path.md);
 the job's code is `data/orchestration/lagom_orchestration/dashboards.py`).
-The job runs in staging and prod since 2026-11-15, after each pipeline run. It is the path the dashboards take: a server of our own was designed between
+The job runs in prod since 2026-11-15 (and in staging until it was retired, [ADR-0060](../../docs/adr/0060-one-environment-merge-to-prod.md)), after each pipeline run. It is the path the dashboards take: a server of our own was designed between
 2026-11-12 and 2026-11-14 and then stopped
 ([ADR-0042](../../docs/adr/0042-the-dashboards-return-to-dbt-charts.md)).
 
@@ -116,7 +116,7 @@ leaves, for the value of a credential or endpoint the Pod holds.
 
 `dct` and `dbt` run with the lake's variables and nothing else: not the bucket's token,
 not the ping URL. Telemetry is on there (below); every command has a timeout.
-What the step proves and what is still to verify in staging are in
+What the step proves and what is still to verify after a pin are in
 [`runbook.md`](../../docs/runbook.md#the-dashboards-publishing-path).
 
 ## Run it locally
@@ -196,8 +196,8 @@ as a picture without a browser, render `--format png` the same way.
 Against a real lake, set `LAGOM_LAKE_CATALOG`, `LAGOM_LAKE_DATA_PATH` and the
 `LAGOM_R2_*` variables to its values instead (the table in
 [`data/orchestration/README.md`](../orchestration/README.md)),
-and skip the first three commands. The R2 case is tested only by the job's first
-run in staging.
+and skip the first three commands. The R2 case is tested only by the job's runs in
+the cluster.
 
 ## Add a board
 
@@ -234,8 +234,8 @@ Does not prove:
   line for it yet.
 - **The Atlas on real data.** The fixture has two cities. Prod has 203, so each sport's table has
   203 rows and its map 203 points, and an issue is 168 hours; how long and how much memory the
-  render takes with them, and how the map reads, are known from the first render in staging
-  (5 cities) and prod only.
+  render takes with them, and how the map reads, are known from the renders in staging
+  (5 cities, until it was retired) and prod only.
 - **How the page looks** in a browser. CI draws no picture; the legend, the
   labels and the map are reviewed by eye.
 - **Publishing.** CI uploads nothing and uses no secret. The upload is tested
@@ -323,7 +323,7 @@ decision 9): the job starts `dct` without `DO_NOT_TRACK`, whatever the image set
 for the other tools, and gives every command a timeout, so a telemetry request
 that never answers kills the command and fails the run with its name instead of
 hanging it. Whether the node's network lets it through, and how long it takes,
-is read from the first staging run; if it ever fails or stalls a render,
+was read from the first staging run; if it ever fails or stalls a render,
 `DO_NOT_TRACK=1` goes back.
 
 ## Known limits

@@ -86,7 +86,7 @@ S3_CONNECT_TIMEOUT_SECONDS = 10
 S3_READ_TIMEOUT_SECONDS = 60
 # One query at a time. `dct render` runs 8 query workers by default, and each
 # attaches the lake on its own connection: the catalog role `lake_reader` is
-# limited to 3 connections (postgres-*/cluster.yaml), and the first staging run
+# limited to 3 connections (postgres-prod/cluster.yaml), and the first staging run
 # failed with "too many connections for role" (2026-11-15). DuckDB serializes
 # the queries anyway (`dct render --help`), so one worker costs no time, and it
 # keeps the render's memory to one connection's.

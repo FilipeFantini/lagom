@@ -1,6 +1,8 @@
 # ADR-0014 — Develop against staging, with no local services
 
-- **Status:** Accepted; amended by [ADR-0046](0046-memory-for-streaming-staging-on-demand-and-one-run-slot.md): staging's Postgres is
+- **Status:** Superseded by [ADR-0060](0060-one-environment-merge-to-prod.md) on 2026-12-13: local development uses a
+  local DuckLake, and staging's Postgres and `lagom_dev` are removed. Until then:
+  Accepted; amended by [ADR-0046](0046-memory-for-streaming-staging-on-demand-and-one-run-slot.md): staging's Postgres is
   hibernated by default, so developing against `lagom_dev` needs it awake
 - **Date:** 2026-10-16
 - **Supersedes:** the `dev` environment of [ADR-0007](0007-three-environments.md)

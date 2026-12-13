@@ -177,9 +177,9 @@ def test_cnpg_null_fields_report_violations_instead_of_crashing() -> None:
 def test_jobs_peak_counts_every_job_at_once() -> None:
     from resource_budget import Workload, jobs_peak_bytes
 
-    staging = Workload("postgres-staging", "CronJob", "usgs-pipeline", 1, 256 * MI)
-    prod = Workload("postgres-prod", "CronJob", "usgs-pipeline", 1, 256 * MI)
-    assert jobs_peak_bytes([staging, prod]) == 512 * MI
+    run = Workload("dagster-prod", "Job", "dagster-run", 1, 768 * MI)
+    hook = Workload("argocd", "Job", "argocd-redis-secret-init", 1, 32 * MI)
+    assert jobs_peak_bytes([run, hook]) == 800 * MI
     assert jobs_peak_bytes([]) == 0
 
 
@@ -215,7 +215,7 @@ def test_cnpg_workload_adds_the_barman_sidecar_per_instance(
     instances: int, expected_mi: int
 ) -> None:
     stores = {"r2-backups": object_store(SIDECAR)}
-    workload = cnpg_workload("postgres-staging", backed_up_cluster(instances), stores)
+    workload = cnpg_workload("postgres-prod", backed_up_cluster(instances), stores)
     assert workload.total == expected_mi * MI
 
 
@@ -247,14 +247,14 @@ def test_declared_ephemeral_reads_the_annotation() -> None:
 
     app = {
         "metadata": {
-            "name": "dagster-staging",
+            "name": "dagster-prod",
             "annotations": {"lagom.dev/ephemeral-memory-request": "384Mi"},
         }
     }
     workload = declared_ephemeral(app)
     assert workload is not None
     assert (workload.app, workload.kind, workload.total) == (
-        "dagster-staging",
+        "dagster-prod",
         "declared",
         384 * MI,
     )
@@ -305,15 +305,15 @@ def queued(limit: object) -> dict[str, Any]:
 def test_run_queue_accepts_one_run_at_a_time() -> None:
     from resource_budget import run_queue_violations
 
-    assert run_queue_violations("dagster-staging", [dagster_instance(queued(1))]) == []
+    assert run_queue_violations("dagster-prod", [dagster_instance(queued(1))]) == []
 
 
 @pytest.mark.parametrize("limit", [-1, 2, 0, None, True, 1.0, "1"])
 def test_run_queue_refuses_any_other_limit(limit: object) -> None:
     from resource_budget import run_queue_violations
 
-    assert run_queue_violations("dagster-staging", [dagster_instance(queued(limit))]) == [
-        f"dagster-staging ConfigMap dagster-instance: max_concurrent_runs is {limit!r}, "
+    assert run_queue_violations("dagster-prod", [dagster_instance(queued(limit))]) == [
+        f"dagster-prod ConfigMap dagster-instance: max_concurrent_runs is {limit!r}, "
         "not 1; the budget counts one run at a time"
     ]
 
