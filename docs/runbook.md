@@ -888,6 +888,125 @@ kubectl --context <node-name> -n prod port-forward svc/dagster-dagster-webserver
 
 Open `http://localhost:3000/dagster/` and close the forward when done.
 
+## Observability
+
+The metrics stack and Grafana's alerts to Telegram
+([Platform](platform.md#observability),
+[ADR-0061](adr/0061-alerts-from-grafana-to-telegram.md)). Open
+`https://ops.ofantini.com/grafana/`, with the trailing slash, after the same
+Access login as Dagster. Every user is a Viewer. *Overview* lists firing
+alerts and the node's headline figures; *Node* has the history.
+
+### First deploy
+
+1. **The bot (the operator, once).** Create it with BotFather, add it to the
+   chat that should receive alerts, and read the chat's ID. Seal both, without
+   echo, as `grafana-telegram` in `observability`, keys `bot-token` and
+   `chat-id` ([Sealed Secrets](#sealed-secrets)); the file is
+   `infra/observability/grafana-telegram-sealed.yaml`. Keep the token in the
+   password manager.
+2. **Merge.** Argo CD creates the namespace and the five Applications
+   (`observability`, `victoria-metrics`, `node-exporter`,
+   `kube-state-metrics`, `grafana`) and restarts `cloudflared` with the
+   `/grafana` rule. The Access application already covers the whole
+   hostname; it needs no change.
+3. **Verify the stack:**
+
+   ```bash
+   kubectl --context <node-name> -n argocd get applications            # the five above Synced and Healthy
+   kubectl --context <node-name> -n observability get sealedsecrets    # grafana-telegram SYNCED True
+   kubectl --context <node-name> -n observability get pods             # four Pods Running and Ready
+   kubectl --context <node-name> -n observability logs deploy/grafana | grep -E 'finished to provision (alerting|dashboards)'
+   curl -sS -o /dev/null -w '%{http_code}\n' https://ops.ofantini.com/grafana/api/health   # 302: Access asks for a login
+   ```
+
+   In a private window, open Grafana, log in with Access's code and check
+   that *Overview* shows the node's figures, that *Alerting → Alert rules*
+   lists the eight rules in folder *Lagom* as *Normal*, and that the user menu
+   shows the role Viewer. A 401 page means Grafana refused the token: check
+   that `auth.jwt` in `infra/grafana/values.yaml` holds the same team name
+   and audience tag as `infra/cloudflared/config.yaml`.
+4. **Verify the targets.** No `ScrapeTargetDown` after 10 minutes means every
+   target answers. To see them, over the tailnet:
+
+   ```bash
+   kubectl --context <node-name> -n observability port-forward svc/victoria-metrics 8428
+   ```
+
+   and open `http://localhost:8428/targets`: every job `up`. Close the forward.
+5. **Verify Telegram.** Grafana's *Test* button on the contact point needs the
+   Editor role, which no user has, so the drill makes a real alert. A Pod that
+   exits at once restarts three times within about a minute, which fires
+   `PodRestarting`:
+
+   ```bash
+   kubectl --context <node-name> -n default run alert-drill --restart=Always \
+     --image=busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec \
+     --overrides='{"spec":{"containers":[{"name":"alert-drill","image":"busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec","command":["false"],"resources":{"requests":{"cpu":"10m","memory":"8Mi"},"limits":{"memory":"16Mi"}}}]}}'
+   ```
+
+   Within about 3 minutes the chat receives `🔴 FIRING · warning ·
+   PodRestarting` naming `default/alert-drill/alert-drill`, with a link to the
+   *Node* panel. Then delete it; its series disappear with it, and the
+   `✅ RESOLVED` message follows within about 10 minutes:
+
+   ```bash
+   kubectl --context <node-name> -n default delete pod alert-drill
+   ```
+
+   No message: read `kubectl -n observability logs deploy/grafana | grep -i telegram`.
+   `401 Unauthorized` is the token, `400 chat not found` the chat ID or a bot
+   that is not in the chat.
+6. **Healthchecks.io (the operator, once).** In the check's *Integrations*,
+   add Healthchecks.io's own Telegram integration to the same chat. This is
+   the dead-man's switch: it is what reports the node, or Grafana, going
+   silent, and it needs no token in the cluster.
+7. **Measure (ADR-0059, decision 6).** After 24 hours, read
+   `kubectl top pods -n observability` at several times, or the *Memory by
+   namespace* panel, set each request from it in the component's values, and
+   update [Platform](platform.md#resource-budget).
+
+### When an alert arrives
+
+A message names the rule, the severity, the object and the value, and links
+to the panel. Firing alerts are repeated every 4 hours while they last; a
+resolved message follows when the condition clears.
+
+| Rule | First checks |
+|---|---|
+| `NodeMemoryLow` | *Memory by namespace* for what grew; `kubectl top pods -A --sort-by=memory`. A run in progress is the usual peak: let it finish, then compare with [the run's memory](data.md#memory-of-a-run). If a resident Pod grows without bound, restart it and open an issue |
+| `RootDiskUsageHigh` | Postgres' WAL first: `kubectl -n prod get cluster postgres` for a failing archive ([Backup and restore](#backup-and-restore)); then images (`sudo k3s crictl rmi --prune` on the node, by the operator) and VictoriaMetrics' volume |
+| `ContainerOOMKilled` | `kubectl -n <namespace> describe pod <pod>`: *Last State: OOMKilled*. A run's: its memory peak in the run's logs; a resident's: its working set on *Node*. Raise the limit or fix the cause, through a pull request and the [budget](platform.md#resource-budget) |
+| `PodRestarting` | `kubectl -n <namespace> logs <pod> --previous` and `describe pod` for the exit reason |
+| `WorkloadNotAvailable` | `kubectl -n <namespace> describe deploy/<name>` (or `sts`, `ds`) and its Pods' events: an image that does not pull, a Pod that does not get ready, no room to schedule |
+| `ArgoCDAppNotSyncedHealthy` | `argocd app get <name> --core` for the resource that is out of sync or degraded; a sync error names it |
+| `ScrapeTargetDown` | the target's Pod is running? Then a NetworkPolicy or a moved port: compare with `infra/observability/networkpolicy.yaml` and the scrape job |
+| `PostgresProdDown` | `kubectl -n prod get cluster postgres` and `kubectl -n prod logs postgres-1 -c postgres`; nothing runs until it is back ([Postgres](#postgres)) |
+| `DatasourceNoData` | a rule's metric disappeared: its exporter, or a renamed metric after an upgrade. `DatasourceError`: VictoriaMetrics did not answer |
+
+### Silence or pause an alert
+
+Viewers cannot create a silence, and a silence would not survive Grafana's
+restart. A rule that alerts for a known reason, during planned work, is
+paused in Git: set `isPaused: true` on it in
+`infra/grafana/provisioning/alerting.yaml`, bump
+`lagom.dev/config-revision` in `infra/grafana/values.yaml`, and merge; revert
+both afterwards. Until the merge, the 4-hour repeat limits the noise.
+
+### Change a rule, the contact point or a dashboard
+
+Edit the files in `infra/grafana/provisioning/`. Grafana reads the alerting
+files at start only and refuses to start when one is invalid, so a change to
+`alerting.yaml` also bumps `lagom.dev/config-revision` in
+`infra/grafana/values.yaml`. Dashboards are reread every 60 seconds. Keep each
+dashboard's `uid` and each panel's `id`: the rules link to them.
+
+### Revoke the bot
+
+If the token leaks, revoke it in BotFather (`/revoke`), seal the new one
+(*First deploy*, step 1) and merge. Until then Grafana's notifications fail,
+and its log says so; the dead-man's switch is unaffected.
+
 ## Backup and restore
 
 Only prod has a [database backup](platform.md#backups). For a new backup

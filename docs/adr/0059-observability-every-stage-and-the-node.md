@@ -25,6 +25,10 @@
     before adoption still holds (decision 6).
 - **Amended by:** [ADR-0060](0060-one-environment-merge-to-prod.md) (2026-12-13): staging is retired, so decisions 3 and
   5 apply to prod only.
+- **Built:** 2026-12-13, decisions 4, 5 and 9 (the metrics stack, Grafana,
+  and the *Node* and *Overview* dashboards), with ADR-0061's alerts.
+  Decisions 1, 2, 7 and 8, and the *Pipelines* dashboard, are not built;
+  decision 6's measurement follows the deploy.
 - **Amended by:** [ADR-0061](0061-alerts-from-grafana-to-telegram.md) (2026-12-13):
   alerts go to Telegram, sent by Grafana; the requirement "Alerts by e-mail,
   no notification token in the cluster" and decisions 3, 5 and 8 are amended
