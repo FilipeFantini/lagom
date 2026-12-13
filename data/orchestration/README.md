@@ -58,12 +58,16 @@ One image, `lagom-orchestration`, runs both the code server and every run Pod.
   (`+fct_conditions_hourly +dim_endurance_city` and the ERA5 view). `fct_conditions_hourly`
   is incremental: an hour is rebuilt when a load rewrote either of its inputs, so a day's
   load rewrites a day's hours, not the table. The budget spreads the
-  first backfill from 2024-02-01 (about 126,000 calls) over about six weeks, keeps a day
+  backfill from 2025-12-01 (about 26,900 calls) over about nine days, keeps a day
   under Open-Meteo's 10,000 and a month under its 300,000 beside the live runs, and in
   steady state is a ceiling: a (resource, city) with fewer than 7 days pending waits, so
   most daily runs make no request, report nothing and **skip the models**
   ([source](../sources/open_meteo/README.md#history-the-backfill-and-the-weekly-runs)). The
   air quality it loads belongs to the live asset's key: Dagster allows one producer a key.
+  A run launched by hand with the tag `lagom/open-meteo-restart` = `true` restarts the
+  history: its first load drops the Open-Meteo tables and the progress, and its `dbt build`
+  is a full refresh (`dbt_build_args`;
+  [runbook](../../docs/runbook.md#the-open-meteo-jobs)).
 - `lake_maintenance`, daily at 04:15 UTC: first delete the Open-Meteo forecast issues older
   than the environment's retention (7 days in staging, 30 in prod; it logs the count), and the
   `endurance.verdict_hourly` rows of those issues by the same cut-off (it logs that count too;
@@ -95,7 +99,9 @@ One image, `lagom-orchestration`, runs both the code server and every run Pod.
   prefix. A failed run is covered by `run_failure_alarm`.
 - `source_freshness`, hourly at :50 UTC: check dbt sources with declared
   freshness thresholds, through the `lake_read_only` target with the catalog
-  reader and the lake's read token (`READER_ENV`).
+  reader and the lake's read token (`READER_ENV`). A source measured by dlt's
+  `_dlt_load_id` (Open-Meteo's previous runs and ERA5) is reported as `newest load
+  (a load time, not an hour of data)`.
 
 See the [observability contract](../../docs/data.md#observability-contract)
 for the tags and materialization metadata. The implicit asset job used by
@@ -115,7 +121,9 @@ process of its own.
 A run launched with the tag `lagom/dbt-full-refresh: true` makes its `dbt build` a
 `--full-refresh`: the one way to rebuild `fct_conditions_hourly` whole, which needs more memory than
 a run has. No job or schedule sets it; the
-[runbook](../../docs/runbook.md#the-open-meteo-jobs) says how to launch it.
+[runbook](../../docs/runbook.md#the-open-meteo-jobs) says how to launch it. The history's
+restart tag, `lagom/open-meteo-restart: true`, makes the build a `--full-refresh` too: the
+restart drops bronze's earlier hours, which an incremental build would keep in gold.
 
 **The alarm** ([ADR-0033](../../docs/adr/0033-dagster-alerts-through-healthchecks.md)).
 Two sensors run in the code server, both `RUNNING` from the start (a test

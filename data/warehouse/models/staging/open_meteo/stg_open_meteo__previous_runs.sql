@@ -1,8 +1,5 @@
--- Silver: what the weather model said for each city and hour, `lead_day` days
--- before it. Lead 0 is the model's own value for the hour, with every variable,
--- and is the project's history. Leads 1 to 7 are the forecasts issued that many
--- days earlier, with five core variables; the other twelve columns are null on
--- those rows, by design.
+-- Silver: the weather model's own value for each city and hour (day 0 of Previous
+-- Runs), with every variable: the project's history.
 --
 -- `dlt_load_id` is the load that last wrote the row: dlt's merge replaces a row it loads
 -- again, load id included. fct_conditions_hourly reads it to rebuild only what a load
@@ -11,7 +8,6 @@
 select
     city_id::text as city_id,
     valid_at::timestamptz as valid_at,
-    lead_day::bigint as lead_day,
     _dlt_load_id::numeric(20, 8) as dlt_load_id,
     temperature_2m::double precision as temperature_c,
     relative_humidity_2m::double precision as relative_humidity_pct,

@@ -24,7 +24,7 @@ class OpenMeteoPolicy:
     # `--cities` of the pipeline: the five contrasting cities, or the whole list.
     cities: Literal["staging", "all"]
     # Forecasts as fetched are kept this many days, then maintenance deletes them
-    # (ADR-0057, decision 4). Previous Runs holds the forecasts by lead time.
+    # (ADR-0057, decision 4).
     forecast_retention_days: int
 
 

@@ -27,7 +27,7 @@ SETTINGS = pipeline.load_config(pipeline.CONFIG_PATH)
         (1, 1, 1.0),  # never less than one call
         (17, 7, 1.7),  # the weather forecast
         (16, 5, 1.6),  # air quality
-        (52, 14, 5.2),  # previous runs: 17 + 5 x 7 variables
+        (17, 14, 1.7),  # previous runs, a full chunk
     ],
 )
 def test_weighted_calls_reproduce_the_published_examples(
@@ -36,13 +36,13 @@ def test_weighted_calls_reproduce_the_published_examples(
     assert pipeline.weighted_calls(variables, days) == pytest.approx(expected)
 
 
-def test_previous_runs_request_has_52_variables() -> None:
+def test_previous_runs_requests_the_17_weather_variables_and_nothing_else() -> None:
     endpoint = SETTINGS.endpoints["previous_runs"]
 
+    assert endpoint.variables == SETTINGS.endpoints["forecast"].variables
     assert len(endpoint.variables) == 17
-    assert len(endpoint.requested_variables) == 52
-    assert endpoint.requested_variables[17] == "temperature_2m_previous_day1"
-    assert endpoint.requested_variables[-1] == "wind_gusts_10m_previous_day7"
+    assert not [name for name in endpoint.variables if "previous_day" in name]
+    assert endpoint.primary_key == ("city_id", "valid_at")
     assert len(SETTINGS.endpoints["era5"].variables) == 16
     assert "uv_index" not in SETTINGS.endpoints["era5"].variables
     assert len(SETTINGS.endpoints["air_quality"].variables) == 16
@@ -81,7 +81,7 @@ def parse(body: Any, **kwargs: Any) -> pipeline.Hourly:
     endpoint = SETTINGS.endpoints["forecast"]
     return pipeline.parse_hourly(
         body,
-        endpoint.requested_variables,
+        endpoint.variables,
         where="forecast for city 'delhi'",
         required_variable="temperature_2m",
         **kwargs,
@@ -94,7 +94,7 @@ def test_a_recorded_response_parses() -> None:
     assert len(hourly.times) == 48
     assert hourly.times[0] == datetime(2026, 11, 28, 0, 0, tzinfo=UTC)
     assert hourly.times[-1] == datetime(2026, 11, 29, 23, 0, tzinfo=UTC)
-    assert set(hourly.values) == set(SETTINGS.endpoints["forecast"].requested_variables)
+    assert set(hourly.values) == set(SETTINGS.endpoints["forecast"].variables)
 
 
 def test_a_response_not_in_utc_is_rejected() -> None:
@@ -166,28 +166,6 @@ def test_an_error_body_is_rejected_with_its_reason() -> None:
 
     with pytest.raises(pipeline.OpenMeteoError, match=r"Parameter 'hourly' is invalid"):
         parse(body)
-
-
-def test_previous_runs_rows_are_long_with_the_core_variables_at_lead_one_to_seven() -> None:
-    endpoint = SETTINGS.endpoints["previous_runs"]
-    city = CITIES[0]
-    hourly = pipeline.parse_hourly(
-        load_fixture("previous_runs_delhi"),
-        endpoint.requested_variables,
-        where="previous_runs for city 'delhi'",
-        required_variable="temperature_2m",
-    )
-
-    rows = pipeline.previous_runs_rows(city, hourly, endpoint)
-
-    assert len(rows) == 96 * 8
-    day0 = [r for r in rows if r["lead_day"] == 0]
-    lead3 = [r for r in rows if r["lead_day"] == 3]
-    assert len(day0) == len(lead3) == 96
-    assert set(day0[0]) == {"city_id", "valid_at", "lead_day", *endpoint.variables}
-    assert set(lead3[0]) == {"city_id", "valid_at", "lead_day", *endpoint.lead_variables}
-    assert lead3[0]["wind_gusts_10m"] == hourly.values["wind_gusts_10m_previous_day3"][0]
-    assert day0[0]["wind_gusts_10m"] == hourly.values["wind_gusts_10m"][0]
 
 
 # ------------------------------------------------------------------------------ planning

@@ -177,6 +177,34 @@ def test_a_history_run_spends_the_daily_budget_and_reports_what_remains(
     assert era5["air_quality_rows_loaded"] == 900
 
 
+@pytest.mark.parametrize(
+    ("tags", "restart"),
+    [
+        ({}, False),
+        ({"lagom/open-meteo-restart": "false"}, False),
+        ({"lagom/open-meteo-restart": "yes"}, False),
+        ({"lagom/open-meteo-restart": "true"}, True),
+    ],
+)
+def test_only_a_history_run_tagged_for_it_restarts_the_history(
+    monkeypatch: pytest.MonkeyPatch,
+    calls: list[tuple[str, dict[str, Any]]],
+    tags: dict[str, str],
+    restart: bool,
+) -> None:
+    monkeypatch.setenv(ENVIRONMENT_VAR, "prod")
+
+    _results(assets.open_meteo_history_bronze(build_asset_context(run_tags=tags)))
+
+    ((_, call),) = calls
+    assert call["restart"] is restart
+
+
+def test_the_restart_tag_is_the_one_the_pipeline_names_when_it_refuses_a_run() -> None:
+    assert assets.RESTART_TAG == "lagom/open-meteo-restart"
+    assert assets.pipeline.RESTART_TAG == assets.RESTART_TAG
+
+
 def test_a_history_run_that_made_no_request_reports_nothing_so_the_models_are_not_rebuilt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -217,12 +245,12 @@ def test_a_history_run_that_loaded_only_one_resource_still_reports_both_keys(
 def test_the_daily_budget_fits_the_free_tier() -> None:
     """Open-Meteo allows 10,000 a day and 300,000 a month, from both environments' IP.
 
-    The steady load of both environments is about 5,775 a day (the source README's table,
+    The steady load of both environments is about 5,675 a day (the source README's table,
     staging's 5 cities included); one history budget beside it stays under both limits, a
     month of it included. Only one environment backfills at a time (runbook, Watch the
     backfill): two budgets at once would not fit, so the rule is needed, not decorative.
     """
-    steady_a_day = 5_775
+    steady_a_day = 5_675
     day = steady_a_day + assets.HISTORY_MAX_WEIGHTED_CALLS
     assert day < 10_000
     assert 30 * day < 300_000

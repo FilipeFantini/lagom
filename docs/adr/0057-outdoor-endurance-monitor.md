@@ -18,6 +18,51 @@
   (rejected: no in-page filters), for this project's interactive pages only.
   The rejection stands for the earthquakes boards.
 
+**2026-12-13 amendment: the scope is cut, and the history is twelve months.** Decided by
+the operator in conversation on 2026-12-13. Prod's history backfill, started from
+2024-02-01, had reached 2024-10 and needed about 40 more days. The
+decisions below are left as accepted; these replace them where they differ.
+
+- **What stays.** Models A, B and C, with C as PCA only (decisions 5 and 6); one Lab page
+  that compares A, B and C and answers the hypotheses H1 to H5 of the project's
+  [issue](https://github.com/FilipeFantini/lagom/issues/172); and the Atlas.
+- **What leaves.** The Training Planner, the Data Observatory, forecast reliability, the
+  observed sources (decision 9), the other reductions and experiment tracking (decision
+  7): phases 4 and 5 of decision 10, whose issues
+  ([#176](https://github.com/FilipeFantini/lagom/issues/176),
+  [#177](https://github.com/FilipeFantini/lagom/issues/177)) close.
+- **stlite leaves** (decision 8's interactive pages, and the four gates it required
+  before the first one). The Lab is a `dct render` board: dbt Charts draws bar, line,
+  scatter, heatmap and histogram charts, which the comparison needs. So this record no
+  longer amends [ADR-0042](0042-the-dashboards-return-to-dbt-charts.md) decision 2 or the
+  `.html`-only publication of [ADR-0044](0044-per-job-credentials-and-the-dashboards-publishing-path.md)
+  and [ADR-0056](0056-the-data-console.md), and no longer revisits
+  [ADR-0043](0043-the-dashboards-filter-in-the-browser.md): every page of the project is a
+  board.
+- **The history is twelve months, from 2025-12-01**, so it covers every season
+  (decision 2 said 2024-02-01). Everything loaded before that day is discarded. Without
+  forecast reliability, Previous Runs is needed only for day 0, the model's own value for
+  the hour, which feeds `fct_conditions_hourly`: leads 1 to 7 are no longer requested or
+  kept, the table's key becomes `(city_id, valid_at)`, and the weekly request weighs 1.7
+  (17 variables), not 5.2. The backfill from 2025-12-01 is about 26,900 weighted calls for
+  203 cities, about nine days at 3,000 a day, and the steady load about 5,675 a day
+  ([source README](../../data/sources/open_meteo/README.md#the-call-budget)). Decision 4's
+  "forecast reliability comes from Previous Runs" lapses with it.
+- **The restart is a tagged run.** The stored history progress refuses another start, and
+  Previous Runs' key and columns change, so the history is restarted once by a run of
+  `open_meteo_history` launched with the tag `lagom/open-meteo-restart` = `true`: its first
+  load uses dlt's `drop_resources` refresh, which drops every table of the source with its
+  state and schema entries, and the same tag makes the run's dbt build a full refresh. One
+  tag, not two, so a restart cannot leave gold holding the discarded hours
+  ([runbook](../runbook.md#the-open-meteo-jobs)). Considered and rejected: deleting dlt's
+  state by hand in the catalog, which needed the owner's credential and left the old table
+  shape in place.
+- **Freshness of the history sources is measured by load time** (closes
+  [#214](https://github.com/FilipeFantini/lagom/issues/214)). Previous Runs and ERA5 are
+  checked by dlt's `_dlt_load_id`, the time of their last load, with warn after 9 days and
+  error after 16; the newest hour measured how far a backfill had got, and failed every
+  hour while one ran. The alarm's text says the timestamp is a load time.
+
 **2026-12-02 amendment.** [ADR-0058](0058-the-endurance-rule-set.md) chooses the
 rules' limits and amends decision 5's indices: wind chill replaces UTCI (Open-Meteo has
 no longwave radiation, and UTCI models a person walking), WBGT is computed by

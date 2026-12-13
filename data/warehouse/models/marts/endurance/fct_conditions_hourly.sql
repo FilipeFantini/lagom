@@ -1,5 +1,5 @@
 -- Gold: the conditions each city had, one row per city and hour (UTC): the
--- weather model's own value for the hour (Previous Runs, lead 0, the 17
+-- weather model's own value for the hour (Previous Runs, day 0, the 17
 -- variables) with the air quality for the same hour.
 --
 -- Every hour with a weather value is kept. The air quality is joined on, so an
@@ -9,8 +9,6 @@
 -- looks at the 17 weather variables, the air-quality row, and its ten variables
 -- that are not pollen. A row is flagged, never dropped or filled in.
 --
--- Leads 1 to 7 stay in silver: they are forecasts, not what the hour was.
---
 -- Every row joins the city dimension, so no row of this table has a city that is not
 -- in it. A city missing from the dimension would lose its rows here, and the
 -- reconciliation reconcile_conditions_vs_silver fails on the difference, loudly. The
@@ -19,7 +17,7 @@
 
 -- Incremental, because the table is about 5 million rows by 37 columns in prod and
 -- rebuilding it whole needs more memory than a run has (README, "The Open-Meteo
--- models"). A key (city, hour) is rebuilt when either input row for it, the day-0
+-- models"). A key (city, hour) is rebuilt when either input row for it, the
 -- previous-runs row or the air-quality row, was loaded after the newest one this table
 -- has already read: dlt's merge writes the id of its load into each row it loads, again
 -- or for the first time, and the table keeps the id of each input row it used. A time
@@ -48,8 +46,7 @@
             valid_at
         from {{ ref('stg_open_meteo__previous_runs') }}
         where
-            lead_day = 0
-            and dlt_load_id > (
+            dlt_load_id > (
                 select coalesce(max(built.previous_runs_load_id), 0) from {{ this }} as built
             )
 
@@ -145,4 +142,3 @@ inner join {{ ref('dim_endurance_city') }} as c
     on w.city_id = c.city_id
 left join {{ ref('stg_open_meteo__air_quality') }} as a
     on w.city_id = a.city_id and w.valid_at = a.valid_at
-where w.lead_day = 0

@@ -61,7 +61,7 @@ def history(destination: Destination[Any, Any], config: Path, **kwargs: Any) -> 
 HISTORY_COUNTS = {
     "open_meteo_cities": 2,
     "open_meteo_air_quality": 2 * 96,
-    "open_meteo_previous_runs": 2 * 96 * 8,
+    "open_meteo_previous_runs": 2 * 96,
     "open_meteo_era5": 2 * 96,
 }
 LIVE_COUNTS = {
@@ -304,16 +304,16 @@ def test_a_history_run_loads_every_resource_by_key(
     assert counts(destination) == HISTORY_COUNTS
     assert report.requests == 12
     assert (report.remaining_requests, report.remaining_weighted_calls) == (0, 0.0)
-    # Previous runs is long: day 0 holds every variable, leads 1..7 only the five core ones.
+    # Previous runs is the model's own value for each hour: one row per city and hour, every
+    # variable set.
     assert query(
         destination,
-        "select lead_day, count(*), count(temperature_2m), count(wind_gusts_10m), "
-        "count(dew_point_2m), count(uv_index) "
-        "from bronze.open_meteo_previous_runs group by 1 order by 1",
-    ) == [(0, 192, 192, 192, 192, 192)] + [(lead, 192, 192, 192, 0, 0) for lead in range(1, 8)]
+        "select count(*), count(temperature_2m), count(wind_gusts_10m), "
+        "count(dew_point_2m), count(uv_index) from bronze.open_meteo_previous_runs",
+    ) == [(192, 192, 192, 192, 192)]
     # The key is unique in every table.
     for table, key in (
-        ("open_meteo_previous_runs", "city_id, valid_at, lead_day"),
+        ("open_meteo_previous_runs", "city_id, valid_at"),
         ("open_meteo_era5", "city_id, valid_at"),
         ("open_meteo_air_quality", "city_id, valid_at"),
     ):
@@ -331,13 +331,18 @@ def test_a_history_run_loads_every_resource_by_key(
         )
     }
     assert "uv_index" not in columns and "sunshine_duration" in columns
-    # Lead rows hold what was forecast earlier for the same hour, not the day-0 value.
-    day0, lead1 = query(
-        destination,
-        "select temperature_2m from bronze.open_meteo_previous_runs "
-        "where city_id = 'delhi' and valid_at = '2026-11-15 06:00:00+00' order by lead_day limit 2",
-    )
-    assert day0 != lead1
+    # Previous runs has the key and the 17 weather variables, and no lead.
+    columns = {
+        name
+        for (name,) in query(
+            destination,
+            "select column_name from information_schema.columns "
+            "where table_schema = 'bronze' and table_name = 'open_meteo_previous_runs'",
+        )
+        if not name.startswith("_dlt_")
+    }
+    weather = pipeline.load_config(config_path).endpoints["previous_runs"].variables
+    assert columns == {"city_id", "valid_at", *weather}
 
 
 def test_history_requests_are_windows_of_at_most_the_chunk_in_utc(
@@ -357,7 +362,8 @@ def test_history_requests_are_windows_of_at_most_the_chunk_in_utc(
     # Time order: both resources of one chunk before the next chunk.
     assert [r["start_date"] for r in requests_sent] == ["2026-11-14"] * 6 + ["2026-11-16"] * 6
     previous = next(r for r in requests_sent if r["host"] == "previous-runs-api.open-meteo.com")
-    assert len(previous["hourly"].split(",")) == 52
+    weather = pipeline.load_config(config_path).endpoints["previous_runs"].variables
+    assert previous["hourly"].split(",") == list(weather)  # the 17 variables, no lead
     assert (
         "uv_index"
         not in next(r for r in requests_sent if r["host"].startswith("archive"))["hourly"]
@@ -402,16 +408,16 @@ def test_the_budget_stops_cleanly_and_the_next_run_resumes(
     serve: Serve, sent: Sent, destination: Destination[Any, Any], config_path: Path
 ) -> None:
     serve()
-    # A two-day chunk costs 5.2 for previous runs, 1.6 for air quality and 1.6 for ERA5, per city.
-    first = history(destination, config_path, max_weighted_calls=11.0)
+    # A two-day chunk costs 1.7 for previous runs, 1.6 for air quality and 1.6 for ERA5, per city.
+    first = history(destination, config_path, max_weighted_calls=4.0)
 
-    assert first.requests == 2  # 5.2 + 5.2, then 1.6 does not fit in the 0.6 left
-    assert first.weighted_calls == pytest.approx(10.4)
+    assert first.requests == 2  # 1.7 + 1.7, then 1.6 does not fit in the 0.6 left
+    assert first.weighted_calls == pytest.approx(3.4)
     assert first.remaining_requests == 10
     assert first.rows["open_meteo_cities"] == 2  # one pipeline run: the whole budget stopped it
-    # Every request of the history weighs 33.6 in all (two chunks, two cities, 5.2 + 1.6 + 1.6).
-    assert first.remaining_weighted_calls == pytest.approx(33.6 - 10.4)
-    assert counts(destination)["open_meteo_previous_runs"] == 2 * 48 * 8
+    # Every request of the history weighs 19.6 in all (two chunks, two cities, 1.7 + 1.6 + 1.6).
+    assert first.remaining_weighted_calls == pytest.approx(19.6 - 3.4)
+    assert counts(destination)["open_meteo_previous_runs"] == 2 * 48
     assert "open_meteo_era5" not in counts(destination)
 
     second = history(destination, config_path, max_weighted_calls=10_000)
@@ -429,7 +435,7 @@ def test_a_budget_too_small_for_the_next_request_asks_for_nothing(
 ) -> None:
     serve()
 
-    report = history(destination, config_path, max_weighted_calls=5.0)
+    report = history(destination, config_path, max_weighted_calls=1.5)  # the first weighs 1.7
 
     assert (report.requests, report.weighted_calls) == (0, 0.0)
     assert report.remaining_requests == 12
@@ -441,12 +447,13 @@ def test_batches_commit_as_they_go_and_leave_the_same_data(
 ) -> None:
     serve()
 
-    report = history(destination, make_config(history__batch_weighted_calls=6.0))
+    # Each request weighs 1.6 or 1.7, so a batch holds one.
+    report = history(destination, make_config(history__batch_weighted_calls=2.0))
 
     assert counts(destination) == HISTORY_COUNTS
     assert report.requests == 12
     # The city table goes with every pipeline run, 2 rows each: several batches ran.
-    assert report.rows["open_meteo_cities"] >= 2 * 6
+    assert report.rows["open_meteo_cities"] >= 2 * 12
 
 
 def test_a_failure_keeps_what_earlier_batches_loaded_and_the_rerun_completes(
@@ -562,6 +569,73 @@ def test_a_history_started_from_another_day_is_refused(
         pipeline.HistoryStateError, match=r"started from 2026-11-14, not 2026-11-15"
     ):
         history(destination, config_path, since=HISTORY_FIRST_DAY + timedelta(days=1))
+
+
+def test_the_refusal_names_the_restart_tag(
+    serve: Serve, destination: Destination[Any, Any], config_path: Path
+) -> None:
+    serve()
+    history(destination, config_path)
+
+    with pytest.raises(pipeline.HistoryStateError, match="tagged lagom/open-meteo-restart=true"):
+        history(destination, config_path, since=HISTORY_FIRST_DAY + timedelta(days=1))
+
+
+def test_a_restart_drops_every_table_and_the_progress_and_loads_from_the_new_day(
+    serve: Serve, sent: Sent, destination: Destination[Any, Any], config_path: Path
+) -> None:
+    serve()
+    history(destination, config_path)
+    live(destination, config_path)
+    restart_day = HISTORY_FIRST_DAY + timedelta(days=2)
+
+    report = history(destination, config_path, since=restart_day, restart=True)
+
+    # Only the days from the new start, in every history table; the forecast, which a live
+    # run writes, is gone until the next one.
+    two_days = {
+        "open_meteo_cities": 2,
+        "open_meteo_air_quality": 2 * 48,
+        "open_meteo_previous_runs": 2 * 48,
+        "open_meteo_era5": 2 * 48,
+    }
+    assert counts(destination) == two_days
+    assert report.requests == 6
+    assert query(
+        destination, "select min(valid_at)::date::text from bronze.open_meteo_previous_runs"
+    ) == [(restart_day.isoformat(),)]
+    # The progress restarted too: the old start is refused now, and the new one resumes with
+    # nothing to ask for.
+    with pytest.raises(pipeline.HistoryStateError, match=f"started from {restart_day}"):
+        history(destination, config_path)
+    before = len(sent())
+    resumed = history(destination, config_path, since=restart_day)
+    assert (resumed.requests, len(sent())) == (0, before)
+    assert counts(destination) == two_days
+
+
+def test_a_restart_that_fails_before_its_first_load_leaves_the_lake_as_it_was(
+    serve: Serve,
+    requests_mock: rm.Mocker,
+    destination: Destination[Any, Any],
+    config_path: Path,
+) -> None:
+    serve()
+    history(destination, config_path)
+    requests_mock.get(
+        rm.ANY,
+        additional_matcher=lambda r: "previous-runs-api" in r.url,
+        status_code=400,
+        json={"error": True, "reason": "Cannot initialize WeatherVariable from invalid String"},
+    )
+
+    with pytest.raises(pipeline.OpenMeteoError, match="HTTP 400"):
+        history(destination, config_path, since=HISTORY_FIRST_DAY + timedelta(days=2), restart=True)
+
+    assert counts(destination) == HISTORY_COUNTS
+    requests_mock.reset_mock()
+    serve()
+    assert history(destination, config_path).requests == 0  # the old progress stands
 
 
 def test_a_history_response_for_another_window_is_rejected(

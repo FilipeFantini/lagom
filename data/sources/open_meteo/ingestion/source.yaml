@@ -22,8 +22,10 @@ http:
 
 # Open-Meteo counts a request by its variables and days (pipeline.weighted_calls).
 history:
-  # Backfill start (ADR-0057): Previous Runs is complete from 2024-01-19.
-  since: 2024-02-01
+  # Backfill start: twelve months, so the history covers every season (operator's decision of
+  # 2026-12-13, ADR-0057 amendment). Days before it are not loaded. Changing it needs a restart
+  # of the history (docs/runbook.md, Restart the history).
+  since: 2025-12-01
   # Days one request may span; longer requests count as several calls.
   chunk_days: 14
   # A request costs the same for one day as for fourteen, so a (resource, city) with
@@ -56,14 +58,6 @@ weather_variables:
   - wet_bulb_temperature_2m
   - vapour_pressure_deficit
   - sunshine_duration
-
-# Variables that also come as forecasts issued 1 to lead_days days earlier.
-previous_runs_variables:
-  - temperature_2m
-  - relative_humidity_2m
-  - precipitation
-  - wind_speed_10m
-  - wind_gusts_10m
 
 air_quality_variables:
   - pm10
@@ -101,12 +95,11 @@ resources:
     forecast_days: 5
     primary_key: [city_id, valid_at]
     required_variable: pm2_5
-  # What each forecast said 1 to 7 days ahead, and day 0, the history.
+  # The weather model's own value for each past hour (day 0 of Previous Runs), the history.
   previous_runs:
     table: open_meteo_previous_runs
     url: https://previous-runs-api.open-meteo.com/v1/forecast
-    lead_days: 7
-    primary_key: [city_id, valid_at, lead_day]
+    primary_key: [city_id, valid_at]
     required_variable: temperature_2m
   # The ERA5 reanalysis, an independent reference. It returns no UV index.
   era5:

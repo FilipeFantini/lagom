@@ -985,11 +985,11 @@ the table is small, and a full refresh there is `dbt build --full-refresh` from 
 workstation attached to its lake. The table is rebuilt in one statement, so a run killed
 midway leaves the old table.
 
-**Watch the backfill.** The history job loads from 2024-02-01, within 3,000 weighted calls a
-day: for 203 cities about 126,000 calls, six weeks; for the 5 staging cities about 3,100,
-two days. **Only one environment backfills at a time.** Both history jobs have the same
+**Watch the backfill.** The history job loads from 2025-12-01, within 3,000 weighted calls a
+day: for 203 cities about 26,900 calls, about nine days; for the 5 staging cities about 660,
+one run. **Only one environment backfills at a time.** Both history jobs have the same
 budget, at the same hour, and the quota is per IP address: two backfills together spend
-6,000 calls in minutes beside about 5,775 a day of both environments' steady load, past both the hourly (5,000)
+6,000 calls in minutes beside about 5,675 a day of both environments' steady load, past both the hourly (5,000)
 and the daily (10,000) limits, and prod's next live runs fail with a 429. So prod's image,
 which starts its history schedule, is pinned only after staging's backfill logs
 `remaining: 0`. Each run logs its progress:
@@ -1013,14 +1013,17 @@ kubectl -n staging exec <postgres-pod> -c postgres -- psql -d dagster -At -c \
 `select run_id, status, start_time, end_time from runs where pipeline_name like
 'open_meteo%' order by create_timestamp` lists the runs, with their status and times.
 
-`remaining: 12000 requests, 98000.0 weighted calls; waiting for more days: 0 (resource, city)
+`remaining: 14600 requests, 23900.0 weighted calls; waiting for more days: 0 (resource, city)
 pairs` falls by about 3,000 calls a day (prod's UI shows it as metadata on the asset
 `open_meteo/era5`). It reaches `remaining: 0` when the history has caught up; from then a run
 asks for a week at a time, so most daily runs log `0 requests` and `no request made: the models
-are not rebuilt`, and the models rebuild about once a week. **Until it catches up,
-`dbt source freshness` reports errors for previous runs and ERA5, truthfully**: the newest hour
-loaded is long ago. Check every few days that the figure falls; a run that fails does not
-stop the backfill, because the next one resumes from the state.
+are not rebuilt`, and the models rebuild about once a week. `dbt source freshness` measures
+previous runs and ERA5 by the time of their last load, not by the newest hour, so it passes
+during the backfill while the job loads every day, and after it while a load comes at least
+every 9 days (warn) or 16 (error); its message says `newest load (a load time, not an hour of
+data)`. How far the history has got is `remaining:` and the asset's `watermark`, not the
+freshness check. Check every day of the backfill that the figure falls; a run that fails does
+not stop the backfill, because the next one resumes from the state.
 
 **What a 429 means.** `OpenMeteoError: forecast (https://api.open-meteo.com/v1/forecast) for
 city 'delhi': HTTP 429 after 4 attempts: Daily API request limit exceeded` is the free tier's
@@ -1031,19 +1034,64 @@ says so in the reason and clears in minutes; the retry (10, 20 and 40 seconds) u
 outlasts it. Look at the sum of both environments' weighted calls, logged by each run
 (`loaded 845 rows for forecast (5 requests, 8.5 weighted calls)`), before raising a budget.
 
-**Reset the history by hand.** The progress is dlt's state, saved in the lake with each load.
-Starting the history again, from `since` in `source.yaml` or another day, is a decision and
-costs the whole backfill's calls again (the rows merge, so nothing duplicates). With the
-environment's lake attached read-write (the same attach as the code in `lake.py`), delete the
-pipeline's state, and the next run starts from `history.since`:
+**Restart the history.** The progress is dlt's state, saved in the lake with each load, and
+it records the day the history started. A run with another `history.since` fails with
+`HistoryStateError: previous_runs: its history was started from 2024-02-01, not 2025-12-01 …
+tagged lagom/open-meteo-restart=true`. Starting again is a decision (the operator moved the
+start to 2025-12-01 on 2026-12-13, ADR-0057's amendment), and it costs the whole backfill's
+calls again. It is one run of `open_meteo_history`, launched by hand with the tag
+`lagom/open-meteo-restart` set to `true`. That run:
+
+- drops every Open-Meteo table in bronze (forecast, air quality, previous runs, ERA5,
+  cities), with dlt's state and schema entries for them, in its first load (dlt's
+  `drop_resources` refresh), then loads the history from `history.since` and recreates the
+  tables in the code's current shape;
+- builds the history models whole (`dbt build --full-refresh`), so `fct_conditions_hourly`
+  holds only the hours bronze holds. No `lagom/dbt-full-refresh` tag is needed, nor a larger
+  limit: the table then holds that run's load alone (about 200,000 rows in prod);
+- leaves the forecast table missing until the next live run. That run asks for air quality
+  only at 10:20 and 22:20, because the history's air-quality backfill has already filled the
+  table, so the newest air quality (today and the days ahead) is missing until then.
+
+**When.** After the image that changes `history.since` is pinned, and before the next 03:40
+UTC: the scheduled history run fails with `HistoryStateError` every day until the restart.
+Launch it right after a live run has finished (it starts at :20 of every even hour), so the
+history run has the slot before the next one, and away from 06:00 and 18:00 UTC: the `usgs`
+run's dashboards build dbt's documentation, which reads the forecast's view. Right after the
+08:20 or 20:20 live run is best: the restart takes up to an hour, and the next scheduled live
+run, at 10:20 or 22:20, is an air-quality hour.
+
+**How.** On the `open_meteo_history` job page, open the Launchpad, and in *Edit tags* add
+`lagom/open-meteo-restart` with the value `true` (the job's own tags, `dagster-k8s/config`
+included, stay as they are). Launch. Then launch `open_meteo_live` by hand as soon as the
+restart succeeds, so the forecast comes back.
+
+**Check.** The restart's log has `lagom/open-meteo-restart=true: dropping every Open-Meteo
+table`, the `remaining:` line (about 23,900 weighted calls left after a full first day), and
+dbt's `PASS=` with no error. Then, read-only:
 
 ```sql
-DELETE FROM lake.bronze._dlt_pipeline_state WHERE pipeline_name = 'open_meteo';
+SELECT min(valid_at), count(*) FROM lake.bronze.open_meteo_previous_runs;  -- 2025-12-01
+SELECT min(valid_at) FROM lake.gold.fct_conditions_hourly;                -- 2025-12-01
+SELECT column_name FROM information_schema.columns
+WHERE table_schema = 'bronze' AND table_name = 'open_meteo_previous_runs'
+  AND column_name = 'lead_day';                                            -- no row
 ```
 
-Tried against a DuckLake on disk: the next run asked for the history from the start, and
-loaded the same rows. A different `--since` than the one the history started with is refused
-(`HistoryStateError`), so to move the start, reset first.
+The next day's scheduled history run must resume (no `HistoryStateError`, `remaining:`
+falling). Until the forecast is back, the hourly `source_freshness` fails on
+`open_meteo.forecast`, and the lake's verdicts and forecast gold stay those of the last live
+run before the restart. **Never repeat the tag once the restart's first load has
+committed**: a second restart drops what the first loaded and starts the backfill again. If
+the restart fails, the queries above say which case it is: a Previous Runs table without
+`lead_day` that starts at 2025-12-01 means its first load committed, and the scheduled runs
+resume from it. If `fct_conditions_hourly` still starts before 2025-12-01 (the run failed
+before its dbt step), launch the history job by hand with `lagom/dbt-full-refresh` set to
+`true` instead: during the backfill the run always loads something, so its dbt step runs, and
+the table is small enough for the run's normal limit. A table that still has `lead_day` means
+nothing was dropped, and the restart is launched again with its tag. Tested against a DuckLake on disk with a SQLite
+catalog (`data/orchestration/tests/test_open_meteo_restart.py`), not yet against prod's
+Postgres catalog.
 
 **Retention.** `lake_maintenance` deletes the forecast issues older than the retention before
 it compacts, and logs `deleted N Open-Meteo forecast rows issued more than 7 days ago`. The

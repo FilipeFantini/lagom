@@ -55,10 +55,10 @@ PIPELINE_PATH = Path(__file__).resolve().parents[1] / "ingestion" / "pipeline.py
 AIR_QUALITY_HOURS_UTC = (10, 22)
 
 # Weighted calls one history run may spend (Open-Meteo allows 10,000 a day and 300,000 a
-# month, shared by both environments and by the live runs, about 5,775 a day). 3,000 a day
-# keeps the day under the limit and finishes the first backfill, about 126,000 calls from
-# 2024-02-01, in about six weeks; the month stays under 300,000. In steady state a week of
-# history is about 1,700 calls, so the budget is a ceiling there, not a rate.
+# month, shared by both environments and by the live runs, about 5,675 a day). 3,000 a day
+# keeps the day under the limit and finishes the backfill from 2025-12-01, about 26,900 calls
+# (README, "The call budget"), in about nine days; the month stays under 300,000. In steady
+# state a week of history is about 1,000 calls, so the budget is a ceiling there, not a rate.
 HISTORY_MAX_WEIGHTED_CALLS = 3_000
 
 LIVE_GROUP = "open_meteo"
@@ -76,6 +76,13 @@ def _load_pipeline() -> ModuleType:
 
 
 pipeline = _load_pipeline()
+
+# A run of the history job tagged with this set to "true" restarts the history from
+# `history.since`: its first load drops every Open-Meteo table and dlt's progress first
+# (pipeline.run_history, `restart`). The same tag makes the run's dbt build whole
+# (lagom_orchestration/definitions.py, dbt_build_args), so gold loses the hours the restart
+# dropped. No job or schedule sets it: it is for a run launched by hand (docs/runbook.md).
+RESTART_TAG = pipeline.RESTART_TAG
 
 
 def _now() -> datetime:
@@ -210,7 +217,7 @@ def open_meteo_live_bronze(context: AssetExecutionContext) -> Iterator[Materiali
             kinds=KINDS,
             tags={STAGE_TAG: "ingest"},
             skippable=True,
-            description="What the weather model said, by lead time, hour by hour (bronze).",
+            description="The weather model's own value for each past hour (bronze).",
         ),
         AssetSpec(
             _key("era5"),
@@ -228,13 +235,24 @@ def open_meteo_history_bronze(context: AssetExecutionContext) -> Iterator[Materi
     Previous runs, then air quality, then ERA5, in time order, so the lake holds the
     same days of each whenever the budget stops the run. The air-quality rows it loads
     belong to the live asset's key; they are reported here as `air_quality_rows_loaded`.
+
+    A run tagged `RESTART_TAG` = "true" drops every Open-Meteo table and the history's
+    progress first, and loads from `history.since` (docs/runbook.md, Restart the history).
     """
     policy = open_meteo_policy()
+    # The run's tags, read through the op's context, which a test's directly invoked asset has too.
+    restart = context.op_execution_context.run_tags.get(RESTART_TAG) == "true"
+    if restart:
+        context.log.warning(
+            f"{RESTART_TAG}=true: dropping every Open-Meteo table and the history's progress, "
+            "then loading the history from history.since"
+        )
     report = pipeline.run_history(
         "ducklake",
         now=_now(),
         subset=policy.cities,
         max_weighted_calls=HISTORY_MAX_WEIGHTED_CALLS,
+        restart=restart,
     )
     context.log.info(
         f"loaded {sum(report.rows.values())} rows ({report.requests} requests, "

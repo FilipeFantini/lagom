@@ -4,8 +4,8 @@
 --   madrid  in Europe: pollen is a number (zero out of season)
 --   delhi   outside Europe: every pollen column is null, as the API gives it
 -- What they exercise:
---   previous_runs   hours 00:00 to 02:00 of 2026-11-20 at lead 0 (17 variables) and
---                   lead 1 (the five core variables; the other twelve are null)
+--   previous_runs   hours 00:00 to 02:00 of 2026-11-20, the model's own value (17
+--                   variables)
 --   air_quality     the same three hours, and the forecast hours 12:00 and 13:00 of
 --                   2026-11-28; 14:00 has none, as the last days of a forecast
 --   forecast        two issues of each city (10:00 and 12:00 on 2026-11-28), the
@@ -41,7 +41,6 @@ insert into bronze.open_meteo_cities values
 create or replace table bronze.open_meteo_previous_runs (
     city_id varchar,
     valid_at timestamp with time zone,
-    lead_day bigint,
     temperature_2m double,
     relative_humidity_2m double,
     dew_point_2m double,
@@ -62,18 +61,12 @@ create or replace table bronze.open_meteo_previous_runs (
 );
 
 insert into bronze.open_meteo_previous_runs values
-    ('madrid', '2026-11-20 00:00:00+00', 0, 14.0, 60.0, 6.0, 1013.0, 0.0, 25.0, 8.0, 180.0, 15.0, 0.0, 0.0, 0.0, 0.0, 0.0, 10.0, 0.8, 0.0),
-    ('madrid', '2026-11-20 00:00:00+00', 1, 15.0, 60.0, null, null, 0.0, null, 8.0, null, 15.0, null, null, null, null, null, null, null, null),
-    ('madrid', '2026-11-20 01:00:00+00', 0, 14.5, 59.0, 6.0, 1013.0, 0.0, 25.0, 9.0, 180.0, 16.0, 100.0, 60.0, 40.0, 0.5, 1.0, 10.0, 0.8, 1200.0),
-    ('madrid', '2026-11-20 01:00:00+00', 1, 15.5, 59.0, null, null, 0.0, null, 9.0, null, 16.0, null, null, null, null, null, null, null, null),
-    ('madrid', '2026-11-20 02:00:00+00', 0, 15.0, 100.0, 6.0, 1013.0, 0.0, 100.0, 0.0, 180.0, 0.0, 200.0, 120.0, 80.0, 1.0, 1.0, 10.0, 0.8, 2400.0),
-    ('madrid', '2026-11-20 02:00:00+00', 1, 16.0, 100.0, null, null, 0.0, null, 0.0, null, 0.0, null, null, null, null, null, null, null, null),
-    ('delhi', '2026-11-20 00:00:00+00', 0, 24.0, 60.0, 16.0, 1013.0, 0.0, 25.0, 8.0, 180.0, 15.0, 0.0, 0.0, 0.0, 0.0, 0.0, 20.0, 0.8, 0.0),
-    ('delhi', '2026-11-20 00:00:00+00', 1, 25.0, 60.0, null, null, 0.0, null, 8.0, null, 15.0, null, null, null, null, null, null, null, null),
-    ('delhi', '2026-11-20 01:00:00+00', 0, 24.5, 59.0, 16.0, 1013.0, 0.0, 25.0, 9.0, 180.0, 16.0, 100.0, 60.0, 40.0, 0.5, 1.0, 20.0, 0.8, 1200.0),
-    ('delhi', '2026-11-20 01:00:00+00', 1, 25.5, 59.0, null, null, 0.0, null, 9.0, null, 16.0, null, null, null, null, null, null, null, null),
-    ('delhi', '2026-11-20 02:00:00+00', 0, 25.0, 100.0, 16.0, 1013.0, 0.0, 100.0, 0.0, 180.0, 0.0, 200.0, 120.0, 80.0, 1.0, 1.0, 20.0, 0.8, 2400.0),
-    ('delhi', '2026-11-20 02:00:00+00', 1, 26.0, 100.0, null, null, 0.0, null, 0.0, null, 0.0, null, null, null, null, null, null, null, null);
+    ('madrid', '2026-11-20 00:00:00+00', 14.0, 60.0, 6.0, 1013.0, 0.0, 25.0, 8.0, 180.0, 15.0, 0.0, 0.0, 0.0, 0.0, 0.0, 10.0, 0.8, 0.0),
+    ('madrid', '2026-11-20 01:00:00+00', 14.5, 59.0, 6.0, 1013.0, 0.0, 25.0, 9.0, 180.0, 16.0, 100.0, 60.0, 40.0, 0.5, 1.0, 10.0, 0.8, 1200.0),
+    ('madrid', '2026-11-20 02:00:00+00', 15.0, 100.0, 6.0, 1013.0, 0.0, 100.0, 0.0, 180.0, 0.0, 200.0, 120.0, 80.0, 1.0, 1.0, 10.0, 0.8, 2400.0),
+    ('delhi', '2026-11-20 00:00:00+00', 24.0, 60.0, 16.0, 1013.0, 0.0, 25.0, 8.0, 180.0, 15.0, 0.0, 0.0, 0.0, 0.0, 0.0, 20.0, 0.8, 0.0),
+    ('delhi', '2026-11-20 01:00:00+00', 24.5, 59.0, 16.0, 1013.0, 0.0, 25.0, 9.0, 180.0, 16.0, 100.0, 60.0, 40.0, 0.5, 1.0, 20.0, 0.8, 1200.0),
+    ('delhi', '2026-11-20 02:00:00+00', 25.0, 100.0, 16.0, 1013.0, 0.0, 100.0, 0.0, 180.0, 0.0, 200.0, 120.0, 80.0, 1.0, 1.0, 20.0, 0.8, 2400.0);
 
 -- dlt writes the id of the load that last wrote each row, as text with a varying number of
 -- decimals.

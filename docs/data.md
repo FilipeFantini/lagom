@@ -35,7 +35,12 @@ disposition, API window, backfills, input checks and replay limits.
 Open-Meteo is the second ([ADR-0057](adr/0057-outdoor-endurance-monitor.md)).
 Its pipeline is a Python loop rather than the REST source, because the API
 answers in columns, and it keeps its backfill progress in dlt's state. Bronze
-holds forecasts as issued, air quality, previous runs by lead time and ERA5. The
+holds forecasts as issued, air quality, and two histories from 2025-12-01 (twelve
+months, so every season): the weather model's own value for each hour (Previous Runs,
+day 0) and ERA5. Forecast reliability, and so the earlier leads of Previous Runs, left
+the scope on 2026-12-13 ([ADR-0057](adr/0057-outdoor-endurance-monitor.md), amendment).
+A run tagged `lagom/open-meteo-restart` restarts the history
+([runbook](runbook.md#the-open-meteo-jobs)). The
 [source documentation](../data/sources/open_meteo/README.md) describes the keys,
 the call budget, the backfill and the replay limits. Dagster runs it as two jobs, `open_meteo_live`
 and `open_meteo_history` ([jobs](#orchestration--dagster-jobs)); the environment picks its cities
@@ -162,7 +167,7 @@ warehouse project into one image.
 |---|---|---|
 | `usgs` | At 06:00 and 18:00 | Ingest USGS revisions, then build and test silver and gold |
 | `open_meteo_live` | Every two hours at :20 (`20 */2 * * *`) | Load the newest weather forecasts for the environment's cities, and air quality at 10:20 and 22:20 (and on any run while its table has no rows); then build the cities', the forecast's and the rules' models, then judge the new forecast issue and store its [verdicts](#endurance-verdicts), then build the models over them |
-| `open_meteo_history` | Daily at 03:40 | Load past days within 3,000 weighted calls (a six-week backfill from 2024-02-01, then about one request a week per city); then build the history models, only if it loaded something. Stopped after an hour, not the 25 minutes of every other run |
+| `open_meteo_history` | Daily at 03:40 | Load past days within 3,000 weighted calls (a backfill of about nine days from 2025-12-01, then about one request a week per city); then build the history models, only if it loaded something. Stopped after an hour, not the 25 minutes of every other run. A run launched by hand with the tag `lagom/open-meteo-restart` drops the Open-Meteo tables and the progress first, and builds the history models whole |
 | `lake_maintenance` | Daily at 04:15 | Delete the Open-Meteo forecast issues and their hourly verdicts past the environment's retention (7 days in staging, 30 in prod), compact small files, expire snapshots older than seven days, delete unreferenced files and refresh the catalog reader's grants |
 | `dashboards` | After a successful `usgs` run | Render, reconcile and publish reports, then dbt's documentation |
 | `source_freshness` | Hourly at :50 | Read the lake and check every dbt source with a freshness threshold, including the verdicts |
@@ -171,7 +176,7 @@ The Open-Meteo jobs take their turn in the same run slot, under a pipeline tag o
 (`open_meteo`, one at a time, since both save the same dlt state), and use the same
 resources and credentials as `usgs`. Open-Meteo's free tier allows 10,000 weighted calls a
 day and 300,000 a month, from one IP address shared by staging and prod: the live runs cost
-about 5,775 a day in prod and the history budget adds at most 3,000, so a day stays under
+about 5,675 a day in prod and the history budget adds at most 3,000, so a day stays under
 10,000 and a month under 300,000 ([source](../data/sources/open_meteo/README.md#the-call-budget)).
 That holds while only one environment backfills: staging's backfill (about two days) must
 reach `remaining: 0` before prod's history job first runs, or the two budgets together pass
@@ -356,9 +361,10 @@ after the reports and still 736 MiB after the documentation: the
 documentation step, catalog generation included, stayed below the render
 ([#152](https://github.com/FilipeFantini/lagom/issues/152)).
 
-The Open-Meteo history table is the largest in the platform: about 5 million rows by 37
-columns in prod, and incremental, so a run builds only the keys loaded since the last
-build. Measured against synthetic bronze at prod size in a container limited to 1 GiB, running
+The Open-Meteo history table is the largest in the platform: about 1.8 million rows by 37
+columns in prod a year after its start on 2025-12-01 (it held about 5 million when the
+history started from 2024-02-01, and the figures below are from then), and incremental, so
+a run builds only the keys loaded since the last build. Measured against synthetic bronze at prod size in a container limited to 1 GiB, running
 the Dagster job (2026-11-28; HTTP mocked, local lake, not R2): one day's history batch peaks at
 791 MiB of anonymous memory with DuckDB limited to 256 MiB and 188 MiB of spill under `/tmp`,
 and the live job at 735 MiB.
@@ -380,10 +386,14 @@ committed stay and the next run resumes, and the choices are DuckDB's memory lim
 run, a larger limit for history runs (a budget change), or a smaller daily budget (a longer
 backfill). In prod a request to Previous Runs took about 5.6 s, against about 1 s in staging,
 so a full budget took longer than the 25 minutes every run had, and the history job's stop is
-an hour ([runbook](runbook.md#the-open-meteo-jobs)). A full refresh of the table needs about 1.6 to 1.8 GiB and is not run in a run Pod
+an hour ([runbook](runbook.md#the-open-meteo-jobs)). Those requests asked Previous Runs for 52
+variables, its leads included; since 2026-12-13 they ask for 17, so a full budget holds about
+1,830 requests instead of about 1,070, and the first runs after the restart measure the new
+duration (not measured yet). A full refresh of the table needs about 1.6 to 1.8 GiB and is not run in a run Pod
 ([runbook](runbook.md#the-open-meteo-jobs),
-[warehouse](../data/warehouse/README.md#the-open-meteo-models)). Staging, with 5 cities, is 40
-times smaller.
+[warehouse](../data/warehouse/README.md#the-open-meteo-models)); the one exception is the
+restart's own, which rebuilds the table from that run's load alone, about 200,000 rows.
+Staging, with 5 cities, is 40 times smaller.
 
 ## Add a source
 

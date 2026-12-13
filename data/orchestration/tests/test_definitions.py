@@ -797,6 +797,13 @@ def test_the_maintenance_op_passes_the_environments_retention_and_the_clock(  # 
         ({"lagom/dbt-full-refresh": "false"}, ["build"]),
         ({"lagom/dbt-full-refresh": "yes"}, ["build"]),
         ({"lagom/dbt-full-refresh": "true"}, ["build", "--full-refresh"]),
+        # A restart of the Open-Meteo history rebuilds whole on its own tag.
+        ({"lagom/open-meteo-restart": "true"}, ["build", "--full-refresh"]),
+        ({"lagom/open-meteo-restart": "false"}, ["build"]),
+        (
+            {"lagom/open-meteo-restart": "true", "lagom/dbt-full-refresh": "true"},
+            ["build", "--full-refresh"],
+        ),
     ],
 )
 def test_only_a_run_tagged_for_it_rebuilds_the_incremental_models_whole(
@@ -807,10 +814,11 @@ def test_only_a_run_tagged_for_it_rebuilds_the_incremental_models_whole(
     assert dbt_build_args(tags) == expected
 
 
-def test_no_job_or_schedule_carries_the_full_refresh_tag(defs) -> None:  # type: ignore[no-untyped-def]
-    from lagom_orchestration.definitions import FULL_REFRESH_TAG
+def test_no_job_or_schedule_carries_the_full_refresh_or_the_restart_tag(defs) -> None:  # type: ignore[no-untyped-def]
+    from lagom_orchestration.definitions import FULL_REFRESH_TAG, RESTART_TAG
 
-    assert not [j.name for j in defs.resolve_all_job_defs() if FULL_REFRESH_TAG in j.tags]
+    for tag in (FULL_REFRESH_TAG, RESTART_TAG):
+        assert not [j.name for j in defs.resolve_all_job_defs() if tag in j.tags]
 
 
 def test_the_runbooks_full_refresh_tag_keeps_the_runs_request_and_credentials(defs) -> None:  # type: ignore[no-untyped-def]
