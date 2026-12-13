@@ -122,7 +122,7 @@ dagster-user-deployments:
         # .github/workflows/images.yml, as `<commit sha>@<digest>` (ADR-0060):
         # tools/pin_image.py rewrites the tag line below and nothing else.
         # The code location needs HEARTBEAT_URL, set below.
-        tag: "c61a9b068b1ca0da96863bb85013ee7f14c1fbce@sha256:f7fb5a96abc21c60016151ed5cfa436ec5927d6a3284769cd6946f037a30ec6d"
+        tag: "f577c5ec5b382b132156556e183de9121ec2c4ea@sha256:1906a35d9fc59c01f043796fe2723ba7cc216276ac8bc87a6c590bb784395133"
         pullPolicy: IfNotPresent
       dagsterApiGrpcArgs: ["-m", "lagom_orchestration.definitions"]
       port: 3030
