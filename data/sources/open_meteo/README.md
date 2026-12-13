@@ -232,7 +232,7 @@ uv run --project data/sources/open_meteo python data/sources/open_meteo/ingestio
 
 `--destination` and `--cities` have no default, so a run never writes somewhere,
 or for a number of cities, nobody chose. `--cities dev` selects the five cities
-of the `dev` subset (flagged `in_staging`, below); `all` the whole list.
+of the `dev` subset (flagged `in_dev`, below); `all` the whole list.
 
 ### Which cities an environment loads
 
@@ -313,7 +313,7 @@ request. Silver is a set of views, so only gold is rewritten
 [`cities.csv`](cities.csv) has 203 rows, the seed of the project. Columns:
 `city_id` (a stable lowercase slug), `name`, `country_code`, `continent`,
 `latitude`, `longitude`, `elevation_m`, `timezone`, `population`, `koppen_class`,
-`in_staging` (the `dev` subset, below) and `selection_note` (why the city is in the list). `koppen_class` is the one
+`in_dev` (the `dev` subset, below) and `selection_note` (why the city is in the list). `koppen_class` is the one
 climate column, and it is a lookup, not something the data was asked: the project uses it
 for one thing, the ACSM heat region of each city's heat limits
 ([ADR-0058](../../../docs/adr/0058-the-endurance-rule-set.md)). The climate regimes the
@@ -364,10 +364,13 @@ geocoding; the column is the artefact.
 subtropical megacity), La Paz (3,782 m, southern hemisphere), Singapore
 (equatorial, humid), Madrid (Mediterranean plateau, pollen) and Fairbanks
 (subarctic, continental, the coldest). A local run loads only these, so it is
-small and cheap. The column that flags them keeps the name of the retired staging
-environment, `in_staging`: it is a column of `bronze.open_meteo_cities`, whose
-columns are frozen (`schema_contract`), so renaming it would fail prod's next live
-run ([ADR-0060](../../../docs/adr/0060-one-environment-merge-to-prod.md)).
+small and cheap. The column `in_dev` flags them. It was `in_staging` until the
+staging environment was retired
+([ADR-0060](../../../docs/adr/0060-one-environment-merge-to-prod.md)): the columns of
+`bronze.open_meteo_cities` are frozen (`schema_contract`), so the rename reached prod
+through the history restart, which drops that table and dlt's schema
+([runbook](../../../docs/runbook.md), *Restart the history*). A live run on the new
+image before the restart fails on the frozen column, loudly, and the restart clears it.
 
 ## Tests
 

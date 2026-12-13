@@ -110,9 +110,11 @@ still costs a Postgres and a quota.
    first local path; real data loads into the same lake with dlt's DuckLake
    destination. `LAGOM_ENVIRONMENT=dev` replaces `staging` for a local run of
    the code location: the five contrasting cities and 7 days of forecasts. The
-   cities' flag keeps its column name, `in_staging`, because the column of
-   `bronze.open_meteo_cities` is frozen by its schema contract and a rename
-   would fail prod's next live run.
+   cities' flag `in_staging` becomes `in_dev`. The columns of
+   `bronze.open_meteo_cities` are frozen by its schema contract, so a live run
+   on the new image fails until the Open-Meteo history restart (ADR-0057's
+   amendment of 2026-12-13) drops that table and dlt's schema; the restart is
+   launched right after the first deploy of this change.
 4. **Next, not in this change:** the prod digest is pinned automatically on
    merge, after the image is built and smoke-tested, and the image is scanned
    for known vulnerabilities before it is pinned. Both pass the same checks

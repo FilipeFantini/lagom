@@ -334,7 +334,7 @@ def test_the_committed_city_list_is_varied() -> None:
     assert len({c.city_id for c in cities}) == len(cities)
     assert len({(c.latitude, c.longitude) for c in cities}) == len(cities)
     assert {c.continent for c in cities} == pipeline.CONTINENTS
-    assert sum(c.in_staging for c in cities) == 5
+    assert sum(c.in_dev for c in cities) == 5
     assert sum(c.latitude < -10 for c in cities) >= 25  # the southern hemisphere
     assert sum(c.latitude > 60 for c in cities) >= 8  # subarctic and Arctic
     assert min(c.latitude for c in cities) < -50
@@ -380,7 +380,7 @@ def write_cities(path: Path, edit: Callable[[list[dict[str, str]]], None]) -> Pa
     [
         (lambda rows: rows[1].update(city_id="delhi"), "duplicate city_id"),
         (lambda rows: rows[0].update(city_id="New Delhi"), "not a lowercase slug"),
-        (lambda rows: rows[0].update(in_staging="yes"), "malformed row"),
+        (lambda rows: rows[0].update(in_dev="yes"), "malformed row"),
         (lambda rows: rows[0].update(latitude="91"), "coordinates out of range"),
         (lambda rows: rows[0].update(latitude="north"), "malformed row"),
         (lambda rows: rows[0].update(continent="Atlantis"), "unknown continent"),

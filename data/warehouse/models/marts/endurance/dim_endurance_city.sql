@@ -1,5 +1,5 @@
 -- Gold: one row per city the project follows. The pipeline's own columns
--- (`in_staging`, `selection_note`) stay in silver.
+-- (`in_dev`, `selection_note`) stay in silver.
 --
 -- The ACSM heat region comes from the seed by the city's Koppen class. The join is a
 -- left join on purpose: a class the seed lacks must leave the region null, where the

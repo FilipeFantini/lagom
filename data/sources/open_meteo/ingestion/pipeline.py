@@ -53,7 +53,7 @@ CITY_COLUMNS = (
     "timezone",
     "population",
     "koppen_class",
-    "in_staging",
+    "in_dev",
     "selection_note",
 )
 # Tolerance when comparing a sum of fractional weights with a budget.
@@ -254,7 +254,7 @@ class City:
     timezone: str
     population: int
     koppen_class: str
-    in_staging: bool
+    in_dev: bool
     selection_note: str
 
     def as_row(self) -> dict[str, Any]:
@@ -282,7 +282,7 @@ def load_cities(path: Path) -> list[City]:
                     timezone=row["timezone"],
                     population=int(row["population"]),
                     koppen_class=row["koppen_class"],
-                    in_staging={"true": True, "false": False}[row["in_staging"]],
+                    in_dev={"true": True, "false": False}[row["in_dev"]],
                     selection_note=row["selection_note"],
                 )
             except (ValueError, KeyError, TypeError) as err:
@@ -310,7 +310,7 @@ def load_cities(path: Path) -> list[City]:
 
 
 def select_cities(cities: Sequence[City], subset: Subset) -> list[City]:
-    """All cities, or the `dev` subset: those flagged `in_staging` (a few contrasting ones).
+    """All cities, or the `dev` subset: those flagged `in_dev` (a few contrasting ones).
 
     The flag keeps the name of the retired staging environment (ADR-0060): it is a column
     of bronze.open_meteo_cities, whose columns are frozen, so a rename would fail prod's
@@ -319,9 +319,9 @@ def select_cities(cities: Sequence[City], subset: Subset) -> list[City]:
     if subset == "all":
         return list(cities)
     if subset == "dev":
-        chosen = [city for city in cities if city.in_staging]
+        chosen = [city for city in cities if city.in_dev]
         if not chosen:
-            raise ConfigError("no city has in_staging = true")
+            raise ConfigError("no city has in_dev = true")
         return chosen
     raise ValueError(f"subset must be 'all' or 'dev', got {subset!r}")
 
@@ -574,7 +574,7 @@ CITY_COLUMN_TYPES = {
     "timezone": "text",
     "population": "bigint",
     "koppen_class": "text",
-    "in_staging": "bool",
+    "in_dev": "bool",
     "selection_note": "text",
 }
 
@@ -1164,7 +1164,7 @@ def main(argv: Sequence[str], now: datetime) -> int:
             "--cities",
             required=True,
             choices=("all", "dev"),
-            help="all cities, or the dev subset (those flagged in_staging)",
+            help="all cities, or the dev subset (those flagged in_dev)",
         )
     live = commands.choices["live"]
     live.add_argument("--resources", nargs="+", choices=LIVE_RESOURCES, default=LIVE_RESOURCES)

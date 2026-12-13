@@ -97,7 +97,7 @@ def test_a_live_run_loads_typed_forecast_and_air_quality_rows(
     assert types["open_meteo_forecast.is_day"] == "DOUBLE"  # 0 and 1 arrive as integers
     assert types["open_meteo_air_quality.us_aqi"] == "DOUBLE"
     assert types["open_meteo_air_quality.ragweed_pollen"] == "DOUBLE"
-    assert types["open_meteo_cities.in_staging"] == "BOOLEAN"
+    assert types["open_meteo_cities.in_dev"] == "BOOLEAN"
     assert types["open_meteo_cities.elevation_m"] == "BIGINT"
     # Timestamps are UTC: the first fixture hour is midnight UTC, not shifted.
     assert query(
@@ -219,7 +219,7 @@ def test_the_city_table_is_replaced_not_accumulated(
 
     live(destination, config_path, subset="dev")
 
-    assert query(destination, "select city_id, in_staging from bronze.open_meteo_cities") == [
+    assert query(destination, "select city_id, in_dev from bronze.open_meteo_cities") == [
         ("delhi", True)
     ]
 
