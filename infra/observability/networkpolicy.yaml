@@ -1,0 +1,128 @@
+# Who reaches the observability stack, and what of the cluster it reaches
+# (ADR-0059 decision 5, ADR-0061). A NetworkPolicy that selects a Pod for
+# Ingress admits only what it lists, and policies add up.
+#
+# In this namespace:
+# 1. deny-ingress: nothing reaches any Pod here unless a policy below admits
+#    it. The kubelet's probes still pass: k3s's policy controller admits
+#    traffic from the local node (postgres-prod/networkpolicy.yaml).
+# 2. Grafana admits only cloudflared, by cloudflared/networkpolicy.yaml (the
+#    policy is with its client, like the one for prod's Dagster webserver).
+# 3. VictoriaMetrics admits Grafana, which queries it, and the namespace prod,
+#    where the code location will push the pipeline's results (ADR-0059,
+#    decision 7; not built yet).
+# 4. node-exporter and kube-state-metrics admit only VictoriaMetrics.
+#
+# In other namespaces, each policy opening one port to VictoriaMetrics' scrape:
+# 5. cloudflared's metrics port. Its namespace admits nothing else
+#    (cloudflared/networkpolicy.yaml).
+# 6. prod's Postgres metrics port. Prod admits only itself and the
+#    CloudNativePG operator otherwise (postgres-prod/networkpolicy.yaml).
+#
+# Argo CD's controller needs none: the Argo CD chart's own policy already
+# admits its metrics port from every namespace. The kubelet is on the node's
+# address, where NetworkPolicies do not apply.
+#
+# Not restricted: egress. Grafana needs Access's keys and Telegram's API
+# (443), VictoriaMetrics the targets above and the kubelet; a list of
+# Cloudflare's and Telegram's addresses would go stale.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-ingress
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-grafana-and-prod-to-victoria-metrics
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: victoria-metrics-single
+      app.kubernetes.io/instance: victoria-metrics
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: grafana
+              app.kubernetes.io/instance: grafana
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: prod
+      ports:
+        - {protocol: TCP, port: 8428}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-victoria-metrics-to-exporters
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [prometheus-node-exporter, kube-state-metrics]
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: victoria-metrics-single
+              app.kubernetes.io/instance: victoria-metrics
+      ports:
+        # node-exporter's, then kube-state-metrics' metrics port.
+        - {protocol: TCP, port: 9100}
+        - {protocol: TCP, port: 8080}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-victoria-metrics-to-cloudflared
+  namespace: cloudflared
+spec:
+  podSelector:
+    matchLabels:
+      app: cloudflared
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: victoria-metrics-single
+              app.kubernetes.io/instance: victoria-metrics
+      ports:
+        - {protocol: TCP, port: 2000}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-victoria-metrics-to-postgres
+  namespace: prod
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: postgres
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: victoria-metrics-single
+              app.kubernetes.io/instance: victoria-metrics
+      ports:
+        - {protocol: TCP, port: 9187}

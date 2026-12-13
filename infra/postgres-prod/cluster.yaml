@@ -140,6 +140,10 @@ spec:
         passwordSecret:
           name: lake-reader-credentials
 
-  # No monitoring or pooler yet: PgBouncer waits for the first external BI
-  # consumer (ADR-0012, docs/platform.md). A disabled block would read as
-  # protection that is not there. Backup is on, above (ADR-0025).
+  # No pooler yet: PgBouncer waits for the first external BI consumer
+  # (ADR-0012, docs/platform.md). A disabled block would read as protection
+  # that is not there. Backup is on, above (ADR-0025). No `monitoring` block
+  # either: the instance manager serves its default metrics on port 9187
+  # without one, and VictoriaMetrics scrapes that port by the Pod's label
+  # (infra/victoria-metrics/values.yaml); a PodMonitor would need the
+  # Prometheus operator, which is not installed.

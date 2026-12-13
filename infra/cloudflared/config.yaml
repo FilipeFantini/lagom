@@ -26,6 +26,8 @@ data:
     originRequest:
       access:
         required: true
+        # Grafana checks the same token with these two values
+        # (auth.jwt in infra/grafana/values.yaml): change both together.
         teamName: ofantini
         audTag:
           - 9d2af5104655e9bb8e5dc4ab037d90fe7399a5738ca9d6c56ce5c9c8508839e1
@@ -37,5 +39,10 @@ data:
       - hostname: ops.ofantini.com
         path: ^/dagster(/.*)?$
         service: http://dagster-dagster-webserver.prod.svc.cluster.local:80
+      # Grafana serves itself under /grafana (server.serve_from_sub_path in
+      # infra/grafana/values.yaml) and verifies the same Access token again.
+      - hostname: ops.ofantini.com
+        path: ^/grafana(/.*)?$
+        service: http://grafana.observability.svc.cluster.local:80
       # Anything else, ops.ofantini.com/ included: refused by the tunnel.
       - service: http_status:404
