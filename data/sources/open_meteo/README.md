@@ -369,7 +369,7 @@ staging environment was retired
 ([ADR-0060](../../../docs/adr/0060-one-environment-merge-to-prod.md)). The columns of
 `bronze.open_meteo_cities` are frozen (`schema_contract`), so the first run on the new
 image finds the lake's columns differ from the code's and rebuilds that table alone,
-as for any change to its columns (*Failing loudly*, the city table).
+as for any change to its columns (*The resources*, schema contract).
 
 ## Tests
 
