@@ -6,7 +6,9 @@ Delhi (in staging) and Madrid. Nothing is edited except the length: every array 
 `hourly` is cut to its first 48 hours (live forecasts, one request per city with
 `forecast_days` 2 in the test config) or 96 hours (history, from 2026-11-14), and the
 file is rewritten without whitespace. Malformed responses are built in the tests by
-changing a loaded fixture.
+changing a loaded fixture. The Previous Runs fixtures were recorded with the leads 1 to 7
+the pipeline then asked for as well; when it stopped asking (2026-12-13), their
+`*_previous_day<n>` arrays were removed, and the 17 arrays left are as recorded.
 
 History fixtures start on 2026-11-14 and hold four days. The history responder cuts the
 window a request asks for out of them, and fails the test if the request lies outside.

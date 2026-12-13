@@ -120,3 +120,63 @@ def test_freshness_thresholds_and_alarm(
             failure_alarm(context)
             assert request.call_count == 1
             assert message in request.last_request.text
+
+
+OPEN_METEO_SOURCES = WAREHOUSE / "models/staging/open_meteo/_open_meteo__sources.yml"
+LOAD_TIME = "newest load (a load time, not an hour of data)"
+
+
+@pytest.mark.parametrize(("days", "status"), [(8, "pass"), (10, "warn"), (17, "error")])
+def test_the_history_sources_are_measured_by_when_dlt_loaded_them(
+    project: Path, days: int, status: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Hours of data a year old, loaded `days` ago: the check asks whether the job loads.
+
+    During a backfill the newest hour is months behind while the job loads every day; a
+    check on `valid_at` failed every hour for that reason (issue #214).
+    """
+    copyfile(OPEN_METEO_SOURCES, project / "models/_open_meteo__sources.yml")
+    fresh = NOW - timedelta(hours=1)
+    loaded = NOW - timedelta(days=days)
+    with closing(attach_lake()) as lake:
+        lake.execute("CREATE SCHEMA lake.bronze")
+        lake.execute("CREATE TABLE lake.bronze.usgs_events (properties__updated BIGINT)")
+        lake.execute(
+            "INSERT INTO lake.bronze.usgs_events VALUES (?)", [int(fresh.timestamp() * 1000)]
+        )
+        for table, column in (
+            ("open_meteo_forecast", "issued_at"),
+            ("open_meteo_air_quality", "fetched_at"),
+        ):
+            lake.execute(f"CREATE TABLE lake.bronze.{table} ({column} TIMESTAMPTZ)")
+            lake.execute(f"INSERT INTO lake.bronze.{table} VALUES (?)", [fresh])
+        for table in ("open_meteo_previous_runs", "open_meteo_era5"):
+            lake.execute(
+                f"CREATE TABLE lake.bronze.{table} (valid_at TIMESTAMPTZ, _dlt_load_id VARCHAR)"
+            )
+            # dlt's load id: the load's start in Unix seconds, as text with decimals.
+            lake.execute(
+                f"INSERT INTO lake.bronze.{table} VALUES (?, ?)",
+                [datetime(2025, 12, 1, tzinfo=UTC), f"{loaded.timestamp():.6f}"],
+            )
+
+    dbt = DbtCliResource(project_dir=project, profiles_dir=project, target="lake_read_only")
+    with DagsterInstance.ephemeral() as instance:
+        result = freshness_test.execute_in_process(
+            resources={"freshness_dbt": dbt}, instance=instance, raise_on_error=False
+        )
+
+    assert result.success == (status != "error")
+    text = (
+        capsys.readouterr().err
+        if result.success
+        else result.get_step_failure_events()[0].step_failure_data.error.message  # type: ignore[union-attr]
+    )
+    for source in ("open_meteo.previous_runs", "open_meteo.era5"):
+        assert (
+            f"{source}: {status}, {LOAD_TIME} at {loaded.isoformat()} ({days * 24:.2f} h old)"
+            in text
+        )
+    # The other sources keep their own wording: their timestamp is not dlt's load.
+    if result.success:
+        assert f"open_meteo.forecast: pass, newest at {fresh.isoformat()}" in text

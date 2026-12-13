@@ -31,7 +31,11 @@ from dagster import (
     op,
 )
 from dagster_dbt import DbtCliResource, DbtProject, build_dbt_asset_selection, dbt_assets
-from data.sources.open_meteo.assets import open_meteo_history_bronze, open_meteo_live_bronze
+from data.sources.open_meteo.assets import (
+    RESTART_TAG,
+    open_meteo_history_bronze,
+    open_meteo_live_bronze,
+)
 from data.sources.usgs.assets import usgs_events
 
 from lagom_orchestration.alarm import build_alarm_sensors
@@ -64,8 +68,16 @@ FULL_REFRESH_TAG = "lagom/dbt-full-refresh"
 
 
 def dbt_build_args(tags: Mapping[str, str]) -> list[str]:
-    """The arguments of the `dbt build` a run makes: whole only if the run is tagged so."""
-    return ["build", "--full-refresh"] if tags.get(FULL_REFRESH_TAG) == "true" else ["build"]
+    """The arguments of the `dbt build` a run makes: whole only if the run is tagged so.
+
+    The Open-Meteo history's restart tag (RESTART_TAG) rebuilds whole too, on its own: the
+    restart drops bronze's rows from before the new start, and an incremental build would
+    keep them in `fct_conditions_hourly`, which only adds and replaces keys. One tag, so a
+    restart cannot be launched without the rebuild it needs. Right after a restart the table
+    holds only that run's load, so the rebuild fits the normal run Pod.
+    """
+    whole = tags.get(FULL_REFRESH_TAG) == "true" or tags.get(RESTART_TAG) == "true"
+    return ["build", "--full-refresh"] if whole else ["build"]
 
 
 @dbt_assets(

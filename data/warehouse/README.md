@@ -60,9 +60,9 @@ models over the verdicts (`fct_endurance_verdict_hourly`, `fct_endurance_window`
 job builds the history and its gold (`fct_conditions_hourly`, with the dimension). Each is
 selected by what it reads (`+model`). The `usgs` job never builds them, nor they it.
 
-- **Silver is a view.** It is bronze, row for row, and bronze holds tens of millions of
-  rows: previous runs is 8 leads for each hour of each of 203 cities since 2024, about 40
-  million. A table would copy them on every build, and DuckLake keeps the files a rebuild
+- **Silver is a view.** It is bronze, row for row, and bronze holds millions of rows:
+  previous runs and ERA5 are each hour of each of 203 cities since 2025-12-01, about 1.8
+  million a year each. A table would copy them on every build, and DuckLake keeps the files a rebuild
   replaces until the snapshots that see them expire, 7 days later: R2's free 10 GB cannot
   hold that. A view costs nothing to build and is always as current as bronze. The cost is
   that the gold tables read through it.
@@ -78,17 +78,18 @@ selected by what it reads (`+model`). The `usgs` job never builds them, nor they
   `uv_index`. Times are cast with `timestamptz`, not `timestamp with time zone`,
   because dbt's unit tests inject their inputs before the first `with` in a model's SQL.
 - **`fct_conditions_hourly` is history.** One row per city and hour: the weather model's
-  own value for the hour (Previous Runs, lead 0, 17 variables) left-joined with the air
-  quality of the same hour (16). Leads 1 to 7 are forecasts and stay in silver; ERA5 is an
-  independent reference and stays in silver too. **Null policy:** a row is never dropped or
+  own value for the hour (Previous Runs, day 0, 17 variables) left-joined with the air
+  quality of the same hour (16). ERA5 is an independent reference and stays in silver. **Null policy:** a row is never dropped or
   filled in. `is_complete` is true when all 17 weather variables, the air-quality row and
   its 10 non-pollen variables are present. Pollen is null outside Europe, which is expected
   and does not count, so Delhi's rows are complete without it and Madrid's carry zeros out
   of season. A warning test counts the incomplete hours per city on every build (during the
-  first backfill the air-quality history can trail the weather's by a chunk). **Scale:** the
-  table is about 5 million rows by 37 columns in prod (203 cities, hourly, since 2024-02-01)
-  and is **incremental**: each build deletes and inserts only the (city, hour) keys whose
-  lead-0 previous-runs row or air-quality row was loaded since the table was last built.
+  backfill the air-quality history can trail the weather's by a chunk). **Scale:** the
+  table is about 1.8 million rows by 37 columns in prod a year after its start (203 cities,
+  hourly, since 2025-12-01; it was about 5 million from 2024-02-01, when the figures below
+  were measured) and is **incremental**: each build deletes and inserts only the (city,
+  hour) keys whose previous-runs row or air-quality row was loaded since the table was last
+  built.
   A row's dlt load id (`_dlt_load_id`, carried by the silver views as `dlt_load_id`) says
   when; the table stores the largest ones it has seen (`previous_runs_load_id`,
   `air_quality_load_id`), so late air quality for older days is picked up, which a
@@ -155,9 +156,9 @@ selected by what it reads (`+model`). The `usgs` job never builds them, nor they
   DuckDB in a 3 GiB container, and 1539 MiB of anonymous memory at 1000MB in a 2 GiB one),
   so it does not fit a run and is launched with a larger limit ([runbook](../../docs/runbook.md#the-open-meteo-jobs)). The synthetic data
   compresses better than real data, so the real figures may be higher.
-  `unique_combination` is not run on previous runs' 40 million rows; the key is unique in
-  bronze (merge key) and the conditions table, built from lead 0, is tested on its own. The
-  dashboards' profile has no such limit: its queries are small.
+  Previous runs held 40 million rows while it carried leads 1 to 7, and `unique_combination`
+  was not run on it; since 2026-12-13 it has ERA5's size and ERA5's test on `(city_id,
+  valid_at)`. The dashboards' profile has no such limit: its queries are small.
 
 ## Seeds
 
@@ -213,13 +214,13 @@ fails.
 | Kind | Where | What |
 |---|---|---|
 | Contract | `_seismic__models.yml`, `_endurance__models.yml` | every gold model: column names and types are compared with the SQL before the table is written |
-| Generic | the `_*__models.yml` files | `unique`, `not_null`, `accepted_values` on keys and classes (and on the seeds' severities, comparators, variables, sports and regions, and the 30 Köppen classes); `value_between` and `value_at_least` (`tests/generic/`) on latitude and longitude and on the hard limits above; `unique_combination` on the grain of the composite keys (not on previous runs, for memory) |
-| Reconciliation | `tests/reconcile_*.sql`, `equals_source_row_count` | silver rows equal distinct ids in bronze; gold rows equal silver rows that pass gold's two filters (`event_type = 'earthquake'` and `magnitude is not null`), so a row gold drops or adds for any other reason fails; the daily counts add up to gold rows. Open-Meteo: each silver view has its bronze table's rows; `fct_conditions_hourly` has one row per distinct (city, hour) of silver lead 0; `fct_forecast_hourly` has one row per distinct (city, hour) of the newest issue of each city, found again by ranking the issues, from the issue's hour on; `dim_endurance_city` is the size of the silver list; `reconcile_verdicts_vs_forecast`: each city's verdicts are of the forecast's issue, four for each of its hours (two models by two sports), and no (city, hour, model, sport) the forecast has is missing. A city missing from the dimension drops its rows from a fact, which the first two catch |
+| Generic | the `_*__models.yml` files | `unique`, `not_null`, `accepted_values` on keys and classes (and on the seeds' severities, comparators, variables, sports and regions, and the 30 Köppen classes); `value_between` and `value_at_least` (`tests/generic/`) on latitude and longitude and on the hard limits above; `unique_combination` on the grain of the composite keys |
+| Reconciliation | `tests/reconcile_*.sql`, `equals_source_row_count` | silver rows equal distinct ids in bronze; gold rows equal silver rows that pass gold's two filters (`event_type = 'earthquake'` and `magnitude is not null`), so a row gold drops or adds for any other reason fails; the daily counts add up to gold rows. Open-Meteo: each silver view has its bronze table's rows; `fct_conditions_hourly` has one row per distinct (city, hour) of silver previous runs; `fct_forecast_hourly` has one row per distinct (city, hour) of the newest issue of each city, found again by ranking the issues, from the issue's hour on; `dim_endurance_city` is the size of the silver list; `reconcile_verdicts_vs_forecast`: each city's verdicts are of the forecast's issue, four for each of its hours (two models by two sports), and no (city, hour, model, sport) the forecast has is missing. A city missing from the dimension drops its rows from a fact, which the first two catch |
 | Warning | `tests/warn_conditions_incomplete.sql` | the hours of `fct_conditions_hourly` with `is_complete` false, by city (first and last hour). Severity `warn`, as below |
 | Warning | `tests/warn_silver_earthquakes_without_magnitude.sql` | lists the silver earthquakes with no magnitude (id, origin time, revision time, place). Severity `warn`: `dbt build` logs `WARN <n>` and still succeeds, and in Dagster the result is a check of severity WARN, not a failed run |
 | Privileges | `tests/gold_reader_privileges.sql` | `gold_reader` can read every gold relation and use the `gold` schema, reads nothing in bronze or silver, and writes nowhere — checked in the database's catalogue, after both gold models are built |
 | Unit | `unit_tests:` in the model files | given rows and expected rows: latest revision, region parsing, type conversion, class boundaries, UTC day boundary; Open-Meteo: every forecast issue kept and `is_day` read strictly, units in the names, each city served from its own newest issue from the issue's hour on, `is_complete` with and without pollen, each city given its heat region by its Köppen class (and a class the seed lacks given none), the rules model A applies marked by their inputs, each city served from its newest verdict issue, and the favourable windows cut at a caution, an unjudged hour and a missing hour |
-| Freshness | `_usgs__sources.yml`, `_open_meteo__sources.yml`, `_endurance__sources.yml` | USGS: newest `updated` in bronze, warn after 13 hours, error after 25. Open-Meteo: forecast `issued_at` warn 3 h, error 6 h; air quality `fetched_at` warn 14 h, error 26 h; previous runs `valid_at` warn 9 days, error 16; ERA5 `valid_at` warn 14 days, error 21 (the same plus its 5-day publication delay; each comment in the file shows the arithmetic). The history tables measure the hour described, not the load, so **during the first backfill they error, truthfully**: the history has not caught up. Endurance hourly verdicts: `computed_at` warn 3 h, error 6 h. Dagster runs `dbt source freshness` separately from `dbt build` |
+| Freshness | `_usgs__sources.yml`, `_open_meteo__sources.yml`, `_endurance__sources.yml` | USGS: newest `updated` in bronze, warn after 13 hours, error after 25. Open-Meteo: forecast `issued_at` warn 3 h, error 6 h; air quality `fetched_at` warn 14 h, error 26 h; previous runs and ERA5 by the time of their last load, `to_timestamp(cast(_dlt_load_id as double))`, warn 9 days, error 16: the history job loads daily during a backfill and about weekly after it (`min_days` is 7). The hour described would measure how far a backfill has got, not whether the job loads, and failed every hour during one (#214); the alarm says `newest load (a load time, not an hour of data)`. Endurance hourly verdicts: `computed_at` warn 3 h, error 6 h. Dagster runs `dbt source freshness` separately from `dbt build` |
 
 A reconciliation test reads bronze live. If dlt loads between the silver build
 and the test, it fails for a reason that is not a defect: run the build again.
@@ -227,7 +228,7 @@ and the test, it fails for a reason that is not a defect: run the build again.
 **In CI**, every pull request runs `dbt build` on the `lake` target over hand-made
 bronze tables, [`ci/bronze_usgs_events.sql`](ci/bronze_usgs_events.sql) (15 rows) and
 [`ci/bronze_open_meteo.sql`](ci/bronze_open_meteo.sql) (two cities, up to 49 hours of the
-newest forecast: 2, 108, 116, 12 and 6 rows), no real data, in a DuckLake on the runner's disk,
+newest forecast: 2, 108, 116, 6 and 6 rows), no real data, in a DuckLake on the runner's disk,
 loaded by [`ci/load_fixture.py`](ci/load_fixture.py). No credential, no R2, no Postgres.
 The order is that of an `open_meteo_live` run: `dbt build` of the forecast's gold
 (`+fct_forecast_hourly +dim_endurance_city`, with `--indirect-selection cautious` so that the

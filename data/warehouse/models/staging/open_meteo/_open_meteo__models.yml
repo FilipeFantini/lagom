@@ -76,14 +76,16 @@ models:
 
   - name: stg_open_meteo__previous_runs
     description: >
-      Silver. What the weather model said for each city and hour, lead_day days
-      before it. Lead 0 is the model's own value with every variable; leads 1 to 7
-      carry five core variables and are null in the other twelve columns.
+      Silver. The weather model's own value for each city and hour (day 0 of
+      Previous Runs), with every variable: the history.
     data_tests:
       - equals_source_row_count:
           arguments:
             source_name: open_meteo
             table_name: previous_runs
+      - unique_combination:
+          arguments:
+            columns: [city_id, valid_at]
     columns:
       - name: city_id
         description: City id, as in stg_open_meteo__cities.
@@ -91,20 +93,9 @@ models:
       - name: valid_at
         description: The hour described, UTC.
         data_tests: [not_null]
-      - name: lead_day
-        description: Days between the forecast's issue and the hour described; 0 is the model's own value.
-        data_tests:
-          - not_null
-          - accepted_values:
-              arguments:
-                values: [0, 1, 2, 3, 4, 5, 6, 7]
-                quote: false
       - name: is_day
-        description: True when the sun is up. Null on leads 1 to 7.
-        data_tests:
-          - not_null:
-              config:
-                where: lead_day = 0
+        description: True when the sun is up.
+        data_tests: [not_null]
 
   - name: stg_open_meteo__era5
     description: >

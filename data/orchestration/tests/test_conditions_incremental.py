@@ -21,7 +21,7 @@ TABLE = "lake.gold.fct_conditions_hourly"
 PREVIOUS_RUNS = (
     "bronze.open_meteo_previous_runs",
     "seed.previous_runs",
-    "city_id, valid_at, lead_day",
+    "city_id, valid_at",
 )
 AIR_QUALITY = ("bronze.open_meteo_air_quality", "seed.air_quality", "city_id, valid_at")
 HOURS = {0: "2026-11-20 00:00:00+00", 1: "2026-11-20 01:00:00+00", 2: "2026-11-20 02:00:00+00"}
@@ -145,7 +145,7 @@ def complete() -> int:
 
 def test_air_quality_for_older_hours_after_weather_for_later_ones_completes_them(lake) -> None:  # type: ignore[no-untyped-def]
     """The backfill's order: weather first, then air quality, the newest hours before the oldest."""
-    load(PREVIOUS_RUNS, "100.1", where="lead_day = 0")
+    load(PREVIOUS_RUNS, "100.1")
     build(lake)
     assert equals_a_full_rebuild(lake) == 6
     assert complete() == 0  # no air quality yet
@@ -165,7 +165,7 @@ def test_air_quality_for_older_hours_after_weather_for_later_ones_completes_them
     load(
         PREVIOUS_RUNS,
         "400.0625",
-        where=f"lead_day = 0 AND city_id = 'madrid' AND {hour(1)}",
+        where=f"city_id = 'madrid' AND {hour(1)}",
         replace="temperature_2m + 5 AS temperature_2m",
     )
     load(
@@ -184,7 +184,7 @@ def test_air_quality_for_older_hours_after_weather_for_later_ones_completes_them
     ]
 
     # The same rows loaded again, under new ids, change nothing but the ids.
-    load(PREVIOUS_RUNS, "500.1", where="lead_day = 0")
+    load(PREVIOUS_RUNS, "500.1")
     load(AIR_QUALITY, "500.1")
     build(lake)
     assert equals_a_full_rebuild(lake) == 6
@@ -196,19 +196,19 @@ def test_weather_arriving_after_its_air_quality_is_built_with_it(lake) -> None: 
     build(lake)
     assert equals_a_full_rebuild(lake) == 0  # no weather, so no hour yet
 
-    load(PREVIOUS_RUNS, "200.1", where=f"lead_day = 0 AND {hour(2)}")
+    load(PREVIOUS_RUNS, "200.1", where=hour(2))
     build(lake)
     assert equals_a_full_rebuild(lake) == 2
     assert complete() == 2
 
-    load(PREVIOUS_RUNS, "300.1", where=f"lead_day = 0 AND {hour(0, 1)}")
+    load(PREVIOUS_RUNS, "300.1", where=hour(0, 1))
     build(lake)
     assert equals_a_full_rebuild(lake) == 6
     assert complete() == 6
 
 
 def test_an_hour_no_load_touched_is_not_rebuilt(lake) -> None:  # type: ignore[no-untyped-def]
-    load(PREVIOUS_RUNS, "100.1", where="lead_day = 0")
+    load(PREVIOUS_RUNS, "100.1")
     load(AIR_QUALITY, "100.1")
     build(lake)
     # Marked by hand: an hour a build reads again would lose the mark.
@@ -221,3 +221,25 @@ def test_an_hour_no_load_touched_is_not_rebuilt(lake) -> None:  # type: ignore[n
     assert sql(
         f"SELECT air_quality_load_id FROM {TABLE} WHERE city_id = 'madrid' AND {hour(2)}"
     ) == [(Decimal("200.10000000"),)]
+
+
+def test_a_restart_needs_the_full_rebuild_its_tag_makes(lake) -> None:  # type: ignore[no-untyped-def]
+    """A restart drops bronze's hours before the new start; only a full rebuild drops them here.
+
+    The incremental build only adds and replaces keys, so the hours bronze no longer holds would
+    stay in gold for good. That is why the restart tag rebuilds whole (dbt_build_args).
+    """
+    load(PREVIOUS_RUNS, "100.1")
+    load(AIR_QUALITY, "100.1")
+    build(lake)
+    assert sql(f"SELECT count(*) FROM {TABLE}") == [(6,)]
+    # The restart: the tables dropped and loaded again from a later start, under a new load.
+    sql(f"DELETE FROM {PREVIOUS_RUNS[0]}", f"DELETE FROM {AIR_QUALITY[0]}")
+    load(PREVIOUS_RUNS, "200.1", where=hour(1, 2))
+    load(AIR_QUALITY, "200.1", where=hour(1, 2))
+
+    build(lake)
+    assert sql(f"SELECT count(*) FROM {TABLE} WHERE {hour(0)}") == [(2,)]  # kept, wrongly
+
+    dbt(lake, "run", "--full-refresh", "--select", "fct_conditions_hourly")
+    assert sql(f"SELECT count(*), count(*) FILTER (WHERE {hour(0)}) FROM {TABLE}") == [(4, 0)]

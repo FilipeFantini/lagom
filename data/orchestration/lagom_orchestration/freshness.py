@@ -9,6 +9,9 @@ from dagster_dbt import DbtCliResource
 from lagom_orchestration.memory import log_memory_peak
 from lagom_orchestration.observability import STAGE_TAG
 
+# dlt's load id, the load's start in Unix seconds as text, which every row dlt writes carries.
+LOAD_TIME_COLUMN = "_dlt_load_id"
+
 
 @op(tags={STAGE_TAG: "test"})
 def check_source_freshness(context: OpExecutionContext, freshness_dbt: DbtCliResource) -> None:
@@ -41,6 +44,13 @@ def check_source_freshness(context: OpExecutionContext, freshness_dbt: DbtCliRes
     }
     if not results and not expected:
         raise Failure("dbt source freshness checked no sources")
+    # Sources measured by when dlt loaded them, not by a time the data carries: their message
+    # says so, so that nobody reads the newest load as the newest hour of data.
+    load_timed = {
+        source_id
+        for source_id, source in sources.items()
+        if LOAD_TIME_COLUMN in (source.get("loaded_at_field") or "")
+    }
 
     # dbt can omit a source whose query raised from sources.json.
     reported = {result["unique_id"] for result in results}
@@ -55,12 +65,14 @@ def check_source_freshness(context: OpExecutionContext, freshness_dbt: DbtCliRes
             errors.append(f"{source}: dbt could not measure freshness")
             continue
         newest = result["max_loaded_at"]
+        by_load = result["unique_id"] in load_timed
         # dbt substitutes year 1 when MAX returns NULL.
         if newest.startswith("0001-01-01T"):
-            errors.append(f"{source}: no source timestamp")
+            errors.append(f"{source}: no {'load time' if by_load else 'source timestamp'}")
             continue
+        what = "newest load (a load time, not an hour of data)" if by_load else "newest"
         message = (
-            f"{source}: {status}, newest at {newest} "
+            f"{source}: {status}, {what} at {newest} "
             f"({result['max_loaded_at_time_ago_in_s'] / 3600:.2f} h old)"
         )
         if status == "pass":

@@ -74,6 +74,11 @@ class HistoryStateError(RuntimeError):
     """The stored history progress cannot be continued by this invocation."""
 
 
+# The Dagster run tag that restarts the history (data/sources/open_meteo/assets, RESTART_TAG),
+# named here so a refused run says how to restart.
+RESTART_TAG = "lagom/open-meteo-restart"
+
+
 # --------------------------------------------------------------------------- config
 
 
@@ -104,19 +109,6 @@ class Endpoint:
     primary_key: tuple[str, ...]
     required_variable: str
     forecast_days: int | None = None
-    # Previous Runs only: variables that also come as `<name>_previous_day<n>`, n = 1..lead_days.
-    lead_variables: tuple[str, ...] = ()
-    lead_days: int = 0
-
-    @property
-    def requested_variables(self) -> tuple[str, ...]:
-        """Every name sent in `hourly`, in the order the response is checked."""
-        leads = tuple(
-            f"{name}_previous_day{lead}"
-            for name in self.lead_variables
-            for lead in range(1, self.lead_days + 1)
-        )
-        return self.variables + leads
 
 
 @dataclass(frozen=True)
@@ -182,11 +174,7 @@ def load_config(path: Path) -> Settings:
         raise ConfigError(f"http.backoff_seconds: must be a number >= 0, got {backoff!r}")
 
     weather = _names(_require(raw, "weather_variables", str(path)), "weather_variables")
-    lead = _names(_require(raw, "previous_runs_variables", str(path)), "previous_runs_variables")
     air_quality = _names(_require(raw, "air_quality_variables", str(path)), "air_quality_variables")
-    unknown = set(lead) - set(weather)
-    if unknown:
-        raise ConfigError(f"previous_runs_variables: not weather variables: {sorted(unknown)}")
 
     resources = _require(raw, "resources", str(path))
     endpoints: dict[str, Endpoint] = {}
@@ -212,14 +200,6 @@ def load_config(path: Path) -> Settings:
             primary_key=_names(_require(spec, "primary_key", where), f"{where}.primary_key"),
             required_variable=required,
             forecast_days=forecast_days if name in LIVE_RESOURCES else None,
-            lead_variables=lead if name == "previous_runs" else (),
-            lead_days=(
-                _positive_number(
-                    _require(spec, "lead_days", where), f"{where}.lead_days", integer=True
-                )
-                if name == "previous_runs"
-                else 0
-            ),
         )
 
     return Settings(
@@ -542,23 +522,6 @@ def _rows(
     ]
 
 
-def previous_runs_rows(city: City, hourly: Hourly, endpoint: Endpoint) -> list[dict[str, Any]]:
-    """Long rows, one per hour and lead: day 0 holds every variable, 1..7 only the core ones."""
-    rows = _rows(city, hourly, endpoint.variables, {"lead_day": 0})
-    for lead in range(1, endpoint.lead_days + 1):
-        names = {name: f"{name}_previous_day{lead}" for name in endpoint.lead_variables}
-        rows.extend(
-            {
-                "city_id": city.city_id,
-                "valid_at": moment,
-                "lead_day": lead,
-                **{name: hourly.values[source][index] for name, source in names.items()},
-            }
-            for index, moment in enumerate(hourly.times)
-        )
-    return rows
-
-
 # --------------------------------------------------------------------- table hints
 
 
@@ -579,7 +542,7 @@ def table_hints(settings: Settings) -> dict[str, dict[str, Any]]:
     extra = {
         "forecast": {"issued_at": "timestamp"},
         "air_quality": {"fetched_at": "timestamp"},
-        "previous_runs": {"lead_day": "bigint"},
+        "previous_runs": {},
         "era5": {},
     }
     return {
@@ -620,7 +583,7 @@ def _request_params(
     return {
         "latitude": str(city.latitude),
         "longitude": str(city.longitude),
-        "hourly": ",".join(endpoint.requested_variables),
+        "hourly": ",".join(endpoint.variables),
         "timezone": settings.timezone,
         **extra,
     }
@@ -638,13 +601,13 @@ def _live_rows(
     for name in resources:
         endpoint = settings.endpoints[name]
         days = cast(int, endpoint.forecast_days)
-        weight = weighted_calls(len(endpoint.requested_variables), days)
+        weight = weighted_calls(len(endpoint.variables), days)
         for city in cities:
             params = _request_params(settings, endpoint, city, {"forecast_days": str(days)})
             body = client.get(endpoint, city, params, weight)
             hourly = parse_hourly(
                 body,
-                endpoint.requested_variables,
+                endpoint.variables,
                 where=f"{endpoint.name} for city '{city.city_id}'",
                 required_variable=endpoint.required_variable,
                 hours=24 * days,
@@ -769,8 +732,10 @@ def _history_rows(
         if entry["since"] != since.isoformat():
             raise HistoryStateError(
                 f"{name}: its history was started from {entry['since']}, not {since}. A history "
-                "cannot be extended backwards or restarted from another day without a gap or "
-                "a duplicate; use the same --since"
+                "cannot be extended backwards or moved to another day without a gap or a "
+                "duplicate; use the same --since, or restart the history from the new day with "
+                f"a run of the open_meteo_history job tagged {RESTART_TAG}=true, which drops "
+                "every Open-Meteo table and its progress first (docs/runbook.md)"
             )
 
     def through(name: str, city_id: str) -> date:
@@ -779,7 +744,7 @@ def _history_rows(
 
     def weight(task: Task) -> float:
         endpoint = settings.endpoints[task.resource]
-        return weighted_calls(len(endpoint.requested_variables), (task.end - task.start).days + 1)
+        return weighted_calls(len(endpoint.variables), (task.end - task.start).days + 1)
 
     # Pairs with some days pending, but fewer than `min_days`: they wait for a later run.
     result.waiting_pairs = sum(
@@ -817,7 +782,7 @@ def _history_rows(
         )
         hourly = parse_hourly(
             body,
-            endpoint.requested_variables,
+            endpoint.variables,
             where=(
                 f"{endpoint.name} for city '{task.city.city_id}' "
                 f"{task.start.isoformat()}..{task.end.isoformat()}"
@@ -826,11 +791,8 @@ def _history_rows(
             hours=24 * days,
             first=datetime(task.start.year, task.start.month, task.start.day, tzinfo=UTC),
         )
-        if task.resource == "previous_runs":
-            rows = previous_runs_rows(task.city, hourly, endpoint)
-        else:
-            stamp = {"fetched_at": now} if task.resource == "air_quality" else {}
-            rows = _rows(task.city, hourly, endpoint.variables, stamp)
+        stamp = {"fetched_at": now} if task.resource == "air_quality" else {}
+        rows = _rows(task.city, hourly, endpoint.variables, stamp)
         state[task.resource]["through"][task.city.city_id] = (
             task.end + timedelta(days=1)
         ).isoformat()
@@ -953,10 +915,18 @@ def _rebuild_cities_if_changed(
     pipeline.run(source, refresh="drop_resources")
 
 
-def _run(pipeline: dlt.Pipeline, source: DltSource) -> None:
+def _run(
+    pipeline: dlt.Pipeline,
+    source: DltSource,
+    refresh: Literal["drop_resources"] | None = None,
+) -> None:
     """Run the pipeline; surface this module's own error, which dlt wraps, as itself."""
     try:
-        pipeline.run(source)
+        # dlt types `refresh` without None, though None is its default: pass it only when set.
+        if refresh is None:
+            pipeline.run(source)
+        else:
+            pipeline.run(source, refresh=refresh)
     except PipelineStepFailed as err:
         cause = err.__cause__
         while cause is not None and not isinstance(cause, OpenMeteoError | HistoryStateError):
@@ -1041,6 +1011,7 @@ def run_history(
     since: date | None = None,
     until: date | None = None,
     min_days: int | None = None,
+    restart: bool = False,
     config_path: Path = CONFIG_PATH,
     cities_path: Path = CITIES_PATH,
     sleep: Callable[[float], None] = time.sleep,
@@ -1060,6 +1031,15 @@ def run_history(
 
     The work is committed in batches of `batch_weighted_calls`, so a failure (a spent
     quota, say) keeps everything loaded before the failing batch.
+
+    `restart` starts the history again from `since`. The first batch runs with dlt's
+    `drop_resources` refresh: before it extracts, dlt wipes the state of the source's two
+    resources (`open_meteo`, whose history progress is refused when its `since` differs, and
+    `cities`), and its load drops every table they write (the forecast, air quality, Previous
+    Runs, ERA5 and the cities) with what dlt's schema records of them, then creates them again
+    from the code's columns. The batches after it, and the next runs, resume from the new
+    state as any run does. A restart that fails before its first batch is loaded leaves the
+    lake as it was; one that fails later keeps that batch, and the next run resumes from it.
     """
     _check_now(now)
     _check_resources(resources, HISTORY_RESOURCES)
@@ -1096,7 +1076,7 @@ def run_history(
             result=result,
         )
         source = _source(settings, cities, rows)
-        _run(pipeline, source)
+        _run(pipeline, source, refresh="drop_resources" if restart and first_batch else None)
         _count_rows(pipeline, report, settings)
         report.remaining_requests = result.remaining_requests
         report.remaining_weighted_calls = result.remaining_weighted_calls
@@ -1111,6 +1091,11 @@ def run_history(
             break
     report.requests = client.requests
     report.weighted_calls = client.weighted_calls
+    if restart:
+        logger.info(
+            "open_meteo history run: restarted from %s; every Open-Meteo table was dropped first",
+            start.isoformat(),
+        )
     _log_report("history", report)
     if report.waiting_pairs:
         logger.info(

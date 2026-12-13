@@ -44,17 +44,20 @@ sources:
       - name: previous_runs
         identifier: open_meteo_previous_runs
         description: >
-          What the weather model said for each city and hour, lead_day days
-          before it; lead 0 is the model's own value. The key is
-          (city_id, valid_at, lead_day).
+          The weather model's own value for each city and hour (day 0 of Previous
+          Runs). The key is (city_id, valid_at).
         config:
-          # `valid_at` is the hour described, not the time of the load. The
-          # history job loads a week at a time, up to yesterday, so the newest
-          # hour is about 7 days old just before a load: warn above 9 days, error
-          # above 16 (more than a week late). While the first backfill from
-          # 2024-02-01 runs (about six weeks) the newest hour is far older and
-          # this check errors, which is true: the history has not caught up yet.
-          loaded_at_field: valid_at
+          # Measured by the time of the load, not by `valid_at`. The newest hour says
+          # how far the history has got, which during a backfill is months behind
+          # while the job runs every day, and would fail this check for weeks (issue
+          # #214); the question here is whether the job still loads. dlt writes the
+          # load's start, in Unix seconds as text, into `_dlt_load_id` of every row it
+          # writes, a merged row included. The history job loads every day during a
+          # backfill, and afterwards about once a week: a (resource, city) is asked
+          # for only once 7 days are pending (`history.min_days`). So the newest load
+          # is about 7 days old just before the next: warn above 9 days (two daily
+          # runs late), error above 16 (a weekly load missed).
+          loaded_at_field: to_timestamp(cast(_dlt_load_id as double))
           freshness:
             warn_after: {count: 9, period: day}
             error_after: {count: 16, period: day}
@@ -65,11 +68,10 @@ sources:
           The ERA5 reanalysis, an independent reference for the weather model.
           The key is (city_id, valid_at).
         config:
-          # As previous_runs, plus ERA5's own delay: it publishes with about 5
-          # days of lag, so the pipeline stops 5 days behind today and the newest
-          # hour is about 12 days old just before a weekly load. Warn above 14
-          # days, error above 21.
-          loaded_at_field: valid_at
+          # By the time of the load, as previous_runs and for the same reasons. ERA5's
+          # 5-day delay moves which days a load asks for, not how often it loads: once
+          # a week after the backfill, as previous_runs.
+          loaded_at_field: to_timestamp(cast(_dlt_load_id as double))
           freshness:
-            warn_after: {count: 14, period: day}
-            error_after: {count: 21, period: day}
+            warn_after: {count: 9, period: day}
+            error_after: {count: 16, period: day}

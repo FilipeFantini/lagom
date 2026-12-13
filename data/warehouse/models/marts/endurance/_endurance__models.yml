@@ -103,7 +103,7 @@ models:
   - name: fct_conditions_hourly
     description: >
       Gold. The conditions each city had, one row per city and hour (UTC): the
-      weather model's own value for the hour (Previous Runs, lead 0, 17
+      weather model's own value for the hour (Previous Runs, day 0, 17
       variables) with the air quality of the same hour. Hours without an
       air-quality row are kept with null air quality and `is_complete` false.
       Pollen is null outside Europe, which is expected and does not make a row
@@ -727,11 +727,10 @@ unit_tests:
           - {city_id: delhi}
       - input: ref('stg_open_meteo__previous_runs')
         rows:
-          - {city_id: delhi, valid_at: "2026-11-20 01:00:00+00", lead_day: 0, dlt_load_id: 5, temperature_c: 1.0}
-          - {city_id: delhi, valid_at: "2026-11-20 02:00:00+00", lead_day: 0, dlt_load_id: 7, temperature_c: 2.0}
-          - {city_id: delhi, valid_at: "2026-11-20 03:00:00+00", lead_day: 0, dlt_load_id: 5, temperature_c: 3.0}
-          - {city_id: delhi, valid_at: "2026-11-20 04:00:00+00", lead_day: 0, dlt_load_id: 9, temperature_c: 4.0}
-          - {city_id: delhi, valid_at: "2026-11-20 03:00:00+00", lead_day: 1, dlt_load_id: 12, temperature_c: 99.0}
+          - {city_id: delhi, valid_at: "2026-11-20 01:00:00+00", dlt_load_id: 5, temperature_c: 1.0}
+          - {city_id: delhi, valid_at: "2026-11-20 02:00:00+00", dlt_load_id: 7, temperature_c: 2.0}
+          - {city_id: delhi, valid_at: "2026-11-20 03:00:00+00", dlt_load_id: 5, temperature_c: 3.0}
+          - {city_id: delhi, valid_at: "2026-11-20 04:00:00+00", dlt_load_id: 9, temperature_c: 4.0}
       - input: ref('stg_open_meteo__air_quality')
         rows:
           - {city_id: delhi, valid_at: "2026-11-20 01:00:00+00", dlt_load_id: 6, pm2_5_ugm3: 10.0}
@@ -745,12 +744,11 @@ unit_tests:
         - {city_id: delhi, valid_at: "2026-11-20 03:00:00+00", temperature_c: 3.0, pm2_5_ugm3: 12.0, previous_runs_load_id: 5, air_quality_load_id: 8}
         - {city_id: delhi, valid_at: "2026-11-20 04:00:00+00", temperature_c: 4.0, pm2_5_ugm3: 13.0, previous_runs_load_id: 9, air_quality_load_id: 6}
 
-  - name: fct_conditions_hourly_keeps_lead_zero_and_flags_what_is_missing
+  - name: fct_conditions_hourly_flags_what_is_missing
     description: >
-      Only lead 0 is history. Pollen null does not make an hour incomplete; a
-      missing air-quality row, a null weather variable or a null non-pollen
-      air-quality variable does, and the hour stays, flagged. A lead 1 row for the
-      same hour is not an hour of its own.
+      Pollen null does not make an hour incomplete; a missing air-quality row, a
+      null weather variable or a null non-pollen air-quality variable does, and the
+      hour stays, flagged.
     model: fct_conditions_hourly
     overrides:
       macros:
@@ -761,12 +759,11 @@ unit_tests:
           - {city_id: delhi}
       - input: ref('stg_open_meteo__previous_runs')
         rows:
-          - {city_id: delhi, valid_at: "2026-11-20 01:00:00+00", lead_day: 0, <<: *weather, uv_index: 3.0}
-          - {city_id: delhi, valid_at: "2026-11-20 01:00:00+00", lead_day: 1, temperature_c: 99.0}
-          - {city_id: delhi, valid_at: "2026-11-20 02:00:00+00", lead_day: 0, <<: *weather, uv_index: 3.0}
-          - {city_id: delhi, valid_at: "2026-11-20 03:00:00+00", lead_day: 0, <<: *weather}
-          - {city_id: delhi, valid_at: "2026-11-20 04:00:00+00", lead_day: 0, <<: *weather, uv_index: 3.0}
-          - {city_id: delhi, valid_at: "2026-11-20 05:00:00+00", lead_day: 0, <<: *weather, uv_index: 3.0}
+          - {city_id: delhi, valid_at: "2026-11-20 01:00:00+00", <<: *weather, uv_index: 3.0}
+          - {city_id: delhi, valid_at: "2026-11-20 02:00:00+00", <<: *weather, uv_index: 3.0}
+          - {city_id: delhi, valid_at: "2026-11-20 03:00:00+00", <<: *weather}
+          - {city_id: delhi, valid_at: "2026-11-20 04:00:00+00", <<: *weather, uv_index: 3.0}
+          - {city_id: delhi, valid_at: "2026-11-20 05:00:00+00", <<: *weather, uv_index: 3.0}
       - input: ref('stg_open_meteo__air_quality')
         rows:
           - {city_id: delhi, valid_at: "2026-11-20 01:00:00+00", fetched_at: "2026-11-21 00:00:00+00", <<: *air, pm2_5_ugm3: 10.0}
