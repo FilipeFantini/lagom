@@ -94,7 +94,7 @@ the quota's real fall, as the ADR plans.
 The weekly previous-runs request asked for 52 variables (weight 5.2, 149 a day)
 while it also fetched leads 1 to 7; since the amendment of 2026-12-13 it asks for
 the 17 weather variables only. By the formula the forecast weighs 1.7, which would
-bring the total to about 4,960.
+bring the total to about 4,940.
 
 **The monthly limit.** At 5,675 a day, a month is about 170,000 calls, 57 % of
 300,000. The backfill is not free: from 2025-12-01 to 2026-12-12, 377 days, it is

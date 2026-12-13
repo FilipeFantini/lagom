@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
-from dagster import AssetKey, MetadataValue, build_asset_context
+from dagster import AssetKey, Failure, MetadataValue, build_asset_context
 from data.sources.open_meteo import assets
 
 from lagom_orchestration.environment import ENVIRONMENT_VAR
@@ -198,6 +198,30 @@ def test_only_a_history_run_tagged_for_it_restarts_the_history(
 
     ((_, call),) = calls
     assert call["restart"] is restart
+
+
+def test_a_re_executed_restart_is_refused_before_it_drops_anything(
+    monkeypatch: pytest.MonkeyPatch, calls: list[tuple[str, dict[str, Any]]]
+) -> None:
+    monkeypatch.setenv(ENVIRONMENT_VAR, "prod")
+    tags = {"lagom/open-meteo-restart": "true", "dagster/parent_run_id": "a-failed-restart"}
+
+    with pytest.raises(Failure, match="never re-executed"):
+        _results(assets.open_meteo_history_bronze(build_asset_context(run_tags=tags)))
+
+    assert calls == []
+
+
+def test_a_re_executed_history_run_without_the_tag_still_runs(
+    monkeypatch: pytest.MonkeyPatch, calls: list[tuple[str, dict[str, Any]]]
+) -> None:
+    monkeypatch.setenv(ENVIRONMENT_VAR, "prod")
+    tags = {"dagster/parent_run_id": "a-failed-run"}
+
+    _results(assets.open_meteo_history_bronze(build_asset_context(run_tags=tags)))
+
+    ((_, call),) = calls
+    assert call["restart"] is False
 
 
 def test_the_restart_tag_is_the_one_the_pipeline_names_when_it_refuses_a_run() -> None:

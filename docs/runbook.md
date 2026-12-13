@@ -1082,7 +1082,7 @@ The next day's scheduled history run must resume (no `HistoryStateError`, `remai
 falling). Until the forecast is back, the hourly `source_freshness` fails on
 `open_meteo.forecast`, and the lake's verdicts and forecast gold stay those of the last live
 run before the restart. **Never repeat the tag once the restart's first load has
-committed**: a second restart drops what the first loaded and starts the backfill again. If
+committed**: a second restart drops what the first loaded and starts the backfill again. Dagster's *Re-execute* keeps a run's tags, so a re-executed restart is refused before it drops anything (`a restart is never re-executed`): after a failed restart, launch the history job anew from its page, without the tag. If
 the restart fails, the queries above say which case it is: a Previous Runs table without
 `lead_day` that starts at 2025-12-01 means its first load committed, and the scheduled runs
 resume from it. If `fct_conditions_hourly` still starts before 2025-12-01 (the run failed

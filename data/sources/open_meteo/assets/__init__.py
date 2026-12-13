@@ -35,6 +35,7 @@ from dagster import (
     AssetExecutionContext,
     AssetKey,
     AssetSpec,
+    Failure,
     MaterializeResult,
     MetadataValue,
     multi_asset,
@@ -83,6 +84,10 @@ pipeline = _load_pipeline()
 # (lagom_orchestration/definitions.py, dbt_build_args), so gold loses the hours the restart
 # dropped. No job or schedule sets it: it is for a run launched by hand (docs/runbook.md).
 RESTART_TAG = pipeline.RESTART_TAG
+
+# Dagster sets this tag on a re-executed run, which keeps its parent's tags. A re-executed
+# restart would drop what the failed restart had already loaded, so it is refused.
+PARENT_RUN_TAG = "dagster/parent_run_id"
 
 
 def _now() -> datetime:
@@ -241,7 +246,14 @@ def open_meteo_history_bronze(context: AssetExecutionContext) -> Iterator[Materi
     """
     policy = open_meteo_policy()
     # The run's tags, read through the op's context, which a test's directly invoked asset has too.
-    restart = context.op_execution_context.run_tags.get(RESTART_TAG) == "true"
+    run_tags = context.op_execution_context.run_tags
+    restart = run_tags.get(RESTART_TAG) == "true"
+    if restart and PARENT_RUN_TAG in run_tags:
+        raise Failure(
+            f"{RESTART_TAG}=true on a re-executed run: a restart is never re-executed, because "
+            "it would drop what the failed restart already loaded. Launch the history job anew "
+            "without the tag (docs/runbook.md, Restart the history)"
+        )
     if restart:
         context.log.warning(
             f"{RESTART_TAG}=true: dropping every Open-Meteo table and the history's progress, "

@@ -15,9 +15,10 @@
 -- join also makes the dimension a parent, which the job that builds this table builds
 -- first, so the table never reads a dimension a job has not made.
 
--- Incremental, because the table is about 5 million rows by 37 columns in prod and
--- rebuilding it whole needs more memory than a run has (README, "The Open-Meteo
--- models"). A key (city, hour) is rebuilt when either input row for it, the
+-- Incremental, because in prod the table holds about 1.8 million rows a year by 37
+-- columns (about 5 million for the history from 2024-02-01 it held before) and
+-- rebuilding it whole needs more memory than a run has (README, "The Open-Meteo models").
+-- A key (city, hour) is rebuilt when either input row for it, the
 -- previous-runs row or the air-quality row, was loaded after the newest one this table
 -- has already read: dlt's merge writes the id of its load into each row it loads, again
 -- or for the first time, and the table keeps the id of each input row it used. A time
