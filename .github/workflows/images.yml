@@ -1,6 +1,8 @@
-# Builds the container images (ADR-0015). On a pull request it only builds and
-# smoke-tests, so a broken Dockerfile is caught before merge. On a push to main
-# it builds the same way and publishes to GHCR, tagged with the commit SHA.
+# Builds the container images (ADR-0015). On a pull request it only builds,
+# smoke-tests and scans, so a broken Dockerfile or a fixable critical
+# vulnerability is caught before merge. On a push to main it builds the same way,
+# publishes to GHCR tagged with the commit SHA, and pins the new image in prod
+# (ADR-0060): a merge reaches prod without a second pull request.
 # Runs on GitHub's machines, so it costs nothing on the node.
 name: images
 
@@ -93,6 +95,34 @@ jobs:
           fi
           size="$(docker image inspect --format '{{.Size}}' "$IMAGE")"
           echo "$IMAGE: $((size / 1024 / 1024)) MiB" | tee -a "$GITHUB_STEP_SUMMARY"
+      # Known vulnerabilities in the image (ADR-0060), by Trivy, pinned by digest
+      # (the same digest on ghcr.io and Docker Hub, 2026-12-13) and run as a
+      # container, not through a third-party action. Every HIGH and CRITICAL
+      # finding is listed in the job summary; the step fails on a CRITICAL one
+      # that has a fixed version, the kind a dependency bump resolves. Findings
+      # without a fix are reported, not failed on: nothing in this repository
+      # could resolve them. The database comes from Google's mirror first, then
+      # ghcr.io, to avoid ghcr.io's rate limit.
+      - name: Scan for known vulnerabilities
+        env:
+          IMAGE: lagom-${{ matrix.name }}:ci
+          TRIVY: ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+        run: |
+          set -euo pipefail
+          trivy() {
+            docker run --rm \
+              -v /var/run/docker.sock:/var/run/docker.sock \
+              -v "$RUNNER_TEMP/trivy:/root/.cache/trivy" \
+              -e TRIVY_DB_REPOSITORY=mirror.gcr.io/aquasec/trivy-db,ghcr.io/aquasecurity/trivy-db \
+              "$TRIVY" image --scanners vuln --no-progress "$@" "$IMAGE"
+          }
+          {
+            echo "### Trivy: HIGH and CRITICAL in $IMAGE"
+            echo '```'
+            trivy --severity HIGH,CRITICAL --format table
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          trivy --severity CRITICAL --ignore-unfixed --exit-code 1
 
   # Pushes to main: the only job that can write packages, through the
   # workflow's own GITHUB_TOKEN. No other secret is used.
@@ -103,6 +133,10 @@ jobs:
     permissions:
       contents: read
       packages: write
+    # The digest, for `deploy`. A matrix job's output is the last row's: with one
+    # row, that is the image. A second image needs its own deploy wiring.
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     strategy:
       fail-fast: false
       matrix:
@@ -157,3 +191,67 @@ jobs:
           set -euo pipefail
           test -n "$DIGEST"
           printf '### %s\n\n`%s@%s`\n' "$IMAGE" "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+
+  # Pushes to main, after `publish`: pin the new image in prod (ADR-0060). The
+  # only job that writes to the repository, through the workflow's own
+  # GITHUB_TOKEN, which the `main` ruleset lets GitHub Actions push past its
+  # pull-request rule; no other secret is used. It changes one line,
+  # infra/dagster-prod/values.yaml's `tag:`, through tools/pin_image.py, and
+  # Argo CD rolls the code server onto it. The commit it makes runs no workflow
+  # (GitHub never starts one for GITHUB_TOKEN's pushes); what it pins was built
+  # from a commit that had passed every required check and the review.
+  #
+  # One deploy at a time, in push order. A build of an older commit that ends
+  # after a newer one is not pinned: prod only moves forward along main.
+  deploy:
+    name: deploy (pin in prod)
+    needs: publish
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: deploy-prod
+      cancel-in-progress: false
+    steps:
+      # The newest main, whole history, so the pinned commit can be compared
+      # with this one. The token is kept for the push below.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - name: Pin the image in prod
+        env:
+          SHA: ${{ github.sha }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+          VALUES: infra/dagster-prod/values.yaml
+        run: |
+          set -euo pipefail
+          pin() { uv run --project tools --locked python tools/pin_image.py "$@"; }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            current="$(pin current "$VALUES")"
+            if [ "$current" = "$SHA" ]; then
+              echo "prod already pins ${SHA}" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            if ! git merge-base --is-ancestor "$current" "$SHA"; then
+              echo "prod pins ${current}, which ${SHA} does not descend from: not pinned" \
+                | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            pin set "$VALUES" "$SHA" "$DIGEST"
+            git commit --quiet -m "chore(prod): deploy the image built from ${SHA:0:7}" -- "$VALUES"
+            # Another merge may have landed since the checkout: start again from it.
+            if git push --quiet origin HEAD:main; then
+              echo "pinned ${SHA}@${DIGEST} in prod" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            git fetch --quiet origin main
+            git reset --quiet --hard origin/main
+          done
+          echo "could not push the pin after 3 attempts" >&2
+          exit 1
+

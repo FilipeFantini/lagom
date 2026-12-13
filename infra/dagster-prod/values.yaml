@@ -118,8 +118,9 @@ dagster-user-deployments:
     - name: lagom
       image:
         repository: ghcr.io/filipefantini/lagom-orchestration
-        # Batch-only orchestration built from main at fdb0126
-        # (ADR-0015, ADR-0052, ADR-0053, ADR-0059).
+        # Built from main and pinned here by the `deploy` job of
+        # .github/workflows/images.yml, as `<commit sha>@<digest>` (ADR-0060):
+        # tools/pin_image.py rewrites the tag line below and nothing else.
         # The code location needs HEARTBEAT_URL, set below.
         tag: "fdb01268c4eabba23dce57bec4a9c390a2c79f4f@sha256:9b2063714a17af349ab32a28b3a6cb698f760ea665ebb600b189f500c425ad52"
         pullPolicy: IfNotPresent
