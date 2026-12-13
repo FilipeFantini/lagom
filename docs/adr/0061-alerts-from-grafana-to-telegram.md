@@ -138,6 +138,12 @@ not by `promtool test rules`.
   itself, Viewer role for every authenticated user, no anonymous access and no
   local login, everything provisioned from Git; VictoriaMetrics admits Grafana
   and `prod` ([ADR-0060](0060-one-environment-merge-to-prod.md)).
+- *Consequence on node-exporter* ("with the host's network and process
+  namespaces, as its chart sets by default"): it runs in its own, so that a
+  NetworkPolicy can admit only VictoriaMetrics; a Pod on the host's network
+  listens on the node's addresses, where no policy applies. Its network
+  collectors are off, and the node's network comes from cAdvisor's root
+  cgroup.
 - *Decision 8* (a digest needs no token in the cluster): its premise no longer
   holds. The page check still runs outside the cluster, because it must see
   the pages as a visitor does; its channel is decided when it is built. The
