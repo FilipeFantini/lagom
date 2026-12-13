@@ -1,0 +1,33 @@
+# VictoriaMetrics single-node: the metrics database, which scrapes every target
+# itself (ADR-0059, decision 4). Values and scrape jobs in
+# infra/victoria-metrics/values.yaml; its ClusterRole in infra/observability/.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: victoria-metrics
+  namespace: argocd
+spec:
+  project: default
+  sources:
+    - repoURL: https://victoriametrics.github.io/helm-charts/
+      chart: victoria-metrics-single
+      targetRevision: 0.52.0
+      helm:
+        releaseName: victoria-metrics
+        valueFiles:
+          - $values/infra/victoria-metrics/values.yaml
+    - repoURL: https://github.com/FilipeFantini/lagom.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: observability
+  syncPolicy:
+    automated:
+      # The data is on the volume the StatefulSet's volumeClaimTemplates
+      # create. Argo CD does not manage that claim, so pruning the StatefulSet
+      # leaves the volume and its 30 days in place.
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

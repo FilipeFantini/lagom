@@ -1,0 +1,31 @@
+# kube-state-metrics: Kubernetes objects' state as metrics, scraped by
+# VictoriaMetrics (ADR-0059, decision 4). Values in
+# infra/kube-state-metrics/values.yaml.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kube-state-metrics
+  namespace: argocd
+spec:
+  project: default
+  sources:
+    - repoURL: https://prometheus-community.github.io/helm-charts
+      chart: kube-state-metrics
+      targetRevision: 9.1.0
+      helm:
+        releaseName: kube-state-metrics
+        valueFiles:
+          - $values/infra/kube-state-metrics/values.yaml
+    - repoURL: https://github.com/FilipeFantini/lagom.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: observability
+  syncPolicy:
+    automated:
+      # It holds no state: it rebuilds its view from the API at start.
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

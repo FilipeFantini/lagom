@@ -1,0 +1,30 @@
+# What VictoriaMetrics may read from the API to find and scrape its targets
+# (infra/victoria-metrics/values.yaml): the nodes, for the kubelet and
+# cAdvisor jobs; `nodes/metrics`, which the kubelet checks before it serves
+# /metrics and /metrics/cadvisor; and Pods, for the cloudflared, Argo CD and
+# Postgres jobs, which find their targets by label. Read only. Not
+# `nodes/proxy`, which would also reach the kubelet's exec and logs.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: victoria-metrics-scrape
+rules:
+  - apiGroups: [""]
+    resources: [nodes, pods]
+    verbs: [list, watch]
+  - apiGroups: [""]
+    resources: [nodes/metrics]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: victoria-metrics-scrape
+subjects:
+  - kind: ServiceAccount
+    name: victoria-metrics
+    namespace: observability
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: victoria-metrics-scrape

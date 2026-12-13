@@ -1,0 +1,31 @@
+# node-exporter: the node's CPU, memory, disk and kernel counters, scraped by
+# VictoriaMetrics (ADR-0059, decision 4). Values in
+# infra/node-exporter/values.yaml.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: node-exporter
+  namespace: argocd
+spec:
+  project: default
+  sources:
+    - repoURL: https://prometheus-community.github.io/helm-charts
+      chart: prometheus-node-exporter
+      targetRevision: 6.0.0
+      helm:
+        releaseName: node-exporter
+        valueFiles:
+          - $values/infra/node-exporter/values.yaml
+    - repoURL: https://github.com/FilipeFantini/lagom.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: observability
+  syncPolicy:
+    automated:
+      # It holds no state.
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
