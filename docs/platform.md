@@ -217,8 +217,10 @@ location, built from the repository root by
 bundles every source's code, the dbt project, dbt Charts and the boards. A pull
 request builds, smoke-tests and scans it: Trivy lists every HIGH and CRITICAL
 known vulnerability in the job summary and fails the build on a CRITICAL one
-that has a fixed version. A push to `main` publishes it tagged with the commit
-SHA and pins it in prod (above). The image is multi-stage, pinned by
+that has a fixed version ([`check-image.sh`](../.github/scripts/check-image.sh)).
+A push to `main` runs the same checks on the image it built, and only then
+publishes it, tagged with the commit SHA, and pins it in prod (above): the pull
+request's build is not a required check, so this is the gate that holds. The image is multi-stage, pinned by
 digest at the base, runs as UID 10001 on a read-only root filesystem, and
 writes only under `/tmp` (an `emptyDir`). The first pull of a digest takes
 minutes. Later runs reuse the node's copy.

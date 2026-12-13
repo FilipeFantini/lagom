@@ -310,12 +310,7 @@ def load_cities(path: Path) -> list[City]:
 
 
 def select_cities(cities: Sequence[City], subset: Subset) -> list[City]:
-    """All cities, or the `dev` subset: those flagged `in_dev` (a few contrasting ones).
-
-    The flag keeps the name of the retired staging environment (ADR-0060): it is a column
-    of bronze.open_meteo_cities, whose columns are frozen, so a rename would fail prod's
-    next live run.
-    """
+    """All cities, or the `dev` subset: those flagged `in_dev` (a few contrasting ones)."""
     if subset == "all":
         return list(cities)
     if subset == "dev":

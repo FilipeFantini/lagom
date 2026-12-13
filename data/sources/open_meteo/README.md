@@ -366,11 +366,10 @@ subtropical megacity), La Paz (3,782 m, southern hemisphere), Singapore
 (subarctic, continental, the coldest). A local run loads only these, so it is
 small and cheap. The column `in_dev` flags them. It was `in_staging` until the
 staging environment was retired
-([ADR-0060](../../../docs/adr/0060-one-environment-merge-to-prod.md)): the columns of
-`bronze.open_meteo_cities` are frozen (`schema_contract`), so the rename reached prod
-through the history restart, which drops that table and dlt's schema
-([runbook](../../../docs/runbook.md), *Restart the history*). A live run on the new
-image before the restart fails on the frozen column, loudly, and the restart clears it.
+([ADR-0060](../../../docs/adr/0060-one-environment-merge-to-prod.md)). The columns of
+`bronze.open_meteo_cities` are frozen (`schema_contract`), so the first run on the new
+image finds the lake's columns differ from the code's and rebuilds that table alone,
+as for any change to its columns (*Failing loudly*, the city table).
 
 ## Tests
 

@@ -128,6 +128,9 @@ and anchors of the maintained Markdown. The whole history
 is scanned for [secrets](#secrets). The [`images`](.github/workflows/images.yml)
 workflow builds and smoke-tests the image of a pull request that changes it, and
 scans it with Trivy: a CRITICAL vulnerability with a fixed version fails it.
+It is not a required check, because the workflow runs only when the image's
+inputs change; the same smoke test and scan run again on `main` before the
+image is published, so an image that fails them is never pushed or pinned.
 These checks are what stands between a merge and prod: merging a change to the
 image publishes it and pins it in prod, with no second pull request
 ([ADR-0060](docs/adr/0060-one-environment-merge-to-prod.md)).
@@ -135,7 +138,9 @@ image publishes it and pins it in prod, with no second pull request
 ### Branch protection
 
 The `main` repository ruleset requires a pull request and blocks force
-push and deletion, with no bypass. Its required status names are
+push and deletion. Its one bypass actor is deploy keys (`DeployKey`, always),
+for the `deploy` job's image pin
+([ADR-0060](docs/adr/0060-one-environment-merge-to-prod.md)). Its required status names are
 `tools (lint, types, tests)`, `services (lint, types, tests)`,
 `warehouse (lint, parse)`, `secret scan`, `resource budget`,
 `manifest policy`, `guardrail approval` and `agent review`. Job renames must be coordinated
@@ -165,7 +170,9 @@ gh api repos/FilipeFantini/lagom/actions/policies
 ```
 
 Check for the required status names, the operator as required environment
-reviewer, and the policy limiting the trigger to the two workflows.
+reviewer, the policy limiting the trigger to the two workflows, the ruleset's
+one `DeployKey` bypass, and the `deploy` environment limited to `main` with its
+`DEPLOY_KEY` secret ([runbook](docs/runbook.md#retire-staging-once), step a).
 
 **Recreate the gates**, as operator, before requiring their check names:
 

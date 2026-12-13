@@ -111,10 +111,9 @@ still costs a Postgres and a quota.
    destination. `LAGOM_ENVIRONMENT=dev` replaces `staging` for a local run of
    the code location: the five contrasting cities and 7 days of forecasts. The
    cities' flag `in_staging` becomes `in_dev`. The columns of
-   `bronze.open_meteo_cities` are frozen by its schema contract, so a live run
-   on the new image fails until the Open-Meteo history restart (ADR-0057's
-   amendment of 2026-12-13) drops that table and dlt's schema; the restart is
-   launched right after the first deploy of this change.
+   `bronze.open_meteo_cities` are frozen by its schema contract; the first run
+   on the new image sees the lake's columns differ from the code's and rebuilds
+   that table alone, as the pipeline does for any change to them.
 4. **The merge pins the image.** On a push to `main` that publishes an image,
    the `deploy` job of `images.yml` rewrites the one `tag:` line of
    `infra/dagster-prod/values.yaml` to `<commit sha>@<digest>` with
@@ -131,10 +130,15 @@ still costs a Postgres and a quota.
      `guardrail` approval of `/infra/`: the image it pins was built from a
      commit that passed both, and the commit changes one line that
      `pin_image.py` validates.
-   - **The image is scanned before it can merge.** Every pull request's build
-     runs Trivy (pinned by digest, as a container): HIGH and CRITICAL findings
-     are listed in the job summary, and a CRITICAL one with a fixed version
-     fails the build. Findings without a fix are reported, not failed on.
+   - **The image is tested and scanned before it is published.** The same
+     checks run on a pull request's build and, again, in `publish` on `main`,
+     on the very image that is then pushed: the smoke test, and Trivy (pinned
+     by digest, as a container), which lists HIGH and CRITICAL findings in the
+     job summary and fails on a CRITICAL one with a fixed version. Findings
+     without a fix are reported, not failed on. The pull request's build is
+     not a required check (the workflow is path-filtered, and a skipped
+     required check never reports), so a failing image can merge; `publish`
+     then fails, nothing is pushed or pinned, and prod keeps its image.
    - **Rollback** is a pull request that pins the previous digest; the next
      image built from `main` moves prod forward again.
 
