@@ -100,7 +100,8 @@ not by `promtool test rules`.
    no value is in Git. One message per group: firing or resolved, severity,
    the rule, the object, the value and a link to the panel; in English, like
    everything the repository holds. Resolved messages are on. Alerts group by
-   rule and object; a group that keeps firing repeats every 4 hours.
+   rule, so one message lists every object a rule fires for; a group that
+   keeps firing repeats every 4 hours.
 3. **What alerts in this change, the infrastructure:** node memory available
    low, root disk usage high, a container killed for memory, a Pod restarting
    repeatedly, a resident Deployment, StatefulSet or DaemonSet not fully
@@ -175,7 +176,7 @@ not by `promtool test rules`.
   authentication with Access's token behind the sub-path (ADR-0059's risk,
   still open).
 - **Risk: a flood.** A node in trouble can fire several rules at once.
-  Grouping by rule and object and a 4-hour repeat bound the count; Telegram
+  Grouping by rule and a 4-hour repeat bound the count; Telegram
   limits a bot to about one message per second per chat, which Grafana
   retries.
 - **Cost:** no money. Alerting adds a few MiB to the Grafana Pod's working

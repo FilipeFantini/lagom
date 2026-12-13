@@ -1,0 +1,575 @@
+# Grafana's dashboards, provisioned from Git (ADR-0059, decision 9): Node,
+# built for a phone first, and Overview, the alert list with the node's
+# headline figures. Pipelines waits for the pipeline's results in
+# VictoriaMetrics (ADR-0061, decision 5). Mounted where the file provider in
+# values.yaml reads them; Grafana rereads them every 60 seconds and refuses
+# edits in the UI. Grafana lays panels out one under another on a phone, in
+# the order of their position here, so the most urgent come first.
+#
+# The alert rules link to panels here by the dashboard's `uid` and the
+# panel's `id` (alerting.yaml, `__dashboardUid__` and `__panelId__`): keep
+# both when editing.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboards
+data:
+  node.json: |
+    {
+      "uid": "lagom-node",
+      "title": "Node",
+      "tags": ["lagom"],
+      "editable": false,
+      "schemaVersion": 41,
+      "time": {"from": "now-24h", "to": "now"},
+      "refresh": "1m",
+      "timezone": "utc",
+      "graphTooltip": 1,
+      "links": [{"title": "Overview", "type": "link", "url": "/grafana/d/lagom-overview"}],
+      "panels": [
+        {
+          "id": 1,
+          "type": "stat",
+          "title": "Memory available",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 0, "y": 0, "w": 12, "h": 4},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "100 * node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes",
+              "legendFormat": "__auto",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {"color": "red", "value": null},
+                  {"color": "orange", "value": 10},
+                  {"color": "green", "value": 20}
+                ]
+              },
+              "decimals": 1
+            }
+          },
+          "options": {"graphMode": "none"},
+          "description": "Share of the node's memory the kernel can give without swapping. NodeMemoryLow fires under 10 %."
+        },
+        {
+          "id": 3,
+          "type": "stat",
+          "title": "Root disk used",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 12, "y": 0, "w": 12, "h": 4},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "100 * (1 - node_filesystem_avail_bytes{mountpoint=\"/\"} / node_filesystem_size_bytes{mountpoint=\"/\"})",
+              "legendFormat": "__auto",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {"color": "green", "value": null},
+                  {"color": "orange", "value": 75},
+                  {"color": "red", "value": 85}
+                ]
+              },
+              "decimals": 1
+            }
+          },
+          "options": {"graphMode": "none"},
+          "description": "The root filesystem, which holds every local-path volume. RootDiskUsageHigh fires over 85 %."
+        },
+        {
+          "id": 5,
+          "type": "stat",
+          "title": "CPU used",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 0, "y": 4, "w": 12, "h": 4},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "100 * (1 - avg(rate(node_cpu_seconds_total{mode=\"idle\"}[5m])))",
+              "legendFormat": "__auto",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]},
+              "decimals": 0
+            }
+          },
+          "options": {"graphMode": "none"},
+          "description": "All cores, averaged over 5 minutes."
+        },
+        {
+          "id": 13,
+          "type": "stat",
+          "title": "Uptime",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 12, "y": 4, "w": 12, "h": 4},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "time() - node_boot_time_seconds",
+              "legendFormat": "__auto",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]},
+              "decimals": 0
+            }
+          },
+          "options": {"graphMode": "none"}
+        },
+        {
+          "id": 2,
+          "type": "timeseries",
+          "title": "Memory",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 0, "y": 8, "w": 24, "h": 8},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes",
+              "legendFormat": "used"
+            },
+            {
+              "refId": "B",
+              "expr": "node_memory_MemAvailable_bytes",
+              "legendFormat": "available"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes",
+              "custom": {
+                "fillOpacity": 10,
+                "showPoints": "never",
+                "stacking": {"mode": "normal", "group": "A"}
+              },
+              "min": 0
+            }
+          },
+          "options": {"tooltip": {"mode": "multi", "sort": "desc"}}
+        },
+        {
+          "id": 10,
+          "type": "timeseries",
+          "title": "Memory by namespace",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 0, "y": 16, "w": 24, "h": 8},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (namespace) (container_memory_working_set_bytes{container!=\"\", namespace!=\"\"})",
+              "legendFormat": "{{namespace}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "bytes",
+              "custom": {
+                "fillOpacity": 10,
+                "showPoints": "never",
+                "stacking": {"mode": "normal", "group": "A"}
+              },
+              "min": 0
+            }
+          },
+          "options": {"tooltip": {"mode": "multi", "sort": "desc"}},
+          "description": "Containers' working set, what the kernel counts against their limits; the figure kubectl top shows."
+        },
+        {
+          "id": 6,
+          "type": "timeseries",
+          "title": "CPU",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 0, "y": 24, "w": 24, "h": 8},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (mode) (rate(node_cpu_seconds_total{mode!=\"idle\"}[$__rate_interval]))",
+              "legendFormat": "{{mode}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "fillOpacity": 10,
+                "showPoints": "never",
+                "stacking": {"mode": "normal", "group": "A"}
+              },
+              "min": 0
+            }
+          },
+          "options": {"tooltip": {"mode": "multi", "sort": "desc"}},
+          "description": "Cores busy, by mode; the node has 4."
+        },
+        {
+          "id": 4,
+          "type": "timeseries",
+          "title": "Root disk used",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 0, "y": 32, "w": 24, "h": 8},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "100 * (1 - node_filesystem_avail_bytes{mountpoint=\"/\"} / node_filesystem_size_bytes{mountpoint=\"/\"})",
+              "legendFormat": "used"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "custom": {"fillOpacity": 10, "showPoints": "never"},
+              "min": 0
+            }
+          },
+          "options": {"tooltip": {"mode": "multi", "sort": "desc"}}
+        },
+        {
+          "id": 12,
+          "type": "timeseries",
+          "title": "Disk I/O",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 0, "y": 40, "w": 24, "h": 8},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(rate(node_disk_read_bytes_total[$__rate_interval]))",
+              "legendFormat": "read"
+            },
+            {
+              "refId": "B",
+              "expr": "sum(rate(node_disk_written_bytes_total[$__rate_interval]))",
+              "legendFormat": "written"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {"unit": "Bps", "custom": {"fillOpacity": 10, "showPoints": "never"}, "min": 0}
+          },
+          "options": {"tooltip": {"mode": "multi", "sort": "desc"}}
+        },
+        {
+          "id": 11,
+          "type": "timeseries",
+          "title": "Network",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 0, "y": 48, "w": 24, "h": 8},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (interface) (rate(container_network_receive_bytes_total{id=\"/\", interface=~\"eth0|tailscale0\"}[$__rate_interval]))",
+              "legendFormat": "{{interface}} in"
+            },
+            {
+              "refId": "B",
+              "expr": "sum by (interface) (rate(container_network_transmit_bytes_total{id=\"/\", interface=~\"eth0|tailscale0\"}[$__rate_interval]))",
+              "legendFormat": "{{interface}} out"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {"unit": "Bps", "custom": {"fillOpacity": 10, "showPoints": "never"}, "min": 0}
+          },
+          "options": {"tooltip": {"mode": "multi", "sort": "desc"}},
+          "description": "The node's public and tailnet interfaces, from cAdvisor's root cgroup."
+        },
+        {
+          "id": 9,
+          "type": "timeseries",
+          "title": "Pods running by namespace",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 0, "y": 56, "w": 24, "h": 8},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (namespace) (kube_pod_status_phase{phase=\"Running\"})",
+              "legendFormat": "{{namespace}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "fillOpacity": 10,
+                "showPoints": "never",
+                "stacking": {"mode": "normal", "group": "A"}
+              },
+              "min": 0
+            }
+          },
+          "options": {"tooltip": {"mode": "multi", "sort": "desc"}}
+        },
+        {
+          "id": 7,
+          "type": "timeseries",
+          "title": "Container restarts (per hour)",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 0, "y": 64, "w": 24, "h": 8},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum by (namespace, pod) (increase(kube_pod_container_status_restarts_total[1h])) > 0",
+              "legendFormat": "{{namespace}}/{{pod}}"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {"fillOpacity": 10, "showPoints": "never"},
+              "min": 0
+            }
+          },
+          "options": {"tooltip": {"mode": "multi", "sort": "desc"}},
+          "description": "Restarts in the hour before each point. PodRestarting fires at 3."
+        },
+        {
+          "id": 8,
+          "type": "timeseries",
+          "title": "OOM kills (per hour)",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 0, "y": 72, "w": 24, "h": 8},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "increase(node_vmstat_oom_kill[1h])",
+              "legendFormat": "kernel OOM kills"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {"fillOpacity": 10, "showPoints": "never"},
+              "min": 0
+            }
+          },
+          "options": {"tooltip": {"mode": "multi", "sort": "desc"}},
+          "description": "Processes the kernel killed for memory, in the hour before each point. ContainerOOMKilled names the container."
+        }
+      ]
+    }
+
+  overview.json: |
+    {
+      "uid": "lagom-overview",
+      "title": "Overview",
+      "tags": ["lagom"],
+      "editable": false,
+      "schemaVersion": 41,
+      "time": {"from": "now-24h", "to": "now"},
+      "refresh": "1m",
+      "timezone": "utc",
+      "graphTooltip": 1,
+      "links": [{"title": "Node", "type": "link", "url": "/grafana/d/lagom-node"}],
+      "panels": [
+        {
+          "id": 1,
+          "type": "alertlist",
+          "title": "Alerts",
+          "gridPos": {"x": 0, "y": 0, "w": 24, "h": 8},
+          "options": {
+            "viewMode": "list",
+            "groupMode": "default",
+            "groupBy": [],
+            "maxItems": 20,
+            "sortOrder": 1,
+            "dashboardAlerts": false,
+            "alertName": "",
+            "alertInstanceLabelFilter": "",
+            "showInstances": true,
+            "stateFilter": {
+              "firing": true,
+              "pending": true,
+              "noData": true,
+              "normal": false,
+              "error": true
+            }
+          },
+          "description": "Firing and pending alerts, by rule. Normal rules are not listed."
+        },
+        {
+          "id": 2,
+          "type": "stat",
+          "title": "Memory available",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 0, "y": 8, "w": 12, "h": 4},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "100 * node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes",
+              "legendFormat": "__auto",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {"color": "red", "value": null},
+                  {"color": "orange", "value": 10},
+                  {"color": "green", "value": 20}
+                ]
+              },
+              "decimals": 1
+            }
+          },
+          "options": {"graphMode": "none"}
+        },
+        {
+          "id": 3,
+          "type": "stat",
+          "title": "Root disk used",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 12, "y": 8, "w": 12, "h": 4},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "100 * (1 - node_filesystem_avail_bytes{mountpoint=\"/\"} / node_filesystem_size_bytes{mountpoint=\"/\"})",
+              "legendFormat": "__auto",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {"color": "green", "value": null},
+                  {"color": "orange", "value": 75},
+                  {"color": "red", "value": 85}
+                ]
+              },
+              "decimals": 1
+            }
+          },
+          "options": {"graphMode": "none"}
+        },
+        {
+          "id": 4,
+          "type": "stat",
+          "title": "CPU used",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 0, "y": 12, "w": 12, "h": 4},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "100 * (1 - avg(rate(node_cpu_seconds_total{mode=\"idle\"}[5m])))",
+              "legendFormat": "__auto",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]},
+              "decimals": 0
+            }
+          },
+          "options": {"graphMode": "none"}
+        },
+        {
+          "id": 5,
+          "type": "stat",
+          "title": "Uptime",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 12, "y": 12, "w": 12, "h": 4},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "time() - node_boot_time_seconds",
+              "legendFormat": "__auto",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]},
+              "decimals": 0
+            }
+          },
+          "options": {"graphMode": "none"}
+        },
+        {
+          "id": 6,
+          "type": "stat",
+          "title": "Targets down",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 0, "y": 16, "w": 12, "h": 4},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "count(up == 0) or vector(0)",
+              "legendFormat": "__auto",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]
+              }
+            }
+          },
+          "options": {"graphMode": "none"},
+          "description": "Scrape targets VictoriaMetrics cannot reach now."
+        },
+        {
+          "id": 7,
+          "type": "stat",
+          "title": "Pods not running",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 12, "y": 16, "w": 12, "h": 4},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(kube_pod_status_phase{phase=~\"Pending|Failed|Unknown\"})",
+              "legendFormat": "__auto",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 1}]
+              }
+            }
+          },
+          "options": {"graphMode": "none"},
+          "description": "Pending, Failed or Unknown. Finished runs (Succeeded) are not counted."
+        }
+      ]
+    }

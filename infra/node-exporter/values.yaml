@@ -23,9 +23,7 @@ extraArgs:
   - --collector.cpu
   - --collector.diskstats
   - --collector.filesystem
-  - --collector.loadavg
   - --collector.meminfo
-  - --collector.pressure
   - --collector.stat
   - --collector.vmstat
 

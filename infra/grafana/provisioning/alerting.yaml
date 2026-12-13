@@ -1,0 +1,350 @@
+# Grafana's alerting, provisioned from Git (ADR-0061): the message template,
+# the Telegram contact point, the notification policy and the infrastructure
+# rules. Mounted at /etc/grafana/provisioning/alerting (values.yaml,
+# extraConfigmapMounts). Grafana reads these files at start only, and refuses
+# to start if one is invalid: a change here must also change
+# `lagom.dev/config-revision` in values.yaml, which restarts it.
+#
+# Grafana expands environment variables in these files: `$__env{NAME}` is the
+# variable's value, and so is a bare `$NAME`. No other `$` appears here for
+# that reason; templates use `.Labels`, `.Values` and `.Value`, not their `$`
+# aliases.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-alerting
+data:
+  templates.yaml: |
+    apiVersion: 1
+    templates:
+      - orgId: 1
+        name: lagom
+        # One block per alert: state, severity and rule; what and where, with
+        # the value (the rule's `summary`); and a link to the panel the rule
+        # names, or to the rule itself when it names none. Plain text, short
+        # enough for a phone's notification.
+        template: |
+          {{ define "lagom.telegram" -}}
+          {{ range .Alerts -}}
+          {{ if eq .Status "firing" }}🔴 FIRING{{ else }}✅ RESOLVED{{ end }} · {{ .Labels.severity }} · {{ .Labels.alertname }}
+          {{ .Annotations.summary }}
+          {{ if .PanelURL }}{{ .PanelURL }}{{ else }}{{ .GeneratorURL }}{{ end }}
+          {{ end -}}
+          {{- end }}
+
+  contactpoints.yaml: |
+    apiVersion: 1
+    contactPoints:
+      - orgId: 1
+        name: telegram
+        receivers:
+          - uid: telegram
+            type: telegram
+            # A message when an alert resolves, too.
+            disableResolveMessage: false
+            settings:
+              # From the Secret grafana-telegram, through the Pod's
+              # environment (values.yaml, envValueFrom).
+              bottoken: $__env{TELEGRAM_BOT_TOKEN}
+              chatid: $__env{TELEGRAM_CHAT_ID}
+              message: '{{ template "lagom.telegram" . }}'
+              # Plain text: label values are not escaped for HTML or Markdown.
+              parse_mode: None
+              disable_web_page_preview: true
+
+  policies.yaml: |
+    apiVersion: 1
+    policies:
+      - orgId: 1
+        receiver: telegram
+        # One message per rule, listing every object it fires for, so a node
+        # in trouble does not send one message per Pod.
+        group_by: [alertname]
+        # Wait for alerts that fire together before the first message.
+        group_wait: 30s
+        # A new object in a group that already notified waits this long.
+        group_interval: 5m
+        # A problem that lasts is repeated every 4 hours, not every 5 minutes.
+        repeat_interval: 4h
+
+  rules.yaml: |
+    apiVersion: 1
+    groups:
+      - orgId: 1
+        name: infrastructure
+        folder: Lagom
+        # Every rule is evaluated each minute; `for` is how long its condition
+        # must hold before it fires.
+        interval: 1m
+        rules:
+          # Each rule: query A is an instant query on VictoriaMetrics, one
+          # series per object; C compares each series with the threshold.
+          #
+          # When A returns no series, `noDataState` decides. NoData fires
+          # Grafana's own DatasourceNoData alert to the same chat: the metric
+          # should exist, so its absence is the failure. OK is set only where
+          # no series means healthy, with the reason. An error querying
+          # VictoriaMetrics fires DatasourceError (`execErrState: Error`).
+
+          # The node has no swap (docs/platform.md, Accepted risks): when
+          # memory runs out the kernel kills a container. Under 10 % of the
+          # node's memory available (about 770 MiB of 7.7 GiB), reclaiming
+          # page cache no longer covers a run's peak.
+          - uid: node-memory-low
+            title: NodeMemoryLow
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange: {from: 300, to: 0}
+                datasourceUid: victoriametrics
+                model:
+                  refId: A
+                  instant: true
+                  expr: 100 * node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes
+              - refId: C
+                datasourceUid: __expr__
+                model:
+                  refId: C
+                  type: threshold
+                  expression: A
+                  conditions:
+                    - evaluator: {type: lt, params: [10]}
+            for: 5m
+            noDataState: NoData
+            execErrState: Error
+            labels: {severity: critical}
+            annotations:
+              summary: 'Node memory available: {{ printf "%.1f" .Values.A.Value }} % (threshold 10 %).'
+              __dashboardUid__: lagom-node
+              __panelId__: "2"
+
+          # Every local-path volume lives on the root disk: Postgres, whose
+          # WAL piles up there when archiving fails (postgres-prod/cluster.yaml),
+          # and VictoriaMetrics; so do the images. At 85 % there is time to
+          # act before a full disk stops Postgres from writing.
+          - uid: root-disk-usage-high
+            title: RootDiskUsageHigh
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange: {from: 300, to: 0}
+                datasourceUid: victoriametrics
+                model:
+                  refId: A
+                  instant: true
+                  expr: 100 * (1 - node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"})
+              - refId: C
+                datasourceUid: __expr__
+                model:
+                  refId: C
+                  type: threshold
+                  expression: A
+                  conditions:
+                    - evaluator: {type: gt, params: [85]}
+            for: 15m
+            noDataState: NoData
+            execErrState: Error
+            labels: {severity: warning}
+            annotations:
+              summary: 'Root disk used: {{ printf "%.1f" .Values.A.Value }} % (threshold 85 %).'
+              __dashboardUid__: lagom-node
+              __panelId__: "4"
+
+          # Any container killed for exceeding its memory limit: a resident
+          # one, which then restarts (its last termination says OOMKilled), or
+          # a run's, which stops for good (its current one does). Either means
+          # a limit or a request is wrong. A run's Pod is kept an hour, so its
+          # alert lasts up to an hour. No series means no kill: noDataState
+          # OK; kube-state-metrics' own absence fires ScrapeTargetDown.
+          - uid: container-oom-killed
+            title: ContainerOOMKilled
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange: {from: 900, to: 0}
+                datasourceUid: victoriametrics
+                model:
+                  refId: A
+                  instant: true
+                  expr: |
+                    max by (namespace, pod, container) (kube_pod_container_status_terminated_reason{reason="OOMKilled"})
+                    or
+                    max by (namespace, pod, container) (
+                      (increase(kube_pod_container_status_restarts_total[15m]) > 0)
+                      and on (namespace, pod, container)
+                      (kube_pod_container_status_last_terminated_reason{reason="OOMKilled"} == 1)
+                    )
+              - refId: C
+                datasourceUid: __expr__
+                model:
+                  refId: C
+                  type: threshold
+                  expression: A
+                  conditions:
+                    - evaluator: {type: gt, params: [0]}
+            for: 0s
+            noDataState: OK
+            execErrState: Error
+            labels: {severity: warning}
+            annotations:
+              summary: 'Container {{ .Labels.namespace }}/{{ .Labels.pod }}/{{ .Labels.container }} was killed for memory.'
+              __dashboardUid__: lagom-node
+              __panelId__: "8"
+
+          # Three restarts in an hour is no longer a one-off: the container
+          # keeps failing. A container in CrashLoopBackOff restarts three
+          # times within its first minutes (Kubernetes waits 10 s, 20 s, 40 s,
+          # up to 5 min between attempts), so this covers it too.
+          - uid: pod-restarting
+            title: PodRestarting
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange: {from: 3600, to: 0}
+                datasourceUid: victoriametrics
+                model:
+                  refId: A
+                  instant: true
+                  expr: max by (namespace, pod, container) (increase(kube_pod_container_status_restarts_total[1h]))
+              - refId: C
+                datasourceUid: __expr__
+                model:
+                  refId: C
+                  type: threshold
+                  expression: A
+                  conditions:
+                    - evaluator: {type: gt, params: [2]}
+            for: 0s
+            noDataState: NoData
+            execErrState: Error
+            labels: {severity: warning}
+            annotations:
+              summary: 'Container {{ .Labels.namespace }}/{{ .Labels.pod }}/{{ .Labels.container }} restarted {{ printf "%.0f" .Values.A.Value }} times in the last hour (threshold 3).'
+              __dashboardUid__: lagom-node
+              __panelId__: "7"
+
+          # A resident workload with fewer replicas available than it wants:
+          # the service it runs is down or degraded. A rollout makes one
+          # unavailable for a while; the first pull of a new image takes
+          # minutes (docs/platform.md, Images and CI). 15 minutes is past that.
+          - uid: workload-not-available
+            title: WorkloadNotAvailable
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange: {from: 300, to: 0}
+                datasourceUid: victoriametrics
+                model:
+                  refId: A
+                  instant: true
+                  expr: |
+                    max by (namespace, deployment) (kube_deployment_spec_replicas - kube_deployment_status_replicas_available)
+                    or
+                    max by (namespace, statefulset) (kube_statefulset_replicas - kube_statefulset_status_replicas_ready)
+                    or
+                    max by (namespace, daemonset) (kube_daemonset_status_desired_number_scheduled - kube_daemonset_status_number_available)
+              - refId: C
+                datasourceUid: __expr__
+                model:
+                  refId: C
+                  type: threshold
+                  expression: A
+                  conditions:
+                    - evaluator: {type: gt, params: [0]}
+            for: 15m
+            noDataState: NoData
+            execErrState: Error
+            labels: {severity: critical}
+            annotations:
+              summary: '{{ .Labels.namespace }}/{{ or .Labels.deployment .Labels.statefulset .Labels.daemonset }}: {{ printf "%.0f" .Values.A.Value }} replica(s) not available.'
+
+          # An Application not Synced or not Healthy: what is in Git is not
+          # what runs. A merge passes through OutOfSync and Progressing for
+          # minutes; 30 minutes means it is stuck. By Application only, so a
+          # change from one bad status to another does not restart `for`.
+          # No series means every Application is Synced and Healthy:
+          # noDataState OK; the controller's absence fires ScrapeTargetDown.
+          - uid: argocd-app-not-synced-healthy
+            title: ArgoCDAppNotSyncedHealthy
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange: {from: 300, to: 0}
+                datasourceUid: victoriametrics
+                model:
+                  refId: A
+                  instant: true
+                  expr: max by (name) (argocd_app_info{sync_status!="Synced"} or argocd_app_info{health_status!="Healthy"})
+              - refId: C
+                datasourceUid: __expr__
+                model:
+                  refId: C
+                  type: threshold
+                  expression: A
+                  conditions:
+                    - evaluator: {type: gt, params: [0]}
+            for: 30m
+            noDataState: OK
+            execErrState: Error
+            labels: {severity: warning}
+            annotations:
+              summary: 'Argo CD Application {{ .Labels.name }} has not been Synced and Healthy for 30 minutes.'
+
+          # A target VictoriaMetrics cannot scrape: its panels and rules go
+          # blind. One failed scrape is noise; 20 in a row (10 minutes) means
+          # it is down or unreachable (a NetworkPolicy, a moved port).
+          - uid: scrape-target-down
+            title: ScrapeTargetDown
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange: {from: 300, to: 0}
+                datasourceUid: victoriametrics
+                model:
+                  refId: A
+                  instant: true
+                  expr: min by (job, instance) (up)
+              - refId: C
+                datasourceUid: __expr__
+                model:
+                  refId: C
+                  type: threshold
+                  expression: A
+                  conditions:
+                    - evaluator: {type: lt, params: [1]}
+            for: 10m
+            noDataState: NoData
+            execErrState: Error
+            labels: {severity: warning}
+            annotations:
+              summary: 'VictoriaMetrics cannot scrape {{ .Labels.job }} at {{ .Labels.instance }}.'
+
+          # Prod's Postgres holds DuckLake's catalog and Dagster's metadata:
+          # nothing runs without it. `cnpg_collector_up` is 1 while the
+          # instance manager can query Postgres. No series means the instance
+          # Pod is gone, which is the same outage: noDataState Alerting.
+          - uid: postgres-prod-down
+            title: PostgresProdDown
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange: {from: 300, to: 0}
+                datasourceUid: victoriametrics
+                model:
+                  refId: A
+                  instant: true
+                  expr: min by (namespace, pod) (cnpg_collector_up{namespace="prod"})
+              - refId: C
+                datasourceUid: __expr__
+                model:
+                  refId: C
+                  type: threshold
+                  expression: A
+                  conditions:
+                    - evaluator: {type: lt, params: [1]}
+            for: 5m
+            noDataState: Alerting
+            execErrState: Error
+            labels: {severity: critical}
+            annotations:
+              summary: 'Prod Postgres is not answering queries{{ if .Labels.pod }} ({{ .Labels.pod }}){{ end }}.'

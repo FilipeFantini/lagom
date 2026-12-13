@@ -112,10 +112,10 @@ grafana.ini:
     cache_ttl: 60m
     expect_claims: '{"iss": "https://ofantini.cloudflareaccess.com", "aud": "9d2af5104655e9bb8e5dc4ab037d90fe7399a5738ca9d6c56ce5c9c8508839e1"}'
     auto_sign_up: true
-    # Every user is a Viewer: the token carries no role, and a constant
-    # expression gives the same one to all.
-    role_attribute_path: "'Viewer'"
-    role_attribute_strict: true
+    # Every user is a Viewer: the token carries no role, so Grafana gives
+    # each user users.auto_assign_org_role (below). A constant JMESPath
+    # ('Viewer') does not work: the ini reader strips its quotes, and every
+    # login is refused (tested with Grafana 13.3.2).
     allow_assign_grafana_admin: false
     url_login: false
   unified_alerting:
