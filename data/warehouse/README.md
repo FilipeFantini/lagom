@@ -132,10 +132,13 @@ selected by what it reads (`+model`). The `usgs` job never builds them, nor they
     favourable hours of a city, model and sport are numbered in time order, and an hour minus
     its number is the same for the hours of one run. A caution, an unfavourable, an unjudged
     or a missing hour ends a window. `window_end` is exclusive.
-- **Hard limits fail the build.** Relative humidity and cloud cover between 0 and 100,
-  precipitation, wind speed, wind gusts, PM10 and PM2.5 at least 0. They are physical
-  limits, not a plausibility filter: a value outside them is not a measurement, and it
-  stops the build before the next job reads it. A hot day or dirty air passes.
+- **Hard limits fail the build.** Cloud cover between 0 and 100, relative humidity
+  between 0 and 105, precipitation, wind speed, wind gusts, PM10 and PM2.5 at least 0.
+  They are physical limits, not a plausibility filter: a value outside them is not a
+  measurement, and it stops the build before the next job reads it. A hot day or dirty
+  air passes. Humidity has 5 points of tolerance because a weather model can give
+  slightly over 100 in saturated air (Previous Runs gave London 102 at 2026-01-05 04:00
+  UTC); the value is kept as published, and over 100 is a warning.
 - **Retention reaches silver.** `lake_maintenance` deletes the forecast issues older than
   the environment's retention ([runbook](../../docs/runbook.md#the-open-meteo-jobs)), so
   `stg_open_meteo__forecast` holds the issues of the last 7 days in staging and 30 in prod.

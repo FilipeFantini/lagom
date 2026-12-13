@@ -132,9 +132,15 @@ models:
         description: Air temperature at 2 m, degrees Celsius.
       - name: relative_humidity_pct
         data_type: double precision
-        description: Relative humidity at 2 m, percent.
+        description: >
+          Relative humidity at 2 m, percent, as the weather model gives it. A model can
+          give slightly over 100 in fog or saturated air (London, 2026-01-05 04:00 UTC:
+          102); the value is kept as published. Over 100 warns, over 105 or under 0 fails.
         data_tests:
-          - value_between: {arguments: {min_value: 0, max_value: 100}}
+          - value_between: {arguments: {min_value: 0, max_value: 105}}
+          - value_between:
+              arguments: {min_value: 0, max_value: 100}
+              config: {severity: warn}
       - name: dew_point_c
         data_type: double precision
         description: Dew point at 2 m, degrees Celsius.
@@ -296,9 +302,15 @@ models:
         description: Air temperature at 2 m, degrees Celsius.
       - name: relative_humidity_pct
         data_type: double precision
-        description: Relative humidity at 2 m, percent.
+        description: >
+          Relative humidity at 2 m, percent, as the weather model gives it. A model can
+          give slightly over 100 in fog or saturated air (London, 2026-01-05 04:00 UTC:
+          102); the value is kept as published. Over 100 warns, over 105 or under 0 fails.
         data_tests:
-          - value_between: {arguments: {min_value: 0, max_value: 100}}
+          - value_between: {arguments: {min_value: 0, max_value: 105}}
+          - value_between:
+              arguments: {min_value: 0, max_value: 100}
+              config: {severity: warn}
       - name: dew_point_c
         data_type: double precision
         description: Dew point at 2 m, degrees Celsius.
