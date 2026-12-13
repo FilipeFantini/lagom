@@ -1,0 +1,168 @@
+# Helm values for VictoriaMetrics single-node (ADR-0059, decision 4): the
+# time-series database, which also scrapes every target itself, so no separate
+# collector runs.
+# Chart: vm/victoria-metrics-single 0.52.0 (VictoriaMetrics v1.157.0), from
+# https://victoriametrics.github.io/helm-charts/. Only non-defaults are set here.
+
+# The ClusterRole is infra/observability/rbac.yaml: the chart's also reads
+# Services, Endpoints and Ingresses, which no scrape job below uses.
+rbac:
+  create: false
+
+serviceAccount:
+  create: true
+  name: victoria-metrics
+
+server:
+  fullnameOverride: victoria-metrics
+
+  # 30 days, then the oldest data is deleted.
+  retentionPeriod: 30d
+
+  # local-path pins the volume to the node and does not enforce its size: the
+  # data lives on the root disk, which the RootDiskUsageHigh rule watches.
+  # About 10,000 series every 30 s, at under a byte per compressed sample,
+  # are about 1 GiB over 30 days (estimate, to be read from the volume).
+  persistentVolume:
+    enabled: true
+    storageClassName: local-path
+    size: 4Gi
+
+  extraArgs:
+    envflag.enable: true
+    envflag.prefix: VM_
+    loggerFormat: json
+
+  # Not root: the image would otherwise run as root. The volume is a
+  # directory local-path creates with mode 0777, so any user can write it.
+  podSecurityContext:
+    enabled: true
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile: {type: RuntimeDefault}
+  securityContext:
+    enabled: true
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities: {drop: [ALL]}
+
+  env:
+    # Go runtime: return memory before the container limit is reached.
+    - {name: GOMEMLIMIT, value: 300MiB}
+
+  # Not measured yet: ADR-0059's starting request, replaced from `kubectl top`
+  # after 24 hours (decision 6). VictoriaMetrics sizes its caches from the
+  # cgroup limit (60 % of it by default).
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 384Mi}
+
+  # What VictoriaMetrics scrapes. Every job keeps the `up` series it writes
+  # per target, which the ScrapeTargetDown rule reads. Where a target exposes
+  # far more than the panel and the rules use (the kubelet, cAdvisor, Argo CD),
+  # `metric_relabel_configs` keeps only the used series: each kept series costs
+  # memory and disk for 30 days.
+  scrape:
+    enabled: true
+    config:
+      global:
+        # Twice Prometheus' default interval: the rules evaluate every minute,
+        # and it halves the samples kept.
+        scrape_interval: 30s
+      scrape_configs:
+        - job_name: victoria-metrics
+          static_configs:
+            - targets: ["localhost:8428"]
+
+        - job_name: node-exporter
+          static_configs:
+            - targets: ["node-exporter.observability.svc:9100"]
+
+        - job_name: kube-state-metrics
+          static_configs:
+            - targets: ["kube-state-metrics.observability.svc:8080"]
+
+        # The kubelet's own metrics and cAdvisor's, which the kubelet serves,
+        # on each node's port 10250. The kubelet authorizes the token as
+        # `nodes/metrics` (rbac.yaml). Its serving certificate is not checked:
+        # it is issued for the node by k3s, not by the CA the token's mount
+        # carries; the traffic stays on the node.
+        - job_name: kubelet
+          scheme: https
+          tls_config: {insecure_skip_verify: true}
+          bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+          kubernetes_sd_configs:
+            - role: node
+          relabel_configs:
+            - {source_labels: [__meta_kubernetes_node_name], target_label: node}
+          metric_relabel_configs:
+            - source_labels: [__name__]
+              regex: kubelet_running_pods|kubelet_running_containers
+              action: keep
+
+        - job_name: cadvisor
+          scheme: https
+          metrics_path: /metrics/cadvisor
+          # cAdvisor stamps samples with its own collection time, which can
+          # lag; the scrape's time keeps series aligned for rate().
+          honor_timestamps: false
+          tls_config: {insecure_skip_verify: true}
+          bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+          kubernetes_sd_configs:
+            - role: node
+          relabel_configs:
+            - {source_labels: [__meta_kubernetes_node_name], target_label: node}
+          metric_relabel_configs:
+            - source_labels: [__name__]
+              regex: container_cpu_usage_seconds_total|container_memory_working_set_bytes|container_network_(receive|transmit)_bytes_total
+              action: keep
+            # The node's network is the root cgroup's (id="/"): node-exporter
+            # runs in its own network namespace and cannot see it
+            # (infra/node-exporter/values.yaml). Per-Pod network is dropped.
+            - source_labels: [__name__, id]
+              regex: container_network_.+;/.+
+              action: drop
+
+        - job_name: cloudflared
+          kubernetes_sd_configs:
+            - role: pod
+              namespaces: {names: [cloudflared]}
+          relabel_configs:
+            - source_labels: [__meta_kubernetes_pod_label_app, __meta_kubernetes_pod_container_port_name]
+              regex: cloudflared;metrics
+              action: keep
+            - {source_labels: [__meta_kubernetes_namespace], target_label: namespace}
+            - {source_labels: [__meta_kubernetes_pod_name], target_label: pod}
+
+        # The application controller exports one `argocd_app_info` series per
+        # Application, labelled with its sync and health status; the rest is
+        # reconciliation histograms the panel does not show.
+        - job_name: argocd
+          kubernetes_sd_configs:
+            - role: pod
+              namespaces: {names: [argocd]}
+          relabel_configs:
+            - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_container_port_name]
+              regex: argocd-application-controller;metrics
+              action: keep
+            - {source_labels: [__meta_kubernetes_namespace], target_label: namespace}
+            - {source_labels: [__meta_kubernetes_pod_name], target_label: pod}
+          metric_relabel_configs:
+            - source_labels: [__name__]
+              regex: argocd_app_info
+              action: keep
+
+        # Prod's Postgres: CloudNativePG's instance manager serves metrics on
+        # port 9187 (`metrics`) of every instance Pod, from its default
+        # queries. infra/observability/networkpolicy.yaml opens that port.
+        - job_name: postgres
+          kubernetes_sd_configs:
+            - role: pod
+              namespaces: {names: [prod]}
+          relabel_configs:
+            - source_labels: [__meta_kubernetes_pod_label_cnpg_io_cluster, __meta_kubernetes_pod_container_port_name]
+              regex: postgres;metrics
+              action: keep
+            - {source_labels: [__meta_kubernetes_namespace], target_label: namespace}
+            - {source_labels: [__meta_kubernetes_pod_name], target_label: pod}

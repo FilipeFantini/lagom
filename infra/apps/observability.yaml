@@ -1,0 +1,26 @@
+# The observability namespace's own objects (ADR-0059, ADR-0061): the sealed
+# Telegram credentials, VictoriaMetrics' ClusterRole, and the NetworkPolicies
+# that decide who reaches the stack and what the stack reaches, in
+# infra/observability/. The components are their own Applications.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: observability
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/FilipeFantini/lagom.git
+    targetRevision: main
+    path: infra/observability
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: observability
+  syncPolicy:
+    automated:
+      # Nothing here holds state: the Secret is decrypted again from its
+      # sealed file, which Git keeps.
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

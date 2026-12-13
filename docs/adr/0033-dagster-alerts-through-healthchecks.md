@@ -5,6 +5,10 @@
   a job declares its own Secrets, and the ping URL is the one left shared
 - **Amended by:** [ADR-0046](0046-memory-for-streaming-staging-on-demand-and-one-run-slot.md): staging's alarm reports failures only, since
   staging is off by default
+- **Amended by:** [ADR-0061](0061-alerts-from-grafana-to-telegram.md) (2026-12-13):
+  the check stays until job failures move to Grafana's alerts to Telegram;
+  then the `/fail` sensor (decision 3) is retired and the check is only the
+  dead-man's switch
 - **Date:** 2026-11-07
 - **Decided by:** the operator, on 2026-11-07: retire the CronJobs now, with
   the alarm, and accept the ping URL in run Pods (decision 5).

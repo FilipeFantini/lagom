@@ -1,0 +1,38 @@
+# Helm values for node-exporter (ADR-0059, decision 4): the node's CPU,
+# memory, disk and kernel counters, read from the host's /proc and /sys.
+# Chart: prometheus-community/prometheus-node-exporter 6.0.0 (node-exporter
+# 1.13.1), from https://prometheus-community.github.io/helm-charts. Only
+# non-defaults are set here.
+
+fullnameOverride: node-exporter
+
+# Not in the host's network or process namespaces, unlike the chart's default.
+# A Pod on the host's network listens on the node's own addresses, where no
+# NetworkPolicy applies; in its own namespace, only VictoriaMetrics reaches it
+# (infra/observability/networkpolicy.yaml). The host's /proc, /sys and root
+# filesystem stay mounted read-only, so CPU, memory, disk and the kernel's
+# counters are still the node's. What a Pod's namespace would get wrong is
+# the network, so its collectors are off: the node's network comes from
+# cAdvisor's root cgroup instead (infra/victoria-metrics/values.yaml).
+hostNetwork: false
+hostPID: false
+
+# Only the collectors the panel and the rules read.
+extraArgs:
+  - --collector.disable-defaults
+  - --collector.cpu
+  - --collector.diskstats
+  - --collector.filesystem
+  - --collector.meminfo
+  - --collector.stat
+  - --collector.vmstat
+
+env:
+  # Go runtime: return memory before the container limit is reached.
+  GOMEMLIMIT: 50MiB
+
+# Not measured yet: ADR-0059's starting request, replaced from `kubectl top`
+# after 24 hours (decision 6).
+resources:
+  requests: {cpu: 20m, memory: 32Mi}
+  limits: {memory: 64Mi}

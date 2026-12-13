@@ -1,0 +1,45 @@
+# Helm values for kube-state-metrics (ADR-0059, decision 4): the state of
+# Kubernetes objects as metrics (Pods, restarts, why a container last stopped,
+# replicas wanted and available), read from the API.
+# Chart: prometheus-community/kube-state-metrics 9.1.0 (kube-state-metrics
+# v2.20.0), from https://prometheus-community.github.io/helm-charts. Only
+# non-defaults are set here.
+
+fullnameOverride: kube-state-metrics
+
+# VictoriaMetrics scrapes it by a static target
+# (infra/victoria-metrics/values.yaml), not by annotation.
+prometheusScrape: false
+
+# Only the objects the panel and the rules read. Each collector is a watch on
+# the API and an in-memory copy of its objects; the chart's RBAC follows this
+# list.
+collectors:
+  - daemonsets
+  - deployments
+  - pods
+  - statefulsets
+
+# Only the metrics the panel and the rules read (ADR-0059, decision 4). A
+# dashboard or rule that needs another one adds it here.
+metricAllowlist:
+  - kube_daemonset_status_desired_number_scheduled
+  - kube_daemonset_status_number_available
+  - kube_deployment_spec_replicas
+  - kube_deployment_status_replicas_available
+  - kube_pod_container_status_last_terminated_reason
+  - kube_pod_container_status_restarts_total
+  - kube_pod_container_status_terminated_reason
+  - kube_pod_status_phase
+  - kube_statefulset_replicas
+  - kube_statefulset_status_replicas_ready
+
+env:
+  # Go runtime: return memory before the container limit is reached.
+  - {name: GOMEMLIMIT, value: 75MiB}
+
+# Not measured yet: ADR-0059's starting request, replaced from `kubectl top`
+# after 24 hours (decision 6).
+resources:
+  requests: {cpu: 20m, memory: 48Mi}
+  limits: {memory: 96Mi}

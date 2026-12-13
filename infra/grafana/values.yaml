@@ -1,0 +1,174 @@
+# Helm values for Grafana: the panel and the alert engine (ADR-0059 decision 5,
+# ADR-0061). Served at ops.ofantini.com/grafana through the tunnel, behind
+# Cloudflare Access. Everything it shows and sends is provisioned from Git:
+# the data source here, the alerting files and the dashboards from
+# provisioning/ (the second source of apps/grafana.yaml). Its database is an
+# emptyDir, so nothing made in the UI survives a restart.
+# Chart: grafana-community/grafana 14.6.1 (Grafana 13.3.2), from
+# https://grafana-community.github.io/helm-charts. Only non-defaults are set
+# here.
+
+# One Grafana, and never two during a rollout: each would evaluate the rules
+# and send every notification twice.
+deploymentStrategy:
+  type: Recreate
+
+# Grafana reads nothing from the Kubernetes API: no sidecar, no RBAC, no token.
+rbac:
+  create: false
+automountServiceAccountToken: false
+
+# helm test's Pod: Argo CD does not run it, and it would be counted as resident.
+testFramework:
+  enabled: false
+
+# Rolls the Pod when provisioning/alerting.yaml changes: Grafana reads its
+# alerting files at start only, and that ConfigMap is not the chart's, so the
+# chart's own checksum does not see it. Bump with every change there.
+podAnnotations:
+  lagom.dev/config-revision: "1"
+
+env:
+  # No admin user is created: there is no login form to use it, every user
+  # comes from Access (auth.jwt, below), and everything is provisioned. Without
+  # this, the chart would generate an admin password into a Secret on every
+  # render, which Argo CD would see as a change on every sync.
+  GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION: "true"
+  # Go runtime: return memory before the container limit is reached.
+  GOMEMLIMIT: 360MiB
+
+# The Telegram bot's token and the chat to post to, from the SealedSecret
+# infra/observability/grafana-telegram-sealed.yaml. The contact point reads
+# them as $__env{...} (provisioning/alerting.yaml); neither value is in Git.
+envValueFrom:
+  TELEGRAM_BOT_TOKEN:
+    secretKeyRef: {name: grafana-telegram, key: bot-token}
+  TELEGRAM_CHAT_ID:
+    secretKeyRef: {name: grafana-telegram, key: chat-id}
+
+# Above ADR-0059's starting 128 MiB: Grafana 13.3.2 with these files, run
+# locally on arm64 with the alert rules firing (2026-12-13), held 152 MB of
+# anonymous memory plus 125 MB of its mapped binary, and peaked at 340 MB
+# resident while starting. Replaced from `kubectl top` after 24 hours on the
+# node (decision 6).
+resources:
+  requests: {cpu: 50m, memory: 192Mi}
+  limits: {memory: 448Mi}
+
+# Grafana serves under /grafana (server.serve_from_sub_path), so its health
+# endpoints are there too.
+readinessProbe:
+  httpGet: {path: /grafana/api/health, port: grafana}
+livenessProbe:
+  httpGet: {path: /grafana/healthz, port: grafana}
+  initialDelaySeconds: 60
+  timeoutSeconds: 30
+
+grafana.ini:
+  server:
+    # cloudflared passes the path on unchanged (infra/cloudflared/config.yaml),
+    # so Grafana serves itself under /grafana, and builds its links, the
+    # alert messages' included, from root_url.
+    root_url: https://ops.ofantini.com/grafana/
+    serve_from_sub_path: true
+  analytics:
+    reporting_enabled: false
+    check_for_updates: false
+    check_for_plugin_updates: false
+    feedback_links_enabled: false
+  news:
+    news_feed_enabled: false
+  # Grafana's own /metrics answers without a login and nothing scrapes it;
+  # the container's memory and CPU come from cAdvisor.
+  metrics:
+    enabled: false
+  plugins:
+    # Grafana installs a list of plugins from the internet at start unless
+    # told not to. Only the built-in Prometheus data source is used.
+    preinstall_disabled: true
+  security:
+    cookie_secure: true
+    disable_gravatar: true
+  users:
+    allow_sign_up: false
+    allow_org_create: false
+    auto_assign_org_role: Viewer
+  # No login form, no basic authentication, no anonymous access: the only way
+  # in is a request that carries Access's token.
+  auth:
+    disable_login_form: true
+    # Signing out would end nothing: the next request carries the token again.
+    disable_signout_menu: true
+  auth.anonymous:
+    enabled: false
+  auth.basic:
+    enabled: false
+  # Cloudflare Access adds a signed JWT to every request it lets through, in
+  # this header. Grafana verifies its signature against the team's public
+  # keys, and its issuer and audience, then signs the user in by the e-mail in
+  # it. The team name and the audience tag are the ones in
+  # infra/cloudflared/config.yaml (`teamName`, `audTag`), which checks the same
+  # token first; change both together. They are not secrets: Access puts both
+  # in the URL of every redirect to its login page.
+  auth.jwt:
+    enabled: true
+    header_name: Cf-Access-Jwt-Assertion
+    email_claim: email
+    username_claim: email
+    jwk_set_url: https://ofantini.cloudflareaccess.com/cdn-cgi/access/certs
+    cache_ttl: 60m
+    expect_claims: '{"iss": "https://ofantini.cloudflareaccess.com", "aud": "9d2af5104655e9bb8e5dc4ab037d90fe7399a5738ca9d6c56ce5c9c8508839e1"}'
+    auto_sign_up: true
+    # Every user is a Viewer: the token carries no role, so Grafana gives
+    # each user users.auto_assign_org_role (below). A constant JMESPath
+    # ('Viewer') does not work: the ini reader strips its quotes, and every
+    # login is refused (tested with Grafana 13.3.2).
+    allow_assign_grafana_admin: false
+    url_login: false
+  unified_alerting:
+    enabled: true
+
+# The one data source. Its UID is what the alert rules and the dashboards name.
+datasources:
+  datasources.yaml:
+    apiVersion: 1
+    datasources:
+      - name: VictoriaMetrics
+        uid: victoriametrics
+        type: prometheus
+        access: proxy
+        url: http://victoria-metrics.observability.svc:8428
+        isDefault: true
+        editable: false
+        jsonData:
+          # The scrape interval (infra/victoria-metrics/values.yaml): the
+          # shortest step a panel asks for.
+          timeInterval: 30s
+
+# The dashboards: a file provider reading the ConfigMap grafana-dashboards
+# (provisioning/dashboards.yaml), which the chart mounts at the provider's path.
+# Grafana rereads the directory every 60 seconds, so a dashboard change needs
+# no restart.
+dashboardProviders:
+  dashboardproviders.yaml:
+    apiVersion: 1
+    providers:
+      - name: lagom
+        orgId: 1
+        type: file
+        disableDeletion: true
+        editable: false
+        allowUiUpdates: false
+        updateIntervalSeconds: 60
+        options:
+          path: /var/lib/grafana/dashboards/lagom
+dashboardsConfigMaps:
+  lagom: grafana-dashboards
+
+# The alerting files: contact point, notification policy, message template and
+# rules (provisioning/alerting.yaml).
+extraConfigmapMounts:
+  - name: alerting
+    mountPath: /etc/grafana/provisioning/alerting
+    configMap: grafana-alerting
+    readOnly: true

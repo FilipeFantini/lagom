@@ -3,15 +3,20 @@
 # 1. Nothing connects to cloudflared: it only dials out. This policy selects
 #    its Pod and allows no ingress. The kubelet's probes still pass, because
 #    k3s's policy controller admits traffic from the local node (tested
-#    2026-10-17; postgres-prod/networkpolicy.yaml).
+#    2026-10-17; postgres-prod/networkpolicy.yaml). The one exception is
+#    VictoriaMetrics, which scrapes the metrics port: the policy that opens
+#    it is with the client, in observability/networkpolicy.yaml.
 # 2. Prod's Dagster webserver admits cloudflared. Prod's own policy,
 #    allow-prod-and-operator, admits only prod and the CloudNativePG operator;
 #    policies add up, so this one opens the webserver's port to this namespace
 #    and nothing else in prod.
+# 3. Grafana admits cloudflared, the same way: the namespace observability
+#    admits nothing by default (observability/networkpolicy.yaml), and this
+#    policy opens Grafana's port to this namespace.
 #
 # Not restricted: cloudflared's egress. It needs Cloudflare's edge (port
-# 7844), Access's key endpoint (443), cluster DNS and prod's webserver; a
-# list of Cloudflare's addresses would go stale.
+# 7844), Access's key endpoint (443), cluster DNS, prod's webserver and
+# Grafana; a list of Cloudflare's addresses would go stale.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -44,3 +49,26 @@ spec:
               app: cloudflared
       ports:
         - {protocol: TCP, port: 80}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-cloudflared-to-grafana
+  namespace: observability
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+      app.kubernetes.io/instance: grafana
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cloudflared
+          podSelector:
+            matchLabels:
+              app: cloudflared
+      ports:
+        - {protocol: TCP, port: 3000}

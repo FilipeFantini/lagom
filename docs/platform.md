@@ -38,8 +38,8 @@ This is the part of the project the agents lead. See the [agent rules](../AGENTS
 
 **Outside the cluster, principle 2 does not hold yet.** The server, its
 firewall, the Tailscale policy, the Cloudflare zone and its redirect rule,
-Access application, R2 buckets and tokens, and the Healthchecks.io checks are
-created by hand, by the [runbook](runbook.md). Argo CD reconciles only what runs inside the cluster.
+Access application, R2 buckets and tokens, the Healthchecks.io checks and the
+Telegram bot are created by hand, by the [runbook](runbook.md). Argo CD reconciles only what runs inside the cluster.
 Terraform takes them over by its trigger (below).
 
 The provisioning settings (image, type, firewall, labels, name) are the ones
@@ -171,6 +171,69 @@ is at `ops.ofantini.com/dagster` behind Cloudflare Access
 ([Access channels](#access-channels)). The jobs themselves are in
 [data.md](data.md#orchestration--dagster-jobs).
 
+## Observability
+
+What watches the node, and how the operator hears of it
+([ADR-0059](adr/0059-observability-every-stage-and-the-node.md),
+[ADR-0061](adr/0061-alerts-from-grafana-to-telegram.md)). Four components in
+the namespace `observability`, one Application each, from pinned charts:
+
+| Component | What it does |
+|---|---|
+| **VictoriaMetrics** single-node | the time-series database. It scrapes every target itself each 30 s and keeps 30 days on a local-path volume |
+| **node-exporter** | the node's CPU, memory, disk and kernel counters, read from the host's `/proc`, `/sys` and root filesystem |
+| **kube-state-metrics** | the state of Pods, Deployments, StatefulSets and DaemonSets: restarts, why a container stopped, replicas wanted and available |
+| **Grafana** | the panel at `ops.ofantini.com/grafana`, and the alert engine |
+
+**Scraping.** VictoriaMetrics pulls `/metrics` from node-exporter,
+kube-state-metrics, the kubelet and cAdvisor (each container's CPU, memory
+and the node's network), `cloudflared`, Argo CD's application controller
+(each Application's sync and health) and prod's Postgres (CloudNativePG's
+metrics port). It finds the kubelet and the Pods through the API, under a
+ClusterRole that lists nodes and Pods and reads `nodes/metrics`, nothing
+more. Where a target exposes far more than is used, only the used series
+are kept ([`values.yaml`](../infra/victoria-metrics/values.yaml)).
+node-exporter runs in its own network namespace, so that a NetworkPolicy
+applies to it; the node's network therefore comes from cAdvisor.
+
+**Alerting.** Grafana evaluates its rules every minute against
+VictoriaMetrics. A rule whose condition holds for its `for` fires; the
+notification policy groups firing alerts by rule and sends one message per
+group to the Telegram contact point, again when they resolve, and repeats a
+lasting group every 4 hours. The bot's token and chat ID come from the
+Secret `grafana-telegram`, sealed in Git, through Grafana's environment. The
+rules, with each threshold and its reason, are in
+[`alerting.yaml`](../infra/grafana/provisioning/alerting.yaml); what to do
+for each is in the runbook
+([*Observability*](runbook.md#observability)). The pipeline's results do not
+reach VictoriaMetrics yet; until they do, a failed run alarms through
+Healthchecks.io ([ADR-0033](adr/0033-dagster-alerts-through-healthchecks.md)).
+
+**From outside the node.** Healthchecks.io is the dead-man's switch: a
+check that expects a ping, and alarms when it stops. It is pinged after each
+successful `usgs` run, so it reports the node, or the pipeline, going silent.
+It is the only alarm that survives the node, and the only one that sees
+Grafana itself stop.
+
+**Login and state.** `cloudflared` checks Access's token, then Grafana
+verifies the same token (its signature against the team's keys, its issuer
+and audience) and signs the user in by the e-mail in it, as a Viewer. There
+is no admin user, no login form and no anonymous access. Grafana's database
+is an `emptyDir`: the data source, the dashboards (*Node*, *Overview*) and
+everything about alerting are files from Git, and nothing changed in the UI
+survives a restart. A Viewer cannot silence an alert; a rule is paused by a
+commit.
+
+**Isolation.** The namespace admits nothing by default. Grafana admits
+`cloudflared`; VictoriaMetrics admits Grafana and `prod` (ready for the
+pipeline's pushes); the two exporters admit VictoriaMetrics. Two policies
+open one port each to VictoriaMetrics: `cloudflared`'s metrics and prod
+Postgres' metrics ([`networkpolicy.yaml`](../infra/observability/networkpolicy.yaml)).
+
+**Memory.** 400 MiB of requests: ADR-0059's estimates, with Grafana's raised
+from 128 to 192 MiB by a local measurement, all replaced by measurement on
+the node after 24 hours (decision 6); see [Resource budget](#resource-budget).
+
 ## Environments
 
 One on the node, and a local lake for development
@@ -240,7 +303,7 @@ them, not by opening a port.
 | Channel | Who | What it grants |
 |---|---|---|
 | **Public site and dashboards** (`ofantini.com`, `lagom.ofantini.com`) | anyone | static pages of public data; no path to the cluster |
-| **Cloudflare Access** (`ops.ofantini.com/<tool>`) | the operator; later partners | a web UI behind a login, nothing to install |
+| **Cloudflare Access** (`ops.ofantini.com/<tool>`) | the operator; later partners | a web UI behind a login, nothing to install: Dagster at `/dagster`, Grafana at `/grafana` |
 | **Tailscale** | operators | the Kubernetes API and SSH to the node |
 
 **Tailscale** is a private network between machines (a WireGuard mesh) with
@@ -302,7 +365,7 @@ CPU limits are not set: CPU is compressible, so a container over its request
 runs slower rather than being killed
 ([engineering protocol §16.5](engineering-protocol.md#165-resource-budget-as-a-quality-gate)).
 
-**Today: 3,026 MiB, 2,606 under the ceiling.** By component, as the check counts
+**Today: 3,426 MiB, 2,206 under the ceiling.** By component, as the check counts
 them (requests in MiB; how each was set from measurement is in the ADR named):
 
 | Component | Request | Basis |
@@ -315,15 +378,17 @@ them (requests in MiB; how each was set from measurement is in the ADR named):
 | Postgres prod: 300 + backup sidecar 64 | 364 | limit 512; `shared_buffers` 96MB, `max_connections` 25, instance manager `GOMEMLIMIT` 96MiB ([`cluster.yaml`](../infra/postgres-prod/cluster.yaml)) |
 | Dagster prod: webserver 160, daemon 320, code server 320 | 800 | [ADR-0026](adr/0026-dagster-one-instance-per-environment.md); the daemon grows with uptime and is watched |
 | `cloudflared` | 48 | limit 128, `GOMEMLIMIT` 100MiB ([ADR-0030](adr/0030-operator-uis-behind-cloudflare-access.md)) |
+| Observability: VictoriaMetrics 128, Grafana 192, kube-state-metrics 48, node-exporter 32 | 400 | ADR-0059's starting requests, Grafana's raised from a local measurement (in its [values](../infra/grafana/values.yaml)); not measured on the node yet; each with `GOMEMLIMIT` and a limit (384, 448, 96, 64) ([Observability](#observability)) |
 | Ephemeral: one Dagster run (768), the Argo CD chart's hook Job (32) | 800 | a run's limit is 1 GiB; its peak on real data is in [data.md](data.md#memory-of-a-run) |
-| **Total** | **3,026** | of 5,632 |
+| **Total** | **3,426** | of 5,632 |
 
 Retiring staging freed 1,708 MiB of requests (Postgres 300, Dagster 640, its
 run 768; [ADR-0060](adr/0060-one-environment-merge-to-prod.md)). The room under
-the ceiling is the margin the node allows, not a budget to fill (principle 3):
-it is wanted first for the observability stack
-([ADR-0059](adr/0059-observability-every-stage-and-the-node.md)). A new batch
-job takes turns in the one run slot, so it adds no request.
+the ceiling is the margin the node allows, not a budget to fill (principle 3).
+The observability stack took 400 MiB of it
+([ADR-0059](adr/0059-observability-every-stage-and-the-node.md)), estimated
+until its components are measured over 24 hours (decision 6). A new batch job
+takes turns in the one run slot, so it adds no request.
 
 ## Accepted risks
 
@@ -364,7 +429,8 @@ job takes turns in the one run slot, so it adds no request.
 | A second server (an isolated environment, or high availability) | a real client |
 | A staging environment | a change that passed CI breaks prod in a way the fixtures could not show, more than once; or a real client ([ADR-0060](adr/0060-one-environment-merge-to-prod.md)) |
 | Terraform for what is outside the cluster (server, firewall, Tailscale policy, Cloudflare DNS, R2) | the next node is created or rebuilt. Deferred by the operator: the state backend is the choice that needs its ADR; existing resources are adopted with `import` ([ADR-0022](adr/0022-platform-as-a-portfolio-of-architectures.md)) |
-| Infrastructure observability (metrics) | decided by the operator on 2026-12-05 ([ADR-0059](adr/0059-observability-every-stage-and-the-node.md)): VictoriaMetrics, node-exporter, kube-state-metrics and Grafana in `observability`, measured before they stay; this row leaves when [#199](https://github.com/FilipeFantini/lagom/issues/199) is built. Logs stay absent: run logs are in Dagster |
+| Log aggregation (Loki or similar) | a failure that cannot be diagnosed because the Pod and its logs are gone. Run logs are kept in Dagster ([ADR-0059](adr/0059-observability-every-stage-and-the-node.md)) |
+| vmalert and Alertmanager, instead of Grafana's alerting | rules that need `promtool`'s unit tests, or alerts that must outlive Grafana ([ADR-0061](adr/0061-alerts-from-grafana-to-telegram.md)) |
 | PgBouncer (a CloudNativePG `Pooler`) | the first external BI consumer: each Postgres connection costs 5–10 MB, and BI tools open many |
 | Short-lived credentials (a secret store or workload identity), and the writers' credentials split by layer | a real client, or a second team on the cluster ([ADR-0044](adr/0044-per-job-credentials-and-the-dashboards-publishing-path.md) built the first part) |
 | Automated secret rotation | its mechanism is chosen in an ADR; secrets are sealed by hand today ([ADR-0010](adr/0010-sealed-secrets.md)) |

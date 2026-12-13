@@ -13,3 +13,6 @@ Files Argo CD applies to the cluster. For the runtime design see
 | `postgres-prod/` | Database cluster, roles, sealed credentials and access policy |
 | `dagster-prod/` | Orchestration deployment values and image pin |
 | `cloudflared/` | Operator access tunnel, routing and network policy |
+| `victoria-metrics/`, `node-exporter/`, `kube-state-metrics/` | Metrics database with its scrape jobs, and the two exporters |
+| `grafana/` | Panel and alert engine: values, and its provisioning (alert rules, Telegram contact point, dashboards) |
+| `observability/` | The namespace's sealed Telegram credentials, scrape permissions and network policies |
