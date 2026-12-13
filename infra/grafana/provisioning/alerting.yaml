@@ -19,16 +19,29 @@ data:
     templates:
       - orgId: 1
         name: lagom
-        # One block per alert: state, severity and rule; what and where, with
-        # the value (the rule's `summary`); and a link to the panel the rule
-        # names, or to the rule itself when it names none. Plain text, short
-        # enough for a phone's notification.
+        # One block per alert: state and rule in bold; what and where, with
+        # the value (the rule's `summary`); severity and start time; and a
+        # link to the panel the rule names, or to the rule itself when it
+        # names none. Grafana's own DatasourceNoData and DatasourceError
+        # alerts carry the rule's labels but none of its query's (an empty
+        # result has no namespace or pod), so their `summary` would print
+        # with blanks: they get a sentence of their own, naming the rule.
+        # Telegram's HTML mode: every value goes through `html`, so a label
+        # with `<` or `&` cannot break the message.
         template: |
           {{ define "lagom.telegram" -}}
           {{ range .Alerts -}}
-          {{ if eq .Status "firing" }}🔴 FIRING{{ else }}✅ RESOLVED{{ end }} · {{ .Labels.severity }} · {{ .Labels.alertname }}
-          {{ .Annotations.summary }}
-          {{ if .PanelURL }}{{ .PanelURL }}{{ else }}{{ .GeneratorURL }}{{ end }}
+          {{ if eq .Status "firing" }}🔴{{ else }}✅{{ end }} <b>{{ if eq .Labels.alertname "DatasourceNoData" "DatasourceError" }}{{ html .Labels.rulename }}{{ else }}{{ html .Labels.alertname }}{{ end }}</b>{{ if ne .Status "firing" }} · resolved{{ end }}
+          {{ if eq .Labels.alertname "DatasourceNoData" -}}
+          VictoriaMetrics returned no series for this rule: a scrape target is missing, or the metrics are not collected yet.
+          {{- else if eq .Labels.alertname "DatasourceError" -}}
+          Grafana could not query VictoriaMetrics for this rule.
+          {{- else -}}
+          {{ html .Annotations.summary }}
+          {{- end }}
+          <i>{{ html .Labels.severity }} · since {{ .StartsAt.UTC.Format "02 Jan 15:04" }} UTC</i>
+          <a href="{{ html (or .PanelURL .GeneratorURL) }}">Open in Grafana</a>
+
           {{ end -}}
           {{- end }}
 
@@ -48,8 +61,9 @@ data:
               bottoken: $__env{TELEGRAM_BOT_TOKEN}
               chatid: $__env{TELEGRAM_CHAT_ID}
               message: '{{ template "lagom.telegram" . }}'
-              # Plain text: label values are not escaped for HTML or Markdown.
-              parse_mode: None
+              # HTML: bold, italics and a short link; the template escapes
+              # every value it prints.
+              parse_mode: HTML
               disable_web_page_preview: true
 
   policies.yaml: |

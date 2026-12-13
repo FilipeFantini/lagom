@@ -23,6 +23,25 @@
 - **Revisits:** [ADR-0018](0018-pipeline-heartbeat.md)'s rejection of Grafana
   for having "no way to reach a person": with a contact point, it has one.
 
+**2026-12-13 amendment: Healthchecks.io keeps e-mail, and the message is HTML.**
+Decided by the operator in conversation on 2026-12-13, after the first alerts
+reached the chat. The decisions below are left as accepted; these replace them
+where they differ.
+
+- **Healthchecks.io alarms by e-mail, not Telegram** (decision 4). The operator
+  does not add its Telegram integration: each signal reaches the operator once,
+  by one channel. Grafana's chat carries what the cluster sees; Healthchecks.io's
+  e-mail carries what only an outside observer sees, the node or Grafana going
+  silent. Until decision 5 is built, the check's `/fail` still e-mails a failed
+  run, which Grafana does not alert on yet, so the two do not repeat each other.
+- **The message uses Telegram's HTML mode** (decision 2). The first message,
+  Grafana's no-data alert while the metrics were not collected yet, printed the
+  rule's `summary` with its labels blank, and the plain-text layout was hard to
+  read. The rule's name is bold, the summary follows, then severity and start
+  time in italics and a short *Open in Grafana* link. A no-data or query-error
+  alert gets its own sentence naming the rule, not the rule's `summary`. Every
+  value goes through the template's `html` escape.
+
 ## Context and problem
 
 [ADR-0059](0059-observability-every-stage-and-the-node.md) planned a metrics
