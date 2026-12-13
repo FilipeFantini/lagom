@@ -35,7 +35,7 @@ env:
   # render, which Argo CD would see as a change on every sync.
   GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION: "true"
   # Go runtime: return memory before the container limit is reached.
-  GOMEMLIMIT: 256MiB
+  GOMEMLIMIT: 360MiB
 
 # The Telegram bot's token and the chat to post to, from the SealedSecret
 # infra/observability/grafana-telegram-sealed.yaml. The contact point reads
@@ -46,11 +46,14 @@ envValueFrom:
   TELEGRAM_CHAT_ID:
     secretKeyRef: {name: grafana-telegram, key: chat-id}
 
-# Not measured yet: ADR-0059's starting request, replaced from `kubectl top`
-# after 24 hours (decision 6).
+# Above ADR-0059's starting 128 MiB: Grafana 13.3.2 with these files, run
+# locally on arm64 with the alert rules firing (2026-12-13), held 152 MB of
+# anonymous memory plus 125 MB of its mapped binary, and peaked at 340 MB
+# resident while starting. Replaced from `kubectl top` after 24 hours on the
+# node (decision 6).
 resources:
-  requests: {cpu: 50m, memory: 128Mi}
-  limits: {memory: 320Mi}
+  requests: {cpu: 50m, memory: 192Mi}
+  limits: {memory: 448Mi}
 
 # Grafana serves under /grafana (server.serve_from_sub_path), so its health
 # endpoints are there too.
@@ -75,6 +78,10 @@ grafana.ini:
     feedback_links_enabled: false
   news:
     news_feed_enabled: false
+  # Grafana's own /metrics answers without a login and nothing scrapes it;
+  # the container's memory and CPU come from cAdvisor.
+  metrics:
+    enabled: false
   plugins:
     # Grafana installs a list of plugins from the internet at start unless
     # told not to. Only the built-in Prometheus data source is used.

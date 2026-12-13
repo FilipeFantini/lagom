@@ -179,8 +179,11 @@ not by `promtool test rules`.
   Grouping by rule and a 4-hour repeat bound the count; Telegram
   limits a bot to about one message per second per chat, which Grafana
   retries.
-- **Cost:** no money. Alerting adds a few MiB to the Grafana Pod's working
-  set, measured with the rest (ADR-0059, decision 6).
+- **Cost:** no money. Grafana's request is 192 MiB, not ADR-0059's 128:
+  run locally with these files and its rules firing, Grafana 13.3.2 held
+  about 150 MB of anonymous memory and peaked at 340 MB resident while
+  starting. How much of that alerting takes was not measured; the node's
+  figure replaces it (ADR-0059, decision 6).
 - **Reversal:** remove the contact point, policy and rule files from
   `infra/grafana/` and the SealedSecret; revoke the bot in BotFather. Grafana
   returns to a viewer, and Healthchecks.io's checks still alarm by e-mail.
