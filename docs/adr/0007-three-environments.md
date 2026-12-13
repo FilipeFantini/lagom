@@ -1,6 +1,7 @@
 # ADR-0007 — Three environments: dev local, staging and prod on one node
 
-- **Status:** Accepted — partially superseded by [ADR-0008](0008-postgres-for-all-layers.md)
+- **Status:** Superseded by [ADR-0060](0060-one-environment-merge-to-prod.md) on 2026-12-13: one environment, prod, and a
+  local DuckLake for development. Until then: Accepted — partially superseded by [ADR-0008](0008-postgres-for-all-layers.md)
   (the `dev` environment's storage only) and by
   [ADR-0014](0014-develop-against-staging.md) (the `dev` environment as a whole), and by
   [ADR-0015](0015-images-on-ghcr.md) (what triggers staging's jobs), and by

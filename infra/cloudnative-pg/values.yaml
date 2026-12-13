@@ -4,8 +4,8 @@
 # See ADR-0012.
 
 # Sized from measurement on 2026-10-16: 24 MiB with no Cluster, 31 MiB
-# reconciling one. The limit leaves room for reconcile spikes and for the
-# staging and prod Clusters (docs/platform.md, Resource budget).
+# reconciling one. The limit leaves room for reconcile spikes
+# (docs/platform.md, Resource budget).
 resources:
   requests: {cpu: 20m, memory: 64Mi}
   limits: {memory: 192Mi}

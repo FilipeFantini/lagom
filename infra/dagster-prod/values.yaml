@@ -1,9 +1,7 @@
 # Helm values for Dagster in prod (ADR-0026).
 #
-# Prod mirrors staging on purpose (dagster-staging/values.yaml), so it runs
-# what staging tested: the files differ only in the environment's names and
-# its bucket, and a change to one is made to both. The image is promoted by
-# digest from staging (ADR-0015).
+# Prod is the only environment (ADR-0060). The image is pinned by digest, built
+# from main by CI (ADR-0015).
 # Chart: dagster/dagster 1.13.27, from https://dagster-io.github.io/helm.
 # Only what differs from the chart defaults is set here.
 #
@@ -25,7 +23,7 @@ postgresql:
     sslmode: require
   # psycopg2, the driver dagster-postgres declares and Dagster's SQL is written
   # for. SQLAlchemy 2.1 would pick psycopg 3, whose server-side parameters
-  # ("\$1") Dagster's statements reject: the first staging run failed with
+  # ("\$1") Dagster's statements reject: the first run failed with
   # `syntax error at or near "$1"` (2026-10-28).
   postgresqlScheme: postgresql+psycopg2
   service:
@@ -120,8 +118,8 @@ dagster-user-deployments:
     - name: lagom
       image:
         repository: ghcr.io/filipefantini/lagom-orchestration
-        # Batch-only orchestration built from main at fdb0126 and pinned in
-        # staging by #213 (ADR-0015, ADR-0052, ADR-0053, ADR-0059).
+        # Batch-only orchestration built from main at fdb0126
+        # (ADR-0015, ADR-0052, ADR-0053, ADR-0059).
         # The code location needs HEARTBEAT_URL, set below.
         tag: "fdb01268c4eabba23dce57bec4a9c390a2c79f4f@sha256:9b2063714a17af349ab32a28b3a6cb698f760ea665ebb600b189f500c425ad52"
         pullPolicy: IfNotPresent

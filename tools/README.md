@@ -11,7 +11,6 @@ action without an explicit flag.
 | Script | What it does | Run |
 |---|---|---|
 | [`resource_budget.py`](resource_budget.py) | Renders every Argo CD Application and fails on missing resources or a total over the ceiling — [Platform resource budget](../docs/platform.md#resource-budget) | `uv run --project tools python tools/resource_budget.py` |
-| [`promotion_check.py`](promotion_check.py) | Fails if prod pins an image without a digest, or a digest staging had not pinned on `main` first — [ADR-0015](../docs/adr/0015-images-on-ghcr.md) | `uv run --project tools python tools/promotion_check.py --base origin/main` |
 | [`manifest_policy.py`](manifest_policy.py) | Fails an Application that leaves `prune` implicit, a chart not pinned to an exact version, a Git source outside this repository, or a rendered image without a tag or digest — [engineering-protocol §18](../docs/engineering-protocol.md#18-agent-driven-development) | `uv run --project tools python tools/manifest_policy.py` |
 | [`doc_links.py`](doc_links.py) | Fails on a broken relative link or anchor in tracked Markdown, except the bodies of numbered ADRs, which keep their history — [ADR-0054](../docs/adr/0054-documentation-one-place-per-fact.md) | `uv run --project tools python tools/doc_links.py` |
 | [`guarded_paths.py`](guarded_paths.py) | Reads changed paths on stdin and prints `guarded=true` if one matches `.github/CODEOWNERS`; fails on CODEOWNERS syntax it cannot read. Used by the `guardrail approval` workflow — [ADR-0035](../docs/adr/0035-agents-use-the-operators-scoped-token.md) | `git diff --name-only origin/main... \| python3 tools/guarded_paths.py` |
@@ -64,9 +63,8 @@ mistyped path) fails, rather than passing with nothing checked.
 **What it does not check** (engineering-protocol §18 rule 5), so a green result
 is not read as more than it proves:
 
-- That a pinned chart version or digest exists, or is the one that was tested.
-  [`promotion_check.py`](promotion_check.py) covers the staging-then-prod order
-  for digests; nothing checks that a tag still points at the same bytes.
+- That a pinned chart version or digest exists, or is the one that was tested,
+  or that a tag still points at the same bytes.
 - Third-party images pinned by a tag only (`nginx:1.30.5-alpine`): a tag can be
   moved. Only this repository's own images are held to a digest.
 - Images created outside the rendered manifests: Pods an operator creates at

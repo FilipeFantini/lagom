@@ -23,18 +23,6 @@ models:
     marts:
       +materialized: table
       +schema: gold
-      # The read-only group of every gold consumer (docs/data.md, Reader permissions). A
-      # `table` model is rebuilt on each run, and the new table has none of
-      # the old one's grants, so they are re-applied here on every build:
-      # dbt's `grants` issues SELECT after the table is created, and the
-      # post-hook gives USAGE on the schema, without which SELECT is refused.
-      # The role is declared in both Postgres Clusters; if it is missing the
-      # GRANT fails the build, loudly.
-      # tests/gold_reader_privileges.sql asserts the result.
-      # Grants exist in Postgres only. On DuckLake read access is an R2 token
-      # and a catalog role instead (ADR-0023), so the lake target skips them.
-      +grants: "{{ {'select': ['gold_reader']} if target.type == 'postgres' else {} }}"
-      +post-hook: "{{ 'grant usage on schema ' ~ this.schema ~ ' to gold_reader' if target.type == 'postgres' else '' }}"
 
 # Seeds (the endurance monitor's reference tables, ADR-0058) go to a schema of their own,
 # `seeds`, which macros/generate_schema_name.sql uses as it is. Every column has a type, so
@@ -59,9 +47,3 @@ seeds:
         citation: varchar
         source_url: varchar
         note: varchar
-
-data_tests:
-  lagom:
-    # Postgres only: DuckLake has no per-table grants (ADR-0023).
-    gold_reader_privileges:
-      +enabled: "{{ target.type == 'postgres' }}"

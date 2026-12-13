@@ -2,8 +2,8 @@
 #
 # The boards read the warehouse's gold models through dbt's own machinery, on
 # the `lake` target, so what they query is what Dagster builds. Without the
-# `target:` line a source falls back to the profile's default (`dev`, which is
-# Postgres and wants LAGOM_PG_* variables).
+# `target:` line a source falls back to the profile's default (`dev`, the local
+# lake of ADR-0060, which has no secret scoped to the data path).
 #
 # `ref()` is resolved from the dbt manifest, which `dbt parse` writes; it is
 # not committed (data/warehouse/target/ is ignored).

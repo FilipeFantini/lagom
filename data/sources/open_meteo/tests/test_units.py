@@ -348,14 +348,14 @@ def test_the_committed_city_list_is_varied() -> None:
     assert len({c.koppen_class for c in cities}) >= 14
 
 
-def test_the_staging_cities_contrast() -> None:
-    staging = {c.city_id: c for c in pipeline.select_cities(CITIES, "staging")}
+def test_the_dev_cities_contrast() -> None:
+    dev = {c.city_id: c for c in pipeline.select_cities(CITIES, "dev")}
 
-    assert set(staging) == {"delhi", "la_paz", "singapore", "madrid", "fairbanks"}
-    assert staging["la_paz"].elevation_m > 3000
-    assert staging["singapore"].elevation_m < 50
-    assert staging["fairbanks"].latitude > 60
-    assert staging["la_paz"].latitude < 0 < staging["delhi"].latitude
+    assert set(dev) == {"delhi", "la_paz", "singapore", "madrid", "fairbanks"}
+    assert dev["la_paz"].elevation_m > 3000
+    assert dev["singapore"].elevation_m < 50
+    assert dev["fairbanks"].latitude > 60
+    assert dev["la_paz"].latitude < 0 < dev["delhi"].latitude
 
 
 def test_subsets() -> None:

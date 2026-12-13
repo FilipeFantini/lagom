@@ -99,7 +99,7 @@ def warehouse(context: AssetExecutionContext, dbt: DbtCliResource) -> Iterator[A
 
 # Two runs of this job must never overlap: both would read dlt's cursor and
 # write it back. The tag is limited to one run at a time in the instance's
-# run queue (infra/dagster-<env>/values.yaml).
+# run queue (infra/dagster-prod/values.yaml).
 PIPELINE_TAG = {"lagom/pipeline": "usgs"}
 
 # The memory of each run's Pod. Without this, a run inherits the code server's
@@ -107,7 +107,7 @@ PIPELINE_TAG = {"lagom/pipeline": "usgs"}
 # (docs/platform.md, Resource budget). Dagster applies a run's tags over the code
 # location's configuration: a resource figure replaces the code server's, a
 # list (the environment) is added to it. The request is also declared on
-# each environment's Application (lagom.dev/ephemeral-memory-request) for the
+# prod's Application (lagom.dev/ephemeral-memory-request) for the
 # budget check; tests/test_definitions.py fails if they differ.
 RUN_RESOURCES = {"requests": {"cpu": "50m", "memory": "768Mi"}, "limits": {"memory": "1Gi"}}
 
@@ -119,10 +119,9 @@ def _secret_env(name: str, secret: str, key: str) -> dict[str, Any]:
 # The credentials of the jobs that write the lake (ADR-0044): the catalog's
 # owner, the R2 write token, and the variables dlt and dbt build from them.
 # They are here, not in the code server's environment, so a job that needs
-# fewer gets fewer. Secrets are per namespace: the same name resolves to
-# staging's in staging and prod's in prod, which is how one image serves both.
-# What is not secret and differs between environments (the bucket) stays in
-# each environment's values.yaml. Kubernetes expands $(NAME) only from
+# fewer gets fewer. Secrets are per namespace: the name resolves to the Secret
+# of the run's own namespace. What is not secret (the bucket) stays in the
+# environment's values.yaml. Kubernetes expands $(NAME) only from
 # variables defined earlier in the same list, and dagster-k8s puts these after
 # the code server's, so every reference below is to a variable above it.
 WRITER_ENV = [
@@ -160,7 +159,7 @@ usgs_job = define_asset_job(
 )
 
 # The Open-Meteo jobs (ADR-0057) have a tag value of their own, `open_meteo`, limited to
-# one run in each environment's run queue like `usgs`: the live and the history run
+# one run in the run queue like `usgs`: the live and the history run
 # both read dlt's pipeline state of the same pipeline and save it back, so they must
 # not overlap either. The one-run-at-a-time limit of the whole queue still holds, so
 # they take turns with `usgs` in the same slot and the node's budget does not change.
@@ -228,11 +227,11 @@ open_meteo_live_job = define_asset_job(
     tags=OPEN_METEO_TAGS,
 )
 # A history run's stop, in place of the 25 minutes every other run gets from the instance's
-# `activeDeadlineSeconds` (infra/dagster-<env>/values.yaml). Prod's first run with a full
+# `activeDeadlineSeconds` (infra/dagster-prod/values.yaml). Prod's first run with a full
 # budget (2026-12-01) was stopped at 25 minutes with half of it loaded: Previous Runs answered
-# in about 5.6 s a request, against about 1 s in staging, and the run never reached dbt. An
-# hour holds a full budget at that pace, and the models after it; the stop still ends a hung
-# run before the next day's.
+# in about 5.6 s a request, against about 1 s in the retired staging, and the run never
+# reached dbt. An hour holds a full budget at that pace, and the models after it; the stop
+# still ends a hung run before the next day's.
 HISTORY_DEADLINE_SECONDS = 3600
 # Once a day: the past days, within the daily budget of weighted calls, and the models only
 # when it loaded something (the asset yields nothing otherwise, and Dagster skips the step).
@@ -258,8 +257,8 @@ open_meteo_history_job = define_asset_job(
 # string has no password: libpq reads PGPASSWORD, so a failed attach cannot
 # repeat it. `postgres-rw` is CloudNativePG's read-write Service of the
 # cluster `postgres`, in the Pod's own namespace (the Dagster values name it
-# the same way). The dashboards bucket's name is not secret and differs by
-# environment, so it is LAGOM_DASHBOARDS_BUCKET in each environment's values.
+# the same way). The dashboards bucket's name is not secret, so it is
+# LAGOM_DASHBOARDS_BUCKET in the environment's values.
 READER_ENV = [
     _secret_env("PGPASSWORD", "lake-reader-credentials", "password"),
     {

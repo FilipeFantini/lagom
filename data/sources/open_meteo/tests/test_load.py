@@ -194,12 +194,12 @@ def test_air_quality_keeps_the_latest_value_and_its_fetch_time(
     ) == [(1,)]
 
 
-def test_only_staging_cities_are_requested_and_kept_when_asked(
+def test_only_dev_cities_are_requested_and_kept_when_asked(
     serve: Serve, sent: Sent, destination: Destination[Any, Any], config_path: Path
 ) -> None:
     serve()
 
-    report = live(destination, config_path, subset="staging")
+    report = live(destination, config_path, subset="dev")
 
     assert {request["latitude"] for request in sent()} == {"28.65195"}  # Delhi only
     assert len(sent()) == 2
@@ -217,7 +217,7 @@ def test_the_city_table_is_replaced_not_accumulated(
     serve()
     live(destination, config_path)
 
-    live(destination, config_path, subset="staging")
+    live(destination, config_path, subset="dev")
 
     assert query(destination, "select city_id, in_staging from bronze.open_meteo_cities") == [
         ("delhi", True)
@@ -674,7 +674,7 @@ def one_live_request(
     serve: Serve, destination: Destination[Any, Any], config_path: Path
 ) -> Callable[[], pipeline.RunReport]:
     def run() -> pipeline.RunReport:
-        return live(destination, config_path, subset="staging", resources=["forecast"])
+        return live(destination, config_path, subset="dev", resources=["forecast"])
 
     return run
 
@@ -715,7 +715,7 @@ def test_a_server_error_is_retried_and_a_later_success_loads(
         + [{"json": forecast}],
     )
 
-    report = live(destination, config_path, subset="staging", resources=["forecast"])
+    report = live(destination, config_path, subset="dev", resources=["forecast"])
 
     assert len(requests_mock.request_history) == 3
     assert counts(destination)["open_meteo_forecast"] == 48

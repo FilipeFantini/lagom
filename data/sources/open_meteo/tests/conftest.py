@@ -2,7 +2,7 @@
 
 The fixtures in tests/fixtures are responses recorded from the four Open-Meteo APIs on
 2026-11-28, by this pipeline's own requests, for two cities (see cities.csv there):
-Delhi (in staging) and Madrid. Nothing is edited except the length: every array of
+Delhi (in the dev subset) and Madrid. Nothing is edited except the length: every array of
 `hourly` is cut to its first 48 hours (live forecasts, one request per city with
 `forecast_days` 2 in the test config) or 96 hours (history, from 2026-11-14), and the
 file is rewritten without whitespace. Malformed responses are built in the tests by

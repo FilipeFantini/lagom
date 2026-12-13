@@ -1,6 +1,8 @@
 -- Silver: the city list the pipeline last loaded, typed. Bronze replaces it on
--- every live run, so it holds the cities of the environment: the five staging
--- cities in staging, all of them in prod.
+-- every live run, so it holds the cities of the environment: all of them in
+-- prod, the five of the dev subset in dev. `in_staging` flags that subset and
+-- keeps the name of the retired staging environment (ADR-0060): bronze's
+-- columns are frozen.
 
 select
     city_id::text as city_id,

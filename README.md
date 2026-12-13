@@ -27,8 +27,11 @@ tracks work in progress.
 ## Start here
 
 - To explore a source locally, start with the [USGS source](data/sources/usgs/README.md)
-  and the [warehouse](data/warehouse/README.md). Their tests can run against
-  fixtures.
+  and the [warehouse](data/warehouse/README.md). Their tests run against
+  fixtures, and the models build on a local DuckLake with no cluster
+  ([local development](CONTRIBUTING.md#local-development)). There is one
+  deployed environment: a merged change reaches prod
+  ([ADR-0060](docs/adr/0060-one-environment-merge-to-prod.md)).
 - To provision or operate the cluster, follow the [runbook](docs/runbook.md).
 - To make a change, start with the [contribution workflow](CONTRIBUTING.md)
   and the [repository rules](AGENTS.md).

@@ -2,14 +2,14 @@
 
 Extraction and load of earthquake events from the USGS FDSN event web service
 into the `bronze` schema. Part of M2. Dagster runs it as the asset `usgs/events`
-in staging and prod ([`data/orchestration/`](../../orchestration/README.md)).
+in prod ([`data/orchestration/`](../../orchestration/README.md)).
 The CronJobs that ran it on Postgres were retired on 2026-11-07
 ([ADR-0033](../../../docs/adr/0033-dagster-alerts-through-healthchecks.md)).
 
 | | |
 |---|---|
 | **Source** | `https://earthquake.usgs.gov/fdsnws/event/1/query`, `format=geojson`. No key, no authentication. The static summary feeds are not used: they have no `updatedafter` and cannot be paged or backfilled. |
-| **Destination** | dlt `ducklake` destination in staging and prod (catalog in the environment's Postgres, files in its R2 bucket, [ADR-0026](../../../docs/adr/0026-dagster-one-instance-per-environment.md)), dataset `bronze`, table `usgs_events`. The command line takes the destination as a required argument |
+| **Destination** | dlt `ducklake` destination in prod (catalog in prod's Postgres, files in its R2 bucket, [ADR-0026](../../../docs/adr/0026-dagster-one-instance-per-environment.md)), dataset `bronze`, table `usgs_events`. The command line takes the destination as a required argument |
 | **Freshness** | Checked separately by dbt. See [warehouse tests](../../warehouse/README.md#tests) for thresholds and invocation. |
 | **Volume** | about 9 events an hour, roughly 300 000 a year |
 
@@ -100,7 +100,7 @@ into columns whichever way this is set.
 
 ## Running it
 
-In staging and prod Dagster runs it: the asset `usgs/events`
+In prod Dagster runs it: the asset `usgs/events`
 ([`assets/__init__.py`](assets/__init__.py)) calls `run("ducklake", ...)`
 at 06:00 and 18:00 UTC, and a run on demand is *Launch run* on the `usgs` job.
 By hand, everything runs from the repository root, because dlt reads `.dlt/`
@@ -115,16 +115,8 @@ somewhere nobody chose. The destinations in use:
 
 | `--destination` | Where | Environment to run it from |
 |---|---|---|
-| `ducklake` | DuckLake, what Dagster runs in staging and prod | `data/orchestration`, which has `dlt[ducklake,s3]` |
-| `postgres` | `lagom_dev` in staging's Postgres, the developer's database ([ADR-0014](../../../docs/adr/0014-develop-against-staging.md)) | `data/sources/usgs` |
+| `ducklake` | DuckLake: what Dagster runs in prod, or a local lake for development ([ADR-0060](../../../docs/adr/0060-one-environment-merge-to-prod.md)) | `data/orchestration`, which has `dlt[ducklake,s3]` |
 | `duckdb` | a local `usgs.duckdb` file, for a quick try | `data/sources/usgs` |
-
-**Incremental run** into `lagom_dev`:
-
-```sh
-uv run --project data/sources/usgs python data/sources/usgs/ingestion/pipeline.py \
-  --destination postgres
-```
 
 **Backfill a window** of `updated` times, without editing code. `--since` is
 included and `--until` is excluded; both need a UTC offset. The stored cursor is
@@ -132,7 +124,7 @@ not changed, so a backfill cannot move current data:
 
 ```sh
 uv run --project data/sources/usgs python data/sources/usgs/ingestion/pipeline.py \
-  --destination postgres --since 2026-10-01T00:00:00Z --until 2026-10-02T00:00:00Z
+  --destination duckdb --since 2026-10-01T00:00:00Z --until 2026-10-02T00:00:00Z
 ```
 
 The API cannot filter by an upper bound on `updated`, so a backfill reads
@@ -148,35 +140,16 @@ uv run --project data/sources/usgs python data/sources/usgs/ingestion/pipeline.p
 ```
 
 **Try DuckLake locally** — the destination Dagster runs, with the catalog in a
-local DuckDB file and the Parquet files in a local directory instead of
-Postgres and R2. It runs from the orchestration environment, which has the
-DuckLake destination:
-
-```sh
-LAKE="$(mktemp -d)"
-DESTINATION__DUCKLAKE__CREDENTIALS__CATALOG="duckdb:///$LAKE/catalog.duckdb" \
-DESTINATION__DUCKLAKE__CREDENTIALS__STORAGE__BUCKET_URL="$LAKE/files" \
-uv run --project data/orchestration python data/sources/usgs/ingestion/pipeline.py \
-  --destination ducklake --since 2026-11-06T10:00:00Z --until 2026-11-06T11:00:00Z
-```
-
-The lake lives in a temporary directory outside the repository; delete it
-with `rm -rf "$LAKE"` when done.
+local file and the Parquet files in a local directory instead of Postgres and
+R2, so that dbt's `dev` target builds on what it loaded:
+[CONTRIBUTING, Local development](../../../CONTRIBUTING.md#local-development).
 
 **DuckLake in the cluster.** The run Pod gets the destination from dlt's
-environment variables, `DESTINATION__DUCKLAKE__CREDENTIALS__*`, set in each
-environment's Dagster values
-([`infra/dagster-staging/values.yaml`](../../../infra/dagster-staging/values.yaml)):
-the catalog is the environment's `lagom` database, the files go to
-`s3://lagom-<env>-lake`, and the R2 token comes from a sealed Secret.
-
-**Postgres (`lagom_dev`).** Credentials come from dlt's own mechanism and are
-never in this repository: the environment variable
-`DESTINATION__POSTGRES__CREDENTIALS` (a connection string), or
-`.dlt/secrets.toml` at the repository root, which is git-ignored. Do not create
-`secrets.toml` anywhere else: the ignore rule is anchored to the root. The
-connection goes through `kubectl port-forward`
-([runbook.md, Staging](../../../docs/runbook.md#staging)).
+environment variables, `DESTINATION__DUCKLAKE__CREDENTIALS__*`, set in prod's
+Dagster values
+([`infra/dagster-prod/values.yaml`](../../../infra/dagster-prod/values.yaml)):
+the catalog is prod's `lagom` database, the files go to
+`s3://lagom-prod-lake`, and the R2 token comes from a sealed Secret.
 
 dlt sends anonymous usage telemetry unless `RUNTIME__DLTHUB_TELEMETRY=false` is
 set. The tests set it; set it wherever the pipeline runs.

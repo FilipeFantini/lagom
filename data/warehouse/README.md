@@ -1,9 +1,9 @@
 # warehouse — the dbt project
 
 The single dbt project ([ADR-0053](../../docs/adr/0053-repository-layout-infra-and-data.md)). It
-reads bronze, which dlt loads, and builds silver and gold in the same Postgres
-([ADR-0008](../../docs/adr/0008-postgres-for-all-layers.md)) or, in the cluster, in
-DuckLake. It holds two projects' models: the earthquakes (USGS) and the Outdoor
+reads bronze, which dlt loads, and builds silver and gold in DuckLake: in the cluster,
+the environment's lake; on your machine, a local one
+([ADR-0060](../../docs/adr/0060-one-environment-merge-to-prod.md)). It holds two projects' models: the earthquakes (USGS) and the Outdoor
 Endurance Monitor ([ADR-0057](../../docs/adr/0057-outdoor-endurance-monitor.md)),
 which reads Open-Meteo.
 
@@ -102,8 +102,8 @@ selected by what it reads (`+model`). The `usgs` job never builds them, nor they
   a forecast starts at midnight UTC of its day, and the hours before the issue are history
   by then. The air-quality forecast reaches 5 days and the weather's 7, so the last two days
   have null air quality, and `air_quality_fetched_at` is null there.
-- **`dim_endurance_city`** is the city list of the environment (5 cities in staging, 203 in
-  prod); the pipeline's own columns stay in silver. It carries each city's `koppen_class`
+- **`dim_endurance_city`** is the city list of the environment (203 in prod, the 5 of the
+  `dev` subset in a local lake); the pipeline's own columns stay in silver. It carries each city's `koppen_class`
   (Beck et al. 2023, looked up when the city list was made: the
   [source README](../sources/open_meteo/README.md#the-city-list) says how) and the
   `acsm_heat_region` the seed `endurance_acsm_heat_regions` gives that class. The join is a
@@ -218,7 +218,6 @@ fails.
 | Reconciliation | `tests/reconcile_*.sql`, `equals_source_row_count` | silver rows equal distinct ids in bronze; gold rows equal silver rows that pass gold's two filters (`event_type = 'earthquake'` and `magnitude is not null`), so a row gold drops or adds for any other reason fails; the daily counts add up to gold rows. Open-Meteo: each silver view has its bronze table's rows; `fct_conditions_hourly` has one row per distinct (city, hour) of silver previous runs; `fct_forecast_hourly` has one row per distinct (city, hour) of the newest issue of each city, found again by ranking the issues, from the issue's hour on; `dim_endurance_city` is the size of the silver list; `reconcile_verdicts_vs_forecast`: each city's verdicts are of the forecast's issue, four for each of its hours (two models by two sports), and no (city, hour, model, sport) the forecast has is missing. A city missing from the dimension drops its rows from a fact, which the first two catch |
 | Warning | `tests/warn_conditions_incomplete.sql` | the hours of `fct_conditions_hourly` with `is_complete` false, by city (first and last hour). Severity `warn`, as below |
 | Warning | `tests/warn_silver_earthquakes_without_magnitude.sql` | lists the silver earthquakes with no magnitude (id, origin time, revision time, place). Severity `warn`: `dbt build` logs `WARN <n>` and still succeeds, and in Dagster the result is a check of severity WARN, not a failed run |
-| Privileges | `tests/gold_reader_privileges.sql` | `gold_reader` can read every gold relation and use the `gold` schema, reads nothing in bronze or silver, and writes nowhere — checked in the database's catalogue, after both gold models are built |
 | Unit | `unit_tests:` in the model files | given rows and expected rows: latest revision, region parsing, type conversion, class boundaries, UTC day boundary; Open-Meteo: every forecast issue kept and `is_day` read strictly, units in the names, each city served from its own newest issue from the issue's hour on, `is_complete` with and without pollen, each city given its heat region by its Köppen class (and a class the seed lacks given none), the rules model A applies marked by their inputs, each city served from its newest verdict issue, and the favourable windows cut at a caution, an unjudged hour and a missing hour |
 | Freshness | `_usgs__sources.yml`, `_open_meteo__sources.yml`, `_endurance__sources.yml` | USGS: newest `updated` in bronze, warn after 13 hours, error after 25. Open-Meteo: forecast `issued_at` warn 3 h, error 6 h; air quality `fetched_at` warn 14 h, error 26 h; previous runs and ERA5 by the time of their last load, `to_timestamp(cast(_dlt_load_id as double))`, warn 9 days, error 16: the history job loads daily during a backfill and about weekly after it (`min_days` is 7). The hour described would measure how far a backfill has got, not whether the job loads, and failed every hour during one (#214); the alarm says `newest load (a load time, not an hour of data)`. Endurance hourly verdicts: `computed_at` warn 3 h, error 6 h. Dagster runs `dbt source freshness` separately from `dbt build` |
 
@@ -256,47 +255,25 @@ platform's libm): Madrid is mild with a gale (unfavourable for both sports), a w
 that only cycling counts, rain, and a UV hour; Delhi is hot in the day (heat, a rule model A
 lacks) and PM2.5 at 80 for 12 hours (air quality, another rule A lacks). A fixture row that breaks a test fails the check.
 
-What CI does not cover: `gold_reader_privileges` (it needs a Postgres role, and
-`dbt_project.yml` enables it on the `postgres` target only), freshness, and
+What CI does not cover: freshness, and
 anything only real data shows: a column dlt adds, renames or retypes reaches
 the fixture only when someone edits it, so the first proof of such a change is
-the next run in staging. Dagster runs `dbt build` on the `lake` target after
-every dlt load, in staging and prod
+a build on real data in a local lake ([CONTRIBUTING](../../CONTRIBUTING.md#local-development))
+or, after merge, the next run in prod. Dagster runs `dbt build` on the `lake` target after
+every dlt load
 ([`data/orchestration/`](../orchestration/README.md)).
 The CronJobs that ran it on Postgres were retired on 2026-11-07
 ([ADR-0033](../../docs/adr/0033-dagster-alerts-through-healthchecks.md)).
 
-## Run it against dev
+## Run it locally
 
-Per [ADR-0014](../../docs/adr/0014-develop-against-staging.md) the code runs on
-your machine and the data lives in `lagom_dev`, in staging's Postgres. Get the
-password into the shell and forward the port as the runbook describes
-([runbook.md, Postgres, Staging](../../docs/runbook.md#staging)); it
-holds the password in `PGPASSWORD`. Then, from the repository root:
-
-```sh
-export LAGOM_PG_HOST=127.0.0.1 LAGOM_PG_PORT=15432 LAGOM_PG_USER=lagom_dev \
-       LAGOM_PG_DBNAME=lagom_dev LAGOM_PG_SSLMODE=disable
-export LAGOM_PG_PASSWORD="$PGPASSWORD"
-
-dbt() { uv run --project data/warehouse --locked dbt "$@" \
-          --project-dir data/warehouse --profiles-dir data/warehouse; }
-dbt build
-dbt source freshness
-```
-
-`profiles.yml` is committed because it holds no value: every setting is read
-from `LAGOM_PG_*` and none has a default. A missing variable stops dbt naming
-it, with one dbt quirk: for `password` dbt falls back to the literal template
-text, so a missing `LAGOM_PG_PASSWORD` shows up as Postgres refusing the login,
-not as a message naming the variable.
-
-**`sslmode=disable` is deliberate here.** `kubectl port-forward` closed the
-tunnel after the first TLS session ended, so a second connection (dbt opens
-several) failed. The hop it carries is already encrypted: Tailscale between your
-machine and the node, TLS between `kubectl` and the API server. What is given up
-is Postgres's own TLS inside that tunnel, the accepted residual. Do not copy
-`disable` to a connection that does not go through a port-forward.
+The default target, `dev`, is a DuckLake on your machine: the `lake` target's
+attach, read from the same `LAGOM_LAKE_*` variables, with no secret and no R2
+([ADR-0060](../../docs/adr/0060-one-environment-merge-to-prod.md)). The commands,
+on the fixtures or on real data, are in
+[CONTRIBUTING](../../CONTRIBUTING.md#local-development). `profiles.yml` is
+committed because it holds no value: every setting is read from the environment
+and none has a default, so a missing variable stops dbt naming it.
 
 Lint, as CI runs it (dialect `postgres`, jinja templater, config in
 `.sqlfluff`):
@@ -305,20 +282,17 @@ Lint, as CI runs it (dialect `postgres`, jinja templater, config in
 uv run --project data/warehouse --locked sqlfluff lint data/warehouse
 ```
 
-## Two targets: Postgres and DuckLake
+## Targets
 
-`dev` (and the CronJobs' environment) builds on Postgres. `lake` builds the
-same models on DuckLake with DuckDB, for the SME stack run by Dagster
-([ADR-0026](../../docs/adr/0026-dagster-one-instance-per-environment.md)). Its
-settings are listed in `profiles.yml` and in the code location's
-[README](../orchestration/README.md). Three things differ by target:
-
-- The SQL is portable: `trim`, not Postgres's `btrim`.
-- The `gold_reader` grants and the privileges test run on Postgres only.
-  DuckLake has no per-table grants: read access there is an R2 token and a
-  catalog role ([ADR-0023](../../docs/adr/0023-sme-stack-duckdb-on-ducklake.md)).
-- **Partial parsing can carry one target's result into the other.** Pass
-  `--no-partial-parse` when switching targets in the same checkout.
+`dev` builds on a local DuckLake; `lake` builds the same models on the
+environment's DuckLake, for the SME stack run by Dagster
+([ADR-0026](../../docs/adr/0026-dagster-one-instance-per-environment.md)), and
+`lake_read_only` attaches it read-only for freshness. Their settings are listed
+in `profiles.yml` and in the code location's
+[README](../orchestration/README.md). `dev` differs from `lake` in two ways: it
+has no R2 secret, so it reaches no bucket, and no `config_options`, which size a
+run Pod. **Partial parsing can carry one target's result into the other.** Pass
+`--no-partial-parse` when switching targets in the same checkout.
 
 ## Image
 
@@ -336,10 +310,6 @@ project is bundled into `lagom-orchestration`, whose `warehouse` asset runs
   spelled out (`Alaska`, `Texas`). Seen in the first real build, 2026-10-17.
   Normalizing it needs a lookup the source does not provide; until then,
   aggregates by region compare like with like only within one naming style.
-- **The Open-Meteo models are built and tested on the `lake` target only.** Their SQL
-  is plain and portable, and `gold_reader_privileges` lists their gold models so that, on
-  Postgres, the grants are checked after they are built; but nothing builds them there
-  (CI, Dagster and the fixture are DuckDB), so a Postgres build is untried.
 - **Freshness of the history tables describes the hour, not the load.** Previous runs and
   ERA5 are loaded a week at a time; a stalled backfill and a slow week look alike until the
   newest `valid_at` is compared with the backfill's progress (`remaining` in the run's

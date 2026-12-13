@@ -47,8 +47,8 @@ spec:
         value: auto
     # The sidecar runs in the Postgres Pod and starts barman-cloud (Python)
     # for each WAL segment and backup. Starting figures, corrected from
-    # `kubectl top pod --containers` (ADR-0025): 18 Mi measured in staging
-    # during a base backup, 2026-10-28.
+    # `kubectl top pod --containers` (ADR-0025): 18 Mi measured during a base
+    # backup in the retired staging environment, 2026-10-28.
     resources:
       requests:
         cpu: 10m

@@ -92,14 +92,12 @@ spec:
       parameters:
         barmanObjectName: r2-backups
 
-  # The read-only group for consumers of gold (docs/data.md, Reader permissions).
-  # CloudNativePG reconciles it. It has NOLOGIN, no password and no attribute beyond the
-  # default. Its privileges are SELECT on gold's tables and USAGE on the gold
-  # schema, granted by dbt every time it builds a gold model
-  # (data/warehouse/dbt_project.yml), because a rebuilt table loses the
-  # grants of the one it replaces. Each consumer, when one arrives, gets its
-  # own login role with `inRoles: [gold_reader]` and its own password, so
-  # revoking one consumer touches no other.
+  # The read-only group for consumers of a gold schema in Postgres. CloudNativePG
+  # reconciles it. It has NOLOGIN, no password and no attribute beyond the default.
+  # dbt granted it SELECT on gold's tables and USAGE on the gold schema when it built
+  # on Postgres; since that target was removed (ADR-0060) gold is built on DuckLake
+  # only, where read access is a catalog role and an R2 token (docs/data.md, Reader
+  # permissions), and nothing grants this role anything new.
   managed:
     roles:
       - name: gold_reader

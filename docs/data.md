@@ -44,7 +44,8 @@ A run tagged `lagom/open-meteo-restart` restarts the history
 [source documentation](../data/sources/open_meteo/README.md) describes the keys,
 the call budget, the backfill and the replay limits. Dagster runs it as two jobs, `open_meteo_live`
 and `open_meteo_history` ([jobs](#orchestration--dagster-jobs)); the environment picks its cities
-(staging 5, prod 203) and how long it keeps the forecasts it fetched (7 and 30 days).
+(203 in prod, the 5 of the `dev` subset in a local run) and how long it keeps the forecasts it
+fetched (30 and 7 days).
 
 ## Storage — DuckLake on R2
 
@@ -56,16 +57,15 @@ file changes visible together. Compute runs inside jobs and then releases its
 memory. The catalog stays resident and is part of
 [Postgres recovery](platform.md#backups).
 
-Staging and production both run USGS and Open-Meteo on DuckLake with their own catalogs
-and buckets. On 2026-12-01 Open-Meteo held about 80 MB of staging's lake, its backfill complete
-for 5 cities, dlt's staging copies included. Scaled to prod's 203 cities, that is about 3 GB, and
-about 7.4 GB in the account against R2's free 10 GB (4.2 GB that day, from Cloudflare's bucket
-list). Postgres remains a supported local development target for
-dlt and dbt using the staging developer database. The two targets differ in
-adapter, grants and connection settings. See the
-[warehouse targets](../data/warehouse/README.md#two-targets-postgres-and-ducklake)
-and the decision to compare this stack with Postgres
-([ADR-0023](adr/0023-sme-stack-duckdb-on-ducklake.md),
+Prod runs USGS and Open-Meteo on DuckLake, with its catalog in Postgres and its files in its
+bucket. On 2026-12-01 Open-Meteo held about 80 MB of the then staging lake, its backfill
+complete for 5 cities, dlt's staging copies included. Scaled to prod's 203 cities, that is
+about 3 GB, and about 7.4 GB in the account against R2's free 10 GB (4.2 GB that day, from
+Cloudflare's bucket list). Local development uses the same format with the catalog in a file
+and the data in a directory, and no R2
+([ADR-0060](adr/0060-one-environment-merge-to-prod.md),
+[warehouse targets](../data/warehouse/README.md#targets),
+[ADR-0023](adr/0023-sme-stack-duckdb-on-ducklake.md),
 [ADR-0026](adr/0026-dagster-one-instance-per-environment.md)).
 
 ## Transformation — dbt
@@ -131,12 +131,12 @@ storing nothing. The step logs the verdicts by model and level, the hours whose 
 converge, and the run's memory peak.
 
 **Retention.** `lake_maintenance` deletes the `verdict_hourly` rows of the issues older than the
-forecasts' retention (7 days in staging, 30 in prod), by the same cut-off, and never touches
+forecasts' retention (30 days in prod, 7 in a local run), by the same cut-off, and never touches
 `verdict_kept`. At 203 cities one issue is 203 cities by 168 hours by 4 verdicts, 136,416 rows,
 and a run makes 12 a day. On a Mac, against a synthetic lake on disk at that size
 (2026-12-05), the step took 2.3 seconds and about 260 MiB of resident memory over the
 process's imports; the Pod's peak and the tables' growth in R2 are not measured yet. The
-first runs in staging and prod give them (`memory peak` in the run's log, the lake's size in
+first runs in prod give them (`memory peak` in the run's log, the lake's size in
 Cloudflare).
 
 Gold holds earthquakes that have a magnitude. USGS now and then publishes
@@ -159,7 +159,7 @@ An asset describes a dataset the platform produces. Dagster uses asset
 dependencies to order the work and record lineage (which input produced which
 output). It launches work in Kubernetes jobs, while Dagster's own state is
 kept in Postgres. The [deployment](platform.md#dagsters-deployment) explains
-the run slot and environment isolation. The
+the run slot and the namespace's isolation. The
 [code location](../data/orchestration/README.md) bundles the pipelines and
 warehouse project into one image.
 
@@ -168,19 +168,18 @@ warehouse project into one image.
 | `usgs` | At 06:00 and 18:00 | Ingest USGS revisions, then build and test silver and gold |
 | `open_meteo_live` | Every two hours at :20 (`20 */2 * * *`) | Load the newest weather forecasts for the environment's cities, and air quality at 10:20 and 22:20 (and on any run while its table has no rows); then build the cities', the forecast's and the rules' models, then judge the new forecast issue and store its [verdicts](#endurance-verdicts), then build the models over them |
 | `open_meteo_history` | Daily at 03:40 | Load past days within 3,000 weighted calls (a backfill of about nine days from 2025-12-01, then about one request a week per city); then build the history models, only if it loaded something. Stopped after an hour, not the 25 minutes of every other run. A run launched by hand with the tag `lagom/open-meteo-restart` drops the Open-Meteo tables and the progress first, and builds the history models whole |
-| `lake_maintenance` | Daily at 04:15 | Delete the Open-Meteo forecast issues and their hourly verdicts past the environment's retention (7 days in staging, 30 in prod), compact small files, expire snapshots older than seven days, delete unreferenced files and refresh the catalog reader's grants |
+| `lake_maintenance` | Daily at 04:15 | Delete the Open-Meteo forecast issues and their hourly verdicts past the environment's retention (30 days in prod, 7 in a local run), compact small files, expire snapshots older than seven days, delete unreferenced files and refresh the catalog reader's grants |
 | `dashboards` | After a successful `usgs` run | Render, reconcile and publish reports, then dbt's documentation |
 | `source_freshness` | Hourly at :50 | Read the lake and check every dbt source with a freshness threshold, including the verdicts |
 
 The Open-Meteo jobs take their turn in the same run slot, under a pipeline tag of their own
 (`open_meteo`, one at a time, since both save the same dlt state), and use the same
 resources and credentials as `usgs`. Open-Meteo's free tier allows 10,000 weighted calls a
-day and 300,000 a month, from one IP address shared by staging and prod: the live runs cost
-about 5,675 a day in prod and the history budget adds at most 3,000, so a day stays under
+day and 300,000 a month, per IP address: the live runs cost
+about 5,535 a day in prod and the history budget adds at most 3,000, so a day stays under
 10,000 and a month under 300,000 ([source](../data/sources/open_meteo/README.md#the-call-budget)).
-That holds while only one environment backfills: staging's backfill (about 660 calls, one run) must
-reach `remaining: 0` before prod's history job first runs, or the two budgets together pass
-the daily limit (runbook, *Watch the backfill*).
+A second history run on the same day, launched by hand, would pass the daily limit (runbook,
+*Watch the backfill*).
 The [runbook](runbook.md#the-open-meteo-jobs) says how to operate them.
 
 The [pipeline heartbeat](runbook.md#pipeline-heartbeat) verifies that runs keep
@@ -317,11 +316,6 @@ and the render uses one worker to stay inside the login's connection limit.
 The [catalog reader procedure](runbook.md#the-catalogs-read-only-role)
 explains how to verify those grants.
 
-The Postgres development target uses a different mechanism. dbt grants
-`gold_reader`, a group role with no login, access to the gold models and
-the gold schema only. The
-[privilege test](../data/warehouse/README.md#tests) applies to that target.
-
 ### Memory of a run
 
 Staging's `source_freshness` run on 2026-12-06 at 07:50 UTC took 26
@@ -329,7 +323,7 @@ seconds from Job start to completion. The container peaked at 629 MiB,
 with zero memory limit hits or OOM kills in the Dagster log. All six
 configured sources passed, including the hourly Endurance verdicts.
 
-Each environment budgets one Dagster run at a time. Requests and limits
+The budget counts one Dagster run at a time. Requests and limits
 are recorded under [Resource budget](platform.md#resource-budget). The
 dashboards render peaked at 804 MiB in staging against real data
 ([ADR-0046](adr/0046-memory-for-streaming-staging-on-demand-and-one-run-slot.md)).
@@ -384,7 +378,8 @@ kills, so how much anonymous memory dbt held is not known. `fct_conditions_hourl
 each run of the backfill, so this is the run to watch. If one is OOM-killed, the loads it
 committed stay and the next run resumes, and the choices are DuckDB's memory limit for that
 run, a larger limit for history runs (a budget change), or a smaller daily budget (a longer
-backfill). In prod a request to Previous Runs took about 5.6 s, against about 1 s in staging,
+backfill). In prod a request to Previous Runs took about 5.6 s, against about 1 s in the
+retired staging,
 so a full budget took longer than the 25 minutes every run had, and the history job's stop is
 an hour ([runbook](runbook.md#the-open-meteo-jobs)). Those requests asked Previous Runs for 52
 variables, its leads included; since 2026-12-13 they ask for 17, so a full budget holds about
@@ -393,7 +388,7 @@ duration (not measured yet). A full refresh of the table needs about 1.6 to 1.8 
 ([runbook](runbook.md#the-open-meteo-jobs),
 [warehouse](../data/warehouse/README.md#the-open-meteo-models)); the one exception is the
 restart's own, which rebuilds the table from that run's load alone, about 200,000 rows.
-Staging, with 5 cities, is 40 times smaller.
+A local lake with the 5 `dev` cities is 40 times smaller.
 
 ## Add a source
 
@@ -408,8 +403,9 @@ Staging, with 5 cities, is 40 times smaller.
    [Dagster code location](../data/orchestration/README.md). Use the existing
    run slot and declare the job's resources and minimum credentials. Update
    the [platform budget](platform.md#resource-budget) if requests change.
-5. Prove a rerun and a backfill against fixtures, then validate the
-   environment's real data in staging before promotion. Update the source
+5. Prove a rerun and a backfill against fixtures, then build on the source's
+   real data in a local lake ([CONTRIBUTING](../CONTRIBUTING.md#local-development))
+   before the merge that reaches prod. Update the source
    documentation with its contract, limitations, and how to run it.
 
 The [repository layout decision](adr/0053-repository-layout-infra-and-data.md)
@@ -420,7 +416,7 @@ describes the intended boundary. A new source reuses the deployment backbone.
 | Piece | Enters when |
 |---|---|
 | Postgres serving database with reconciled copies of gold | A resident server first needs to answer readers. Gold in the lake remains the source ([ADR-0041](adr/0041-a-serving-layer-in-postgres-for-the-dashboards.md), decision amended by [ADR-0042](adr/0042-the-dashboards-return-to-dbt-charts.md)) |
-| BI for ad-hoc queries, behind a login | A candidate image that passes the security gate and a staging spike that meets the acceptance criteria ([ADR-0055](adr/0055-superset-spike.md)) |
+| BI for ad-hoc queries, behind a login | A candidate image that passes the security gate and a spike that meets the acceptance criteria ([ADR-0055](adr/0055-superset-spike.md)) |
 | A resident Streamlit server | A bespoke interactive page fails the requirements stlite (Streamlit in the browser, served as static files) meets for the Outdoor Endurance Monitor ([ADR-0057](adr/0057-outdoor-endurance-monitor.md)) |
 | Signed file URLs with short expiry and recipient audit | A consumer needs time-limited object access |
 | Row-level security | A second consumer needs isolated rows |

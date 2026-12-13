@@ -93,10 +93,10 @@ def _results(generator: Any) -> dict[AssetKey, dict[str, Any]]:
     return {result.asset_key: result.metadata for result in generator}
 
 
-def test_a_live_run_in_staging_loads_the_staging_cities_at_an_ordinary_hour(
+def test_a_live_run_in_dev_loads_the_dev_cities_at_an_ordinary_hour(
     monkeypatch: pytest.MonkeyPatch, calls: list[tuple[str, dict[str, Any]]]
 ) -> None:
-    monkeypatch.setenv(ENVIRONMENT_VAR, "staging")
+    monkeypatch.setenv(ENVIRONMENT_VAR, "dev")
     monkeypatch.setattr(assets, "_now", lambda: datetime(2026, 11, 28, 8, 20, tzinfo=UTC))
     monkeypatch.setattr(assets, "_air_quality_loaded", lambda: True)
 
@@ -108,7 +108,7 @@ def test_a_live_run_in_staging_loads_the_staging_cities_at_an_ordinary_hour(
             {
                 "destination": "ducklake",
                 "now": datetime(2026, 11, 28, 8, 20, tzinfo=UTC),
-                "subset": "staging",
+                "subset": "dev",
                 "resources": ("forecast",),
             },
         )
@@ -146,7 +146,7 @@ def test_a_live_run_in_prod_at_an_air_quality_hour_loads_all_cities_and_air_qual
 def test_the_first_live_run_of_an_environment_asks_for_air_quality_at_an_ordinary_hour(
     monkeypatch: pytest.MonkeyPatch, calls: list[tuple[str, dict[str, Any]]]
 ) -> None:
-    monkeypatch.setenv(ENVIRONMENT_VAR, "staging")
+    monkeypatch.setenv(ENVIRONMENT_VAR, "dev")
     monkeypatch.setattr(assets, "_now", lambda: datetime(2026, 11, 28, 8, 20, tzinfo=UTC))
     monkeypatch.setattr(assets, "_air_quality_loaded", lambda: False)
 
@@ -232,7 +232,7 @@ def test_the_restart_tag_is_the_one_the_pipeline_names_when_it_refuses_a_run() -
 def test_a_history_run_that_made_no_request_reports_nothing_so_the_models_are_not_rebuilt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv(ENVIRONMENT_VAR, "staging")
+    monkeypatch.setenv(ENVIRONMENT_VAR, "dev")
     monkeypatch.setattr(
         assets.pipeline,
         "run_history",
@@ -250,7 +250,7 @@ def test_a_history_run_that_loaded_only_one_resource_still_reports_both_keys(
     Dagster skips the step after an asset that reports nothing, so both keys are reported
     whenever any request was made.
     """
-    monkeypatch.setenv(ENVIRONMENT_VAR, "staging")
+    monkeypatch.setenv(ENVIRONMENT_VAR, "dev")
     monkeypatch.setattr(
         assets.pipeline,
         "run_history",
@@ -267,18 +267,16 @@ def test_a_history_run_that_loaded_only_one_resource_still_reports_both_keys(
 
 
 def test_the_daily_budget_fits_the_free_tier() -> None:
-    """Open-Meteo allows 10,000 a day and 300,000 a month, from both environments' IP.
+    """Open-Meteo allows 10,000 a day and 300,000 a month, per IP address: the node's.
 
-    The steady load of both environments is about 5,675 a day (the source README's table,
-    staging's 5 cities included); one history budget beside it stays under both limits, a
-    month of it included. Only one environment backfills at a time (runbook, Watch the
-    backfill): two budgets at once would not fit, so the rule is needed, not decorative.
+    Prod's steady load is about 5,535 a day (the source README's table); one history budget
+    beside it stays under both limits, a month of it included. A local run comes from the
+    developer's address, which has a quota of its own (ADR-0060).
     """
-    steady_a_day = 5_675
+    steady_a_day = 5_535
     day = steady_a_day + assets.HISTORY_MAX_WEIGHTED_CALLS
     assert day < 10_000
     assert 30 * day < 300_000
-    assert steady_a_day + 2 * assets.HISTORY_MAX_WEIGHTED_CALLS > 10_000
 
 
 @pytest.mark.parametrize("value", [None, "production"])
@@ -302,7 +300,7 @@ def test_both_runs_log_the_memory_peak_after_the_load(
     monkeypatch: pytest.MonkeyPatch, calls: list[tuple[str, dict[str, Any]]]
 ) -> None:
     """The Pod is gone an hour after the run: the log is where the peak is read later."""
-    monkeypatch.setenv(ENVIRONMENT_VAR, "staging")
+    monkeypatch.setenv(ENVIRONMENT_VAR, "dev")
     monkeypatch.setattr(assets, "_now", lambda: datetime(2026, 11, 28, 8, 20, tzinfo=UTC))
     monkeypatch.setattr(assets, "_air_quality_loaded", lambda: True)
     logged: list[str] = []
@@ -319,7 +317,7 @@ def test_both_runs_log_the_memory_peak_after_the_load(
 def test_a_history_run_that_made_no_request_still_logs_the_memory_peak(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv(ENVIRONMENT_VAR, "staging")
+    monkeypatch.setenv(ENVIRONMENT_VAR, "dev")
     monkeypatch.setattr(
         assets.pipeline,
         "run_history",

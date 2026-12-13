@@ -13,6 +13,8 @@
 - **Amended by:** [ADR-0052](0052-streaming-leaves-the-platform.md) (2026-11-19): what it made for streaming goes
   (decision 4's Grafana, decision 7, decision 9, and the staging modes of
   decisions 1 and 2); decisions 5, 6 and 8 and the lean staging stand.
+- **Amended by:** [ADR-0060](0060-one-environment-merge-to-prod.md) (2026-12-13): the lean staging that stood is removed;
+  decisions 5, 6 and 8 stand, and decision 6's run slot is prod's only.
 - **Date:** 2026-11-16
 - **Decided by:** the operator, on 2026-11-16, in two rounds.
   - First: staging on demand, with its Postgres hibernated while off; one

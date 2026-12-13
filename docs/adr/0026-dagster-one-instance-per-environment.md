@@ -10,6 +10,8 @@
 - **Amended by:** [ADR-0046](0046-memory-for-streaming-staging-on-demand-and-one-run-slot.md): staging runs no Dagster UI, and no Dagster
   at all outside its batch mode; the run queue holds one run per
   environment, of any job, not only the pipeline's tag.
+- **Amended by:** [ADR-0060](0060-one-environment-merge-to-prod.md) (2026-12-13): staging is retired, so the one instance
+  is prod's; its digest is pinned from `main`, not promoted through staging.
 - **Supersedes:** in [ADR-0007](0007-three-environments.md), "staging runs no
   Dagster". The reason given there was memory on the 4 GB node, and it no
   longer holds ([ADR-0024](0024-ci-ceiling-on-the-8-gb-node.md)).

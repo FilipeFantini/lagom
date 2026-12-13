@@ -293,14 +293,20 @@ kubectl -n argocd get application root -o jsonpath='{.status.sync.revision}'
 The revision must match the merge or a later commit. Check the affected
 Application is `Synced` and `Healthy` and run its procedure below.
 
-**Promote an image.** Read the published orchestration image digest in the
-`images` workflow summary for the intended `main` commit. In a pull request
-from `main`, set `dagster-user-deployments.deployments[].image.tag` in
-`infra/dagster-staging/values.yaml` to `<commit-sha>@sha256:<digest>`. After merge, confirm the code server and the next
+**Pin an image.** There is one environment: a change goes from merge to prod
+([ADR-0060](adr/0060-one-environment-merge-to-prod.md)). Read the published
+orchestration image digest in the `images` workflow summary for the intended
+`main` commit. In a pull request from `main`, set
+`dagster-user-deployments.deployments[].image.tag` in
+`infra/dagster-prod/values.yaml` to `<commit-sha>@sha256:<digest>`. After
+merge, reload the code location, then confirm the code server and the next
 `usgs` and `dashboards` runs use it and succeed ([Dagster](#dagster)).
-Then promote the exact same digest to `infra/dagster-prod/values.yaml` in a
-separate pull request from updated `main`. Confirm the same checks in prod.
-A rollback is a new reviewed pull request for a previously tested digest.
+**Roll back** with a pull request that reverts the pin to the previous
+digest. A run that wrote wrong data is repaired by running the job again on
+the restored image: the loads merge or replace, so nothing duplicates. If the
+lake itself must go back, DuckLake keeps 7 days of snapshots
+([lake maintenance](#the-open-meteo-jobs), *Retention*), and prod's Postgres,
+which holds the catalog, is [backed up](#backup-and-restore).
 
 **Remove an Application or a non-pruned object.** Before merging, identify
 objects that [Argo CD leaves behind](platform.md#gitops--argo-cd) and plan
@@ -310,6 +316,82 @@ it before the operator deletes any remaining approved object. Verify
 `NotFound` for the intended object and health for its former dependencies.
 Never delete a namespace as a shortcut unless its entire contents and data
 are approved for removal.
+
+### Retire staging (once)
+
+The staging environment was retired by
+[ADR-0060](adr/0060-one-environment-merge-to-prod.md). Its manifests left Git in
+the same pull request; what Git does not hold is removed by the operator, in
+this order. Each step names its check.
+
+**a. Before merge: drop the retired required check.** The CI job
+`promotion (prod pins only staging's digests)` is removed by the pull request,
+so a required check of that name would wait forever. In the repository
+settings, *Rules → Rulesets →* `main` *→ Require status checks to pass*, remove
+`promotion (prod pins only staging's digests)` and save. Check:
+
+```bash
+gh api repos/FilipeFantini/lagom/rules/branches/main \
+  | grep -c "promotion (prod pins only staging's digests)"   # 0
+```
+
+**b. After merge: delete the namespace.** The root Application prunes the
+Applications `dagster-staging` and `postgres-staging`. They carry no
+finalizer, so what they created keeps running until the namespace goes.
+Wait for both to be gone, then delete the namespace:
+
+```bash
+kubectl --context <node-name> -n argocd get applications | grep -c staging   # 0
+kubectl --context <node-name> -n staging delete database.postgresql.cnpg.io --all
+kubectl --context <node-name> delete namespace staging
+kubectl --context <node-name> get namespace staging                        # NotFound
+```
+
+The two CloudNativePG `Database` objects (`dagster`, `lagom-dev`) carry the
+finalizer `cnpg.io/deleteDatabase` with `databaseReclaimPolicy: retain`; the
+operator only removes the finalizer, and deleting them before the `Cluster`
+keeps the namespace from waiting on it. If the namespace stays
+`Terminating`, `kubectl -n staging get database.postgresql.cnpg.io` names
+what still holds a finalizer.
+
+The only cluster-scoped object staging owns is the local-path
+PersistentVolume of its Postgres (5 Gi, reclaim policy `Delete`), bound to
+`staging/postgres-1`. It goes with its claim; check that only prod's volume
+is left. A read-only inspection on 2026-12-13 found no ClusterRole,
+ClusterRoleBinding, webhook or cluster-scoped CloudNativePG object tied to
+staging.
+
+```bash
+kubectl --context <node-name> get pv   # one volume, claimed by prod/postgres-1
+```
+
+**c. Delete staging's R2 buckets.** `lagom-staging-lake`,
+`lagom-staging-dashboards` and, if it is still there, `lagom-staging-backups`
+(its writer went with [ADR-0046](adr/0046-memory-for-streaming-staging-on-demand-and-one-run-slot.md)).
+R2 deletes only an empty bucket. In Cloudflare, *R2 → the bucket → Settings →
+Object lifecycle rules*, add a rule that deletes objects 1 day after upload,
+on the whole bucket. Once the bucket lists no object (the rule runs within a
+day), delete the bucket. Before deleting `lagom-staging-dashboards`, remove
+its custom domain `lagom-staging.ofantini.com` under *Settings → Custom
+Domains*, which also removes its DNS record, and drop that host from the
+redirect rule `lagom: entry to the documentation`
+([publishing path](#the-dashboards-publishing-path)). Check that *R2* lists
+no `lagom-staging-*` bucket and that
+`curl -sS -o /dev/null -w '%{http_code}\n' https://lagom-staging.ofantini.com/`
+prints `000` with `Could not resolve host`.
+
+**d. Revoke staging's tokens.** In Cloudflare, *R2 → Manage API tokens*,
+revoke the tokens scoped to the staging buckets: the lake writer
+(`r2-lake`), the lake reader (`r2-lake-reader`) and the dashboards writer
+(`r2-dashboards`), and the backup writer if it still exists. In GitHub,
+revoke the classic `read:packages` token sealed as staging's `ghcr-pull`
+([pull credentials](#pull-credentials), one token per namespace). Check
+that only prod's tokens remain in each list.
+
+**e. Delete the staging alarm.** In Healthchecks.io, delete the staging
+project, or, where staging's check sits in the same project as prod's, the
+check `lagom-usgs-staging` ([pipeline heartbeat](#pipeline-heartbeat)).
+Check that prod's `lagom-usgs-prod` is still *up*.
 
 ## Sealed Secrets
 
@@ -395,56 +477,16 @@ Run `SELECT current_user;` and confirm `postgres` before issuing SQL.
 List credentials by name only with `kubectl -n prod get secrets -o name`.
 Expect the generated `secret/postgres-app`. The operator handles values.
 
-### Staging
-
-Staging runs the same way in namespace `staging`, from
-`infra/postgres-staging/`: a `Cluster` `postgres` with the same
-settings as prod's, the managed role `lagom_dev` and the `Database` `lagom-dev`
-([ADR-0014](adr/0014-develop-against-staging.md)). Prod's NetworkPolicy
-(`infra/postgres-prod/networkpolicy.yaml`) drops traffic from staging.
-
-**Check it is healthy:**
+Prod's NetworkPolicy (`infra/postgres-prod/networkpolicy.yaml`) admits only
+`prod` and the CloudNativePG operator. The operator checks it with this probe
+from another namespace. Expect `BLOCKED`; the same command with `-n prod`
+must print `REACHED` as a control.
 
 ```bash
-kubectl -n argocd get application postgres-staging  # Synced / Healthy
-kubectl -n staging get cluster postgres             # "Cluster in healthy state"
-kubectl -n staging get database lagom-dev           # APPLIED true
-kubectl -n staging describe resourcequota staging   # Used against Hard
-```
-
-The operator checks staging isolation with this probe. Expect `BLOCKED`;
-the same command in prod must print `REACHED` as a control.
-
-```bash
-kubectl --context <node-name> -n staging run nettest --rm -i --quiet --restart=Never \
+kubectl --context <node-name> -n default run nettest --rm -i --quiet --restart=Never \
   --image=nginxinc/nginx-unprivileged:1.30.5-alpine@sha256:56b8272e43a0525f67aed68d1e0794a712d10e3e45a563e118e9a77c817e6f86 -- \
   sh -c 'nc -z -w 4 postgres-rw.prod.svc.cluster.local 5432 && echo REACHED || echo BLOCKED'
 ```
-
-**Connect as the developer.** The password is in the Secret
-`lagom-dev-credentials`, unsealed by the Sealed Secrets controller. Put it in an
-environment variable of the current shell, so it is never typed or printed, and
-forward the port:
-
-```bash
-export PGPASSWORD=$(kubectl -n staging get secret lagom-dev-credentials \
-  -o jsonpath='{.data.password}' | base64 -d)
-kubectl -n staging port-forward svc/postgres-rw 15432:5432 &
-```
-
-dlt and dbt read these as their own connection settings. For an ad-hoc query
-without installing `psql`, a throwaway `uv` environment is enough:
-
-```bash
-uv run --no-project --with 'psycopg[binary]' python -c \
-  "import psycopg; print(psycopg.connect(host='127.0.0.1', port=15432, user='lagom_dev', dbname='lagom_dev', sslmode='disable').execute('select current_user, current_database()').fetchone())"
-```
-
-Expected: `('lagom_dev', 'lagom_dev')`. Repeat with `dbname='lagom'` to
-verify that the developer is refused access. Use `sslmode=disable` on the
-loopback side of port-forward because Postgres TLS can tear down the forward
-when a session closes. The tailnet and Kubernetes API still encrypt the path.
-Close the forward and unset `PGPASSWORD` when finished.
 
 ### Pull credentials
 
@@ -468,7 +510,7 @@ it enters history or is exposed elsewhere, then seal a replacement.
 
 ### Pipeline heartbeat
 
-Each environment's Dagster reports to its own check at Healthchecks.io
+Prod's Dagster reports to its check at Healthchecks.io
 ([ADR-0018](adr/0018-pipeline-heartbeat.md),
 [ADR-0033](adr/0033-dagster-alerts-through-healthchecks.md)). The sensor
 `usgs_success_heartbeat` pings it after each successful `usgs` run, so a
@@ -476,12 +518,12 @@ missing ping is the alarm for "nothing runs"; `run_failure_alarm` calls its
 `/fail` with the job, the run ID and the error as soon as any run fails, so
 the check goes down at once. Configure these checks in its console:
 
-- One check per environment, `lagom-usgs-staging` and `lagom-usgs-prod`.
+- One check, `lagom-usgs-prod`.
 - Schedule: *Cron*, `0 6,18 * * *`, time zone UTC, the `usgs` schedule.
 - Grace: 20 minutes. Review duration in Dagster if normal runs approach it.
 - Integration: e-mail to the operator.
 
-Open-Meteo shares the environment's check. If ingestion or verdicts stop,
+Open-Meteo shares the check. If ingestion or verdicts stop,
 the hourly `source_freshness` run detects it after the corresponding data
 passes its [error threshold](../data/warehouse/README.md#tests). Its failure
 report gives the source, age and newest timestamp when dbt could measure
@@ -489,11 +531,11 @@ them. A backfill can legitimately report stale history until it catches up.
 The next successful `usgs` run clears the shared check. If the freshness
 schedule itself stops, its absence is visible in Dagster.
 
-After the image reaches staging, inspect a `source_freshness` run and its
+After an image is pinned, inspect a `source_freshness` run and its
 `resident memory peak` and `memory peak of the run's container` logs. For a
-stale staging source, match the failed run ID in the `run_failure_alarm`
-sensor tick to the check's `/fail` event. Use a staging source that is already
-stale or arrange an isolated drill before intentionally delaying a job.
+stale source, match the failed run ID in the `run_failure_alarm`
+sensor tick to the check's `/fail` event. Use a source that is already
+stale or arrange an approved drill before intentionally delaying a job.
 
 The check's schedule must match the `usgs` schedule in
 `data/orchestration/lagom_orchestration/definitions.py`. Change it by hand in
@@ -501,15 +543,15 @@ the console **before** a schedule change reaches the environment: until both
 agree, a check on the old cron alarms falsely, or one on a looser cron misses
 an outage.
 
-**Seal the ping URL**, one per namespace. The URL is a secret — whoever has it
+**Seal the ping URL.** The URL is a secret — whoever has it
 can report a success — so it is pasted when the command waits, never typed on
 the command line. It reaches the code server as `HEARTBEAT_URL`
-(`infra/dagster-<env>/values.yaml`):
+(`infra/dagster-prod/values.yaml`):
 
 ```bash
-read -rs HC_URL && kubectl --context <node-name> create secret generic pipeline-heartbeat -n <namespace> \
+read -rs HC_URL && kubectl --context <node-name> create secret generic pipeline-heartbeat -n prod \
   --from-literal=url="$HC_URL" --dry-run=client -o yaml \
-  | kubeseal --context <node-name> --format yaml > infra/postgres-<namespace>/pipeline-heartbeat-sealed.yaml; unset HC_URL
+  | kubeseal --context <node-name> --format yaml > infra/postgres-prod/pipeline-heartbeat-sealed.yaml; unset HC_URL
 ```
 
 **Verify** after the change reaches the namespace:
@@ -518,10 +560,10 @@ read -rs HC_URL && kubectl --context <node-name> create secret generic pipeline-
    In prod, *Automation → Sensors* shows both sensors running.
 2. After the next `usgs` run, the daemon logs
    `Sensor "usgs_success_heartbeat" acted on run status SUCCESS of run <id>`
-   (`kubectl -n <namespace> logs deploy/dagster-daemon`), and the check turns
+   (`kubectl -n prod logs deploy/dagster-daemon`), and the check turns
    *up*, with the run's ID in the ping's body.
-3. To prove `/fail`, use an approved failure drill in an environment with
-   a UI. Launch one failing run: on the `usgs` job page,
+3. To prove `/fail`, use an approved failure drill. Launch one failing run:
+   on the `usgs` job page,
    *Materialize all* ▾ → *Open launchpad* → *Edit tags*, and give the tag
    `dagster-k8s/config` this value, which keeps the run's resources and points
    the catalog at a host that does not exist, so dlt fails before writing
@@ -543,21 +585,20 @@ failed tick in the UI (ADR-0033, decision 6).
 
 ### The catalog's read-only role
 
-The operator seals the catalog reader's password in each namespace
+The operator seals the catalog reader's password
 ([reader permissions](data.md#reader-permissions)). The plot renderer reads
 it from the Secret. Run with shell pipeline failure propagation enabled
 (`set -o pipefail`):
 
 ```bash
-for ns in staging prod; do
-  f="infra/postgres-$ns/lake-reader-credentials-sealed.yaml"
-  openssl rand -hex 24 | { read -r PW && kubectl --context <node-name> create secret generic lake-reader-credentials -n "$ns" \
-    --type=kubernetes.io/basic-auth --from-literal=username=lake_reader --from-literal=password="$PW" \
-    --dry-run=client -o yaml | kubeseal --context <node-name> --format yaml > "$f.tmp" && mv "$f.tmp" "$f" || rm -f "$f.tmp"; unset PW; }
-done
+ns=prod
+f="infra/postgres-$ns/lake-reader-credentials-sealed.yaml"
+openssl rand -hex 24 | { read -r PW && kubectl --context <node-name> create secret generic lake-reader-credentials -n "$ns" \
+  --type=kubernetes.io/basic-auth --from-literal=username=lake_reader --from-literal=password="$PW" \
+  --dry-run=client -o yaml | kubeseal --context <node-name> --format yaml > "$f.tmp" && mv "$f.tmp" "$f" || rm -f "$f.tmp"; unset PW; }
 ```
 
-Verify both outputs are nonempty SealedSecrets before committing them.
+Verify the output is a nonempty SealedSecret before committing it.
 After merge, read the role's reconciliation status without reading
 its password. Let the [maintenance job](data.md#orchestration--dagster-jobs)
 refresh the grants. The operator can then verify them on the local socket:
@@ -580,10 +621,9 @@ merge, and verify the next render. Restart readers that hold the old value.
 
 Configure the dashboards bucket as public through its custom domain,
 with `r2.dev` disabled and a minimum TLS version of 1.2. The public
-hostnames are `lagom-staging.ofantini.com` and `lagom.ofantini.com`. In
-each environment, create a token with read access only to
-`lagom-<env>-lake`, and a token with read/write access only to
-`lagom-<env>-dashboards`. Confirm each token's scope in Cloudflare.
+hostname is `lagom.ofantini.com`. Create a token with read access only to
+`lagom-prod-lake`, and a token with read/write access only to
+`lagom-prod-dashboards`. Confirm each token's scope in Cloudflare.
 
 Seal the tokens from the repository root with the correct cluster context
 and `set -o pipefail`. Use the prompts for the access key ID, secret and
@@ -607,23 +647,20 @@ seal_r2() {  # seal_r2 <namespace> <secret name> <file name>
   fi
   unset key secret endpoint
 }
-for ns in staging prod; do
-  seal_r2 "$ns" r2-lake-reader r2-lake-reader-sealed.yaml
-  seal_r2 "$ns" r2-dashboards r2-dashboards-sealed.yaml
-done
+seal_r2 prod r2-lake-reader r2-lake-reader-sealed.yaml
+seal_r2 prod r2-dashboards r2-dashboards-sealed.yaml
 ```
 
-Check all four outputs are nonempty SealedSecrets before committing them.
-After merge, verify each SealedSecret is `SYNCED True`. Promote the image
-through [staging then prod](#deploy). Check:
+Check both outputs are nonempty SealedSecrets before committing them.
+After merge, verify each SealedSecret is `SYNCED True`, and
+[pin the image](#deploy). Check:
 
 1. The `dashboards` run succeeds and logs `earthquakes.html`,
    `earthquakes_short.html` and `endurance_atlas.html` as published.
-   In staging, wait for the next `usgs` run. In prod, also check the job's
-   configuration in the Launchpad. It names the reader and dashboards
-   credentials and has no `PG_URI`.
-2. `curl -fsSI https://lagom-staging.ofantini.com/earthquakes.html` returns
-   200 with HTML and `cache-control: public, max-age=300`. Repeat for prod.
+   Also check the job's configuration in the Launchpad. It names the reader
+   and dashboards credentials and has no `PG_URI`.
+2. `curl -fsSI https://lagom.ofantini.com/earthquakes.html` returns
+   200 with HTML and `cache-control: public, max-age=300`.
    Open the page and confirm its UTC build timestamp is near the run time.
 3. Read the run's logged memory peak, which includes subprocesses and short
    spikes that `kubectl top` can miss. Compare it with the
@@ -646,9 +683,9 @@ the same run, check:
    one after the reports and one after the documentation. The second is the run's
    peak so far; the documentation's own cost is read from the two, and compared
    with the job limit as in step 3.
-6. `curl -fsSI https://lagom-staging.ofantini.com/docs/index.html` returns 200
-   with HTML and `cache-control: public, max-age=300`. Repeat for prod.
-7. `curl -fsS https://lagom-staging.ofantini.com/docs/index.html | grep -c
+6. `curl -fsSI https://lagom.ofantini.com/docs/index.html` returns 200
+   with HTML and `cache-control: public, max-age=300`.
+7. `curl -fsS https://lagom.ofantini.com/docs/index.html | grep -c
    '"send_anonymous_usage_stats": false'` prints `1`: the page does not load a
    tracker. The reports still answer 200 at the root (step 2).
 8. The same page holds `<link rel="icon" type="image/svg+xml" href="data:` and
@@ -656,14 +693,14 @@ the same run, check:
    to `ofantini.com`. Open it and confirm the tab shows the site's icon.
 
 R2's custom domain serves no index document: `/` and `/docs/` answer 404. One
-redirect rule in the `ofantini.com` zone sends both hosts' `/`, `/docs` and
+redirect rule in the `ofantini.com` zone sends the host's `/`, `/docs` and
 `/docs/` to the documentation page. In the Cloudflare dashboard, under
 **Rules → Redirect Rules**, create a single redirect:
 
 | Field | Value |
 |---|---|
 | Rule name | `lagom: entry to the documentation` |
-| Custom filter expression | `(http.host in {"lagom.ofantini.com" "lagom-staging.ofantini.com"} and http.request.uri.path in {"/" "/docs" "/docs/"})` |
+| Custom filter expression | `(http.host in {"lagom.ofantini.com"} and http.request.uri.path in {"/" "/docs" "/docs/"})` |
 | Type | Dynamic |
 | Expression | `concat("https://", http.host, "/docs/index.html")` |
 | Status code | 302 |
@@ -674,10 +711,10 @@ and `/` is meant for the console's index when it exists
 ([ADR-0056](adr/0056-the-data-console.md)), so that stage changes the
 expression and no visitor stays on the old target. The rule matches only those
 three paths, so every report and `docs/index.html` itself are served as before.
-Check each host:
+Check the host:
 
 ```bash
-for h in lagom-staging.ofantini.com lagom.ofantini.com; do
+for h in lagom.ofantini.com; do
   for p in / /docs /docs/; do
     curl -sS -o /dev/null -w "$h$p %{http_code} %{redirect_url}\n" "https://$h$p"
   done
@@ -687,7 +724,7 @@ for h in lagom-staging.ofantini.com lagom.ofantini.com; do
 done
 ```
 
-Each of the six redirects prints `302 https://<host>/docs/index.html`, and each
+Each of the three redirects prints `302 https://<host>/docs/index.html`, and each
 report `200`.
 
 A run that fails after the reports leaves them current and the documentation
@@ -744,7 +781,6 @@ command extracts them:
 sed -e '1,/config.yaml: |/d' -e 's/^    //' infra/cloudflared/config.yaml > /tmp/cloudflared.yaml
 cloudflared tunnel --config /tmp/cloudflared.yaml ingress validate                                   # OK
 cloudflared tunnel --config /tmp/cloudflared.yaml ingress rule https://ops.ofantini.com/dagster/runs   # prod's rule
-cloudflared tunnel --config /tmp/cloudflared.yaml ingress rule https://ops.ofantini.com/dagster-staging  # the default 404 rule
 cloudflared tunnel --config /tmp/cloudflared.yaml ingress rule https://ops.ofantini.com/               # the 404 rule
 rm /tmp/cloudflared.yaml
 ```
@@ -759,7 +795,6 @@ the Secret and the Pod, and updates the prod webserver.
 kubectl --context <node-name> -n cloudflared get pods                       # cloudflared 1/1 Running
 kubectl --context <node-name> -n cloudflared logs deploy/cloudflared | grep -c 'Registered tunnel connection'   # 4
 kubectl --context <node-name> -n prod get pods -l component=dagster-webserver      # 1/1 Running: the probe follows the prefix
-kubectl --context <node-name> -n staging get pods -l component=dagster-webserver   # no staging webserver
 curl -sS -o /dev/null -w '%{http_code}\n' https://ops.ofantini.com/dagster/server_info
 # 302: unauthenticated login redirect
 ```
@@ -854,7 +889,7 @@ metadata:
   name: restore-test
 spec:
   instances: 1
-  imageName: <the imageName of the environment's Cluster>
+  imageName: <the imageName of prod's Cluster>
   storage: {size: 5Gi, storageClass: local-path}
   resources:
     requests: {cpu: 10m, memory: 128Mi}
@@ -890,25 +925,24 @@ sidecar log shows deletion without `BadDigest` or `DeleteObjects` errors.
 and filter the Pods in the intended namespace:
 
 ```bash
-kubectl -n argocd get application dagster-<env>
-kubectl -n <env> get pods | grep dagster
+kubectl -n argocd get application dagster-prod
+kubectl -n prod get pods | grep dagster
 ```
 
-Expect `Synced` and `Healthy`, a ready daemon and code server, plus a
-webserver in prod. To find a run before its Pod is collected:
+Expect `Synced` and `Healthy`, a ready daemon, code server and webserver.
+To find a run before its Pod is collected:
 
 ```bash
-kubectl -n <env> get jobs | grep dagster-run
-kubectl -n <env> logs job/dagster-run-<run-id> | grep -E ' - (RUN_SUCCESS|RUN_FAILURE|STEP_SUCCESS|STEP_FAILURE) - |loaded .* rows|PASS=|published '
-kubectl -n <env> logs deploy/dagster-daemon --since=1h | grep -E 'schedule|Launched'
+kubectl -n prod get jobs | grep dagster-run
+kubectl -n prod logs job/dagster-run-<run-id> | grep -E ' - (RUN_SUCCESS|RUN_FAILURE|STEP_SUCCESS|STEP_FAILURE) - |loaded .* rows|PASS=|published '
+kubectl -n prod logs deploy/dagster-daemon --since=1h | grep -E 'schedule|Launched'
 ```
 
 Compare the code server and run Pod's `spec.containers[].image` digest
 with the pull request. `usgs` must complete ingestion and dbt. The
-dashboard run must publish its board. Use these logs and the
-[pipeline heartbeat](#pipeline-heartbeat) for staging.
+dashboard run must publish its board.
 
-In prod, open [Dagster](https://ops.ofantini.com/dagster/), then *Runs*.
+Open [Dagster](https://ops.ofantini.com/dagster/), then *Runs*.
 For a manual run, use the named job's page and its Launchpad. The
 asset catalog can start an implicit job without the named job's resource
 or credential tags. After a code image change, reload the code location
@@ -935,27 +969,28 @@ is no Healthchecks.io check of their own**, because that sensor covers every job
 and the freshness checks cover silence
 ([pipeline heartbeat](#pipeline-heartbeat)).
 
-**The environment variable.** Each environment's `infra/dagster-<env>/values.yaml` sets
-`LAGOM_ENVIRONMENT` (`staging` or `prod`) on the code server, and every run inherits it. It
-decides the cities (staging 5, prod 203) and how long forecasts are kept (7 and 30 days). A
+**The environment variable.** `infra/dagster-prod/values.yaml` sets
+`LAGOM_ENVIRONMENT=prod` on the code server, and every run inherits it. It
+decides the cities (203 in prod, the 5 of the `dev` subset in a local run) and how long
+forecasts are kept (30 and 7 days). A
 missing or unknown value fails the Open-Meteo asset and the maintenance step with
 `environment variable LAGOM_ENVIRONMENT is not set` (or `is 'x'`), before they touch the lake;
 the code location still loads and `usgs` still runs. **Roll it out in this order:** the
 values first (a variable the image does not read is inert), then the image that reads it. An
-image pinned before its environment's values carry the variable makes the maintenance job
+image pinned before the values carry the variable makes the maintenance job
 fail every night.
 
-**First load in an environment.** The jobs read each other's tables only through dbt, so
+**First load in a new lake.** The jobs read each other's tables only through dbt, so
 the first runs have an order. `open_meteo_live` builds a forecast that joins air quality, so
 it fetches air quality at 10:20 and 22:20 **and on any run while the air-quality table has no
 rows**: the first live run in an environment creates the table itself, and no run waits for
 10:20 or 22:20. `open_meteo_history` builds the history models, which the live job's models
-do not read. So after the image reaches an environment either job may run first; check that
+do not read. So after the image reaches a new lake either job may run first; check that
 a history run ends `PASS=` with no error, then that a live run does. **Run the history job
-before the environment's next `usgs`**: until a history run has built its models, the
+before the next `usgs`**: until a history run has built its models, the
 `dashboards` run after `usgs` fails in its `docs` step with `catalog.json has no columns for:
 model.lagom.fct_conditions_hourly, …` (staging, 2026-11-29 18:01 UTC). The reports are already
-published by then; only the documentation page stays stale. In prod, launch
+published by then; only the documentation page stays stale. Launch
 `open_meteo_history` from its job page right after the image is pinned, away from 06:00 and
 18:00 UTC: it took 21 minutes in staging's first run.
 
@@ -980,32 +1015,29 @@ DuckDB's, which is why it is this long
 {"container_config": {"resources": {"requests": {"cpu": "50m", "memory": "768Mi"}, "limits": {"memory": "2Gi"}}, "env": [{"name": "PG_URI", "valueFrom": {"secretKeyRef": {"name": "postgres-app", "key": "uri"}}}, {"name": "LAGOM_R2_ACCESS_KEY_ID", "valueFrom": {"secretKeyRef": {"name": "r2-lake", "key": "ACCESS_KEY_ID"}}}, {"name": "LAGOM_R2_SECRET_ACCESS_KEY", "valueFrom": {"secretKeyRef": {"name": "r2-lake", "key": "ACCESS_SECRET_KEY"}}}, {"name": "LAGOM_R2_ENDPOINT", "valueFrom": {"secretKeyRef": {"name": "r2-lake", "key": "ENDPOINT"}}}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__CATALOG", "value": "$(PG_URI)"}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__STORAGE__CREDENTIALS__AWS_ACCESS_KEY_ID", "value": "$(LAGOM_R2_ACCESS_KEY_ID)"}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__STORAGE__CREDENTIALS__AWS_SECRET_ACCESS_KEY", "value": "$(LAGOM_R2_SECRET_ACCESS_KEY)"}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__STORAGE__CREDENTIALS__ENDPOINT_URL", "value": "$(LAGOM_R2_ENDPOINT)"}, {"name": "LAGOM_LAKE_CATALOG", "value": "ducklake:postgres:$(PG_URI)?sslmode=require"}, {"name": "LAGOM_DUCKDB_MEMORY_LIMIT", "value": "1000MB"}]}, "job_spec_config": {"activeDeadlineSeconds": 3600}}
 ```
 
-Staging has no UI: it has 5 cities, so
-the table is small, and a full refresh there is `dbt build --full-refresh` from a
-workstation attached to its lake. The table is rebuilt in one statement, so a run killed
-midway leaves the old table.
+In a local dev lake, with 5 cities, the table is small, and a full refresh is
+`dbt build --full-refresh --select fct_conditions_hourly` on the `dev` target
+([CONTRIBUTING](../CONTRIBUTING.md#local-development)). The table is rebuilt in one
+statement, so a run killed midway leaves the old table.
 
 **Watch the backfill.** The history job loads from 2025-12-01, within 3,000 weighted calls a
-day: for 203 cities about 26,900 calls, about nine days; for the 5 staging cities about 660,
-one run. **Only one environment backfills at a time.** Both history jobs have the same
-budget, at the same hour, and the quota is per IP address: two backfills together spend
-6,000 calls in minutes beside about 5,675 a day of both environments' steady load, past both the hourly (5,000)
-and the daily (10,000) limits, and prod's next live runs fail with a 429. So prod's image,
-which starts its history schedule, is pinned only after staging's backfill logs
-`remaining: 0`. Each run logs its progress:
+day: for 203 cities about 26,900 calls, about nine days. The quota is per IP address, and
+prod's steady load is about 5,535 a day, so one budget beside it stays under the daily limit
+(10,000); a second history run on the same day, launched by hand, would not. Each run logs
+its progress:
 
 ```bash
-kubectl -n <env> logs job/dagster-run-<run-id> | grep -E 'loaded .* rows|remaining:|no request made|memory peak|PASS='
+kubectl -n prod logs job/dagster-run-<run-id> | grep -E 'loaded .* rows|remaining:|no request made|memory peak|PASS='
 ```
 
 The run's Job is deleted an hour after it ends (`ttlSecondsAfterFinished`). The lines the
 assets log (`loaded`, `remaining:`, `memory peak`) stay in the run's events in the `dagster`
-database, which prod's UI shows: staging's first live run (2026-11-29) kept its `loaded` line
-there after its Job was gone. dbt's `PASS=` line was not among its events. Staging has no UI;
+database, which the UI shows: staging's first live run (2026-11-29) kept its `loaded` line
+there after its Job was gone. dbt's `PASS=` line was not among its events. Without the UI,
 read them as administrator ([Postgres](#postgres), *Run SQL as administrator*):
 
 ```bash
-kubectl -n staging exec <postgres-pod> -c postgres -- psql -d dagster -At -c \
+kubectl -n prod exec <postgres-pod> -c postgres -- psql -d dagster -At -c \
   "select timestamp, event::json->>'user_message' from event_logs
    where run_id = '<run-id>' and dagster_event_type is null order by id"
 ```
@@ -1027,11 +1059,11 @@ not stop the backfill, because the next one resumes from the state.
 
 **What a 429 means.** `OpenMeteoError: forecast (https://api.open-meteo.com/v1/forecast) for
 city 'delhi': HTTP 429 after 4 attempts: Daily API request limit exceeded` is the free tier's
-10,000 weighted calls a day spent (the quota is per IP address, so staging and prod share it).
+10,000 weighted calls a day spent (the quota is per IP address: the node's).
 The run fails after the batches it committed, and the next day's resumes. Do not run the job
 again that day: each retry spends calls and fails again. A minute or hour limit instead
 says so in the reason and clears in minutes; the retry (10, 20 and 40 seconds) usually
-outlasts it. Look at the sum of both environments' weighted calls, logged by each run
+outlasts it. Look at the sum of the day's weighted calls, logged by each run
 (`loaded 845 rows for forecast (5 requests, 8.5 weighted calls)`), before raising a budget.
 
 **Restart the history.** The progress is dlt's state, saved in the lake with each load, and
@@ -1128,7 +1160,7 @@ Atlas from them, fails (all boards with it) until they exist: after the deploy, 
 `open_meteo_live` once in the environment before the next `usgs` run.
 
 **Check after a deploy.** In the first live run: the weighted calls it logs against the
-formula in the source README (about 345 for 203 cities, 8.5 for 5); each job's duration and
+formula in the source README (about 345 for 203 cities); each job's duration and
 memory peak (the run logs its container's); the backfill's `remaining`; and R2's size, in
 Cloudflare, against the 10 GB of the account. Kubernetes stops a run at 25 minutes, and a
 history run at an hour (`HISTORY_DEADLINE_SECONDS` in `definitions.py`). A run stopped during
@@ -1155,10 +1187,10 @@ available before provisioning.
 4. Before [handing over](#hand-over-to-argo-cd), choose how each lake
    comes back. To recover the old lake, restore its Postgres catalog and
    retain the files at the paths the catalog records. To reload from USGS
-   into a fresh catalog, prepare an empty lake location per environment
+   into a fresh catalog, prepare an empty lake location
    and review both `LAGOM_LAKE_DATA_PATH` and
    `DESTINATION__DUCKLAKE__CREDENTIALS__STORAGE__BUCKET_URL` in
-   `infra/dagster-<env>/values.yaml` together. Ensure the sealed
+   `infra/dagster-prod/values.yaml` together. Ensure the sealed
    `r2-lake` writer and `r2-lake-reader` reader credentials cover that
    location. Preserve the old prod backup archive as a restore source.
    Give the replacement its own [archive destination](../infra/postgres-prod/objectstore.yaml)
@@ -1167,8 +1199,8 @@ available before provisioning.
    `main` reaches both clusters while both reconcile it. During a move,
    stop the old cluster before changing shared settings, or isolate both
    the writers and their heartbeat checks. Use explicit contexts throughout.
-5. Verify all Applications are healthy, both Postgres Clusters are
-   ready, and staging then prod succeed. Verify dbt reports zero errors,
+5. Verify all Applications are healthy, the Postgres Cluster is
+   ready, and prod's runs succeed. Verify dbt reports zero errors,
    reconciliation passes, the [dashboard is published](#the-dashboards-publishing-path)
    and the [heartbeat](#pipeline-heartbeat) comes from the new runs.
 6. Verify that [prod Dagster](#operator-uis-behind-cloudflare-access)
@@ -1178,8 +1210,8 @@ available before provisioning.
 
 **When:** first power it off in the Hetzner Console to stop its jobs and pings.
 Power off is reversible. After the new cluster is operational, wait
-**24 hours**, in which both Healthchecks.io checks must stay *up* (48 pings
-each, all from the new node). Delete only after that.
+**24 hours**, in which the Healthchecks.io check must stay *up*, with every
+ping from the new node. Delete only after that.
 
 **What to remove**, in this order:
 

@@ -132,36 +132,6 @@ jobs:
           version: v4.3.0
       - run: uv run --project tools --locked python tools/manifest_policy.py
 
-  promotion:
-    name: promotion (prod pins only staging's digests)
-    runs-on: ubuntu-latest
-    steps:
-      # The whole history: the check asks whether staging pinned a digest in
-      # any commit before the base, not only at the base.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
-      # The base is what the change is compared against: the pull request's
-      # base commit, or main's previous tip on a push. Passed through the
-      # environment, not interpolated into the script.
-      #
-      # A push that creates the branch has no previous tip: GitHub sends 40
-      # zeros. That happens once, when the public repository is first pushed
-      # (ADR-0017). The pushed commit is then the base, so the check still
-      # fails a prod digest that staging does not pin in it; what it cannot
-      # see is the order before the snapshot.
-      - run: |
-          set -euo pipefail
-          if [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-            echo "::notice::No previous tip on this push; the pushed commit is the base"
-            BASE="$GITHUB_SHA"
-          fi
-          uv run --project tools --locked python tools/promotion_check.py --base "$BASE"
-        env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-
   warehouse:
     # The name is a required check on `main` (CONTRIBUTING, branch protection),
     # so it stays as it is although the job now also builds and tests.
@@ -173,23 +143,19 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
       - run: uv run --project data/warehouse --locked sqlfluff lint data/warehouse
-      # `dbt parse` reads the project and the profile but never opens a
-      # connection, so the connection variables only need to exist. The values
-      # are placeholders, not credentials: nothing here can reach a database,
-      # and the real ones never leave the operator's machine and the cluster.
-      # This does not check the SQL against a database, nor run any test.
+      # `dbt parse` on the default target, `dev` (ADR-0060), reads the project
+      # and the profile but never opens a connection, so the lake's variables
+      # only need to exist. The values are placeholders: nothing is attached.
+      # This does not check the SQL against data, nor run any test.
       - run: >
           uv run --project data/warehouse --locked dbt parse
           --project-dir data/warehouse --profiles-dir data/warehouse
         env:
-          LAGOM_PG_HOST: localhost
-          LAGOM_PG_PORT: "5432"
-          LAGOM_PG_USER: ci-placeholder
-          LAGOM_PG_PASSWORD: ci-placeholder
-          LAGOM_PG_DBNAME: ci-placeholder
-          LAGOM_PG_SSLMODE: disable
+          LAGOM_LAKE_CATALOG: ducklake:ci-placeholder.ducklake
+          LAGOM_LAKE_DATA_PATH: ci-placeholder/
+          LAGOM_LAKE_METADATA_SCHEMA: main
       # The tests, against data. `dbt build` on the `lake` target (DuckDB on a
-      # DuckLake), the target Dagster runs in staging and prod, over a small
+      # DuckLake), the target Dagster runs in prod, over a small
       # hand-made bronze table: it runs the models, the unit tests, the data
       # tests and the reconciliations. dbt-duckdb lives in the orchestration
       # project's lockfile, so that is the environment used here, the same

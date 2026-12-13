@@ -205,7 +205,7 @@ def _run_pod_env(job, code_location_env):  # type: ignore[no-untyped-def]
             postgres_password_secret="dagster-db",
             service_account_name="dagster",
             job_image="example.invalid/lagom-orchestration:test",
-            job_namespace="staging",
+            job_namespace="prod",
             k8s_client_batch_api=MagicMock(),
             k8s_client_core_api=MagicMock(),
         )
@@ -213,7 +213,7 @@ def _run_pod_env(job, code_location_env):  # type: ignore[no-untyped-def]
         executable_path="python",
         code_pointer=ModuleCodePointer("lagom_orchestration.definitions", "defs"),
         container_image="example.invalid/lagom-orchestration:test",
-        container_context={"k8s": {"env": code_location_env, "namespace": "staging"}},
+        container_context={"k8s": {"env": code_location_env, "namespace": "prod"}},
     )
     run = DagsterRun(
         job_name=job.name,
@@ -324,9 +324,9 @@ def _code_server_env(environment: str):  # type: ignore[no-untyped-def]
     return deployment["env"]
 
 
-@pytest.mark.parametrize("environment", ["staging", "prod"])
+@pytest.mark.parametrize("environment", ["prod"])
 def test_the_code_server_holds_no_credential_but_the_ping_url(defs, environment) -> None:  # type: ignore[no-untyped-def]
-    """The real values of each environment, merged with the real tags (ADR-0044)."""
+    """Prod's real values, merged with the real tags (ADR-0044)."""
     code_server = _code_server_env(environment)
     secrets = {
         e["name"]: e["valueFrom"]["secretKeyRef"]["name"] for e in code_server if "valueFrom" in e
@@ -367,7 +367,7 @@ def test_the_code_server_holds_no_credential_but_the_ping_url(defs, environment)
 def test_budget_declares_the_runs_request(defs) -> None:  # type: ignore[no-untyped-def]
     """The budget check counts a run by its Application's annotation.
 
-    Each environment's Application pins an image, and the request is in the
+    Prod's Application pins an image, and the request is in the
     image, so the annotation must match the request of the code it runs:
     this compares it with the code in this checkout.
     """
@@ -398,11 +398,11 @@ READER_SECRETS = {
 }
 
 
-@pytest.mark.parametrize("environment", ["staging", "prod"])
+@pytest.mark.parametrize("environment", ["prod"])
 def test_the_dashboards_pod_holds_the_readers_credentials_and_no_writers(  # type: ignore[no-untyped-def]
     defs, environment
 ) -> None:
-    """The real values of each environment, merged with the dashboards job's real tag."""
+    """Prod's real values, merged with the dashboards job's real tag."""
     job = next(j for j in defs.resolve_all_job_defs() if j.name == "dashboards")
     pod = _run_pod_env(job, _code_server_env(environment))
     names = [e.name for e in pod]
@@ -467,7 +467,7 @@ def test_the_dashboards_job_is_queued_with_the_pipeline_and_in_its_own_group(def
     assert graph.get(docs).parent_keys == {key}
 
 
-@pytest.mark.parametrize("environment", ["staging", "prod"])
+@pytest.mark.parametrize("environment", ["prod"])
 def test_source_freshness_has_only_lake_reader_credentials(defs, environment) -> None:  # type: ignore[no-untyped-def]
     job = _job(defs, "source_freshness")
     pod = _run_pod_env(job, _code_server_env(environment))
@@ -707,9 +707,9 @@ def test_silver_reads_the_open_meteo_assets(defs) -> None:  # type: ignore[no-un
         )
 
 
-@pytest.mark.parametrize("environment", ["staging", "prod"])
+@pytest.mark.parametrize("environment", ["prod"])
 def test_the_code_server_says_which_environment_it_is_in(environment) -> None:  # type: ignore[no-untyped-def]
-    """The environment's own values name it, and the name is one the code knows."""
+    """Prod's own values name it, and the name is one the code knows."""
     from lagom_orchestration.environment import ENVIRONMENT_VAR, POLICIES
 
     env = {e["name"]: e.get("value") for e in _code_server_env(environment)}
@@ -717,9 +717,9 @@ def test_the_code_server_says_which_environment_it_is_in(environment) -> None:  
     assert environment in POLICIES
 
 
-@pytest.mark.parametrize("environment", ["staging", "prod"])
+@pytest.mark.parametrize("environment", ["prod"])
 def test_the_run_queue_limits_each_pipeline_tag_to_one_run(defs, environment) -> None:  # type: ignore[no-untyped-def]
-    """Two runs that write one pipeline's dlt state must not overlap, in either environment."""
+    """Two runs that write one pipeline's dlt state must not overlap."""
     import yaml
 
     values = yaml.safe_load((INFRA / f"dagster-{environment}" / "values.yaml").read_text())
@@ -892,7 +892,7 @@ def _run_job_spec(job):  # type: ignore[no-untyped-def]
     """The Kubernetes Job spec a run of `job` gets, with the instance's run config of the values.
 
     The same launcher path as `_run_pod_env`, with the instance's `run_k8s_config` as
-    infra/dagster-<env>/values.yaml writes it, so the job's tag is merged over it as in
+    infra/dagster-prod/values.yaml writes it, so the job's tag is merged over it as in
     the cluster.
     """
     from unittest.mock import MagicMock
@@ -910,7 +910,7 @@ def _run_job_spec(job):  # type: ignore[no-untyped-def]
             postgres_password_secret="dagster-db",
             service_account_name="dagster",
             job_image="example.invalid/lagom-orchestration:test",
-            job_namespace="staging",
+            job_namespace="prod",
             k8s_client_batch_api=MagicMock(),
             k8s_client_core_api=MagicMock(),
             run_k8s_config={
@@ -925,7 +925,7 @@ def _run_job_spec(job):  # type: ignore[no-untyped-def]
         executable_path="python",
         code_pointer=ModuleCodePointer("lagom_orchestration.definitions", "defs"),
         container_image="example.invalid/lagom-orchestration:test",
-        container_context={"k8s": {"namespace": "staging"}},
+        container_context={"k8s": {"namespace": "prod"}},
     )
     run = DagsterRun(
         job_name=job.name, tags=job.tags, job_code_origin=JobPythonOrigin(job.name, repository)

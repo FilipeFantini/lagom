@@ -3,8 +3,8 @@ version: 2
 # One exposure per published report (a board in data/dashboards/charts). dbt's
 # documentation then shows each report beside the model it reads, and CI checks
 # that every board has one that depends on exactly the models the board refs
-# (README, Metadata contract). The url is root-relative: staging and prod both
-# serve the reports at the root of their own host.
+# (README, Metadata contract). The url is root-relative: the reports are served
+# at the root of their host.
 exposures:
   - name: earthquakes
     label: Earthquakes of the last 30 days

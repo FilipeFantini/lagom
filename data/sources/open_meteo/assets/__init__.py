@@ -50,13 +50,13 @@ PIPELINE_PATH = Path(__file__).resolve().parents[1] / "ingestion" / "pipeline.py
 # Air quality comes from CAMS, which updates every 12 hours, so the live run asks for it
 # twice a day, at these hours (UTC), 12 hours apart. CAMS publishes its run a few hours
 # after its start time, and these hours are late enough in the half-day for the new run to
-# have reached Open-Meteo: an assumption, checked in staging by the values changing
-# between two fetches (runbook). The run asks for the forecast at every other hour of its
+# have reached Open-Meteo: an assumption, checked by the values changing between two
+# fetches (runbook). The run asks for the forecast at every other hour of its
 # schedule, which is `20 */2 * * *`, so both are even hours.
 AIR_QUALITY_HOURS_UTC = (10, 22)
 
 # Weighted calls one history run may spend (Open-Meteo allows 10,000 a day and 300,000 a
-# month, shared by both environments and by the live runs, about 5,675 a day). 3,000 a day
+# month per IP address, shared with prod's live runs, about 5,535 a day). 3,000 a day
 # keeps the day under the limit and finishes the backfill from 2025-12-01, about 26,900 calls
 # (README, "The call budget"), in about nine days; the month stays under 300,000. In steady
 # state a week of history is about 1,000 calls, so the budget is a ceiling there, not a rate.

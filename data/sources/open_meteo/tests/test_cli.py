@@ -60,7 +60,7 @@ def test_history_arguments_reach_the_run_and_the_remainder_is_printed(
     monkeypatch.setattr(pipeline, "run_history", fake)
 
     code = pipeline.main(
-        ["history", "--destination", "duckdb", "--cities", "staging", "--max-weighted-calls", "50"]
+        ["history", "--destination", "duckdb", "--cities", "dev", "--max-weighted-calls", "50"]
         + ["--since", "2024-03-01", "--until", "2024-04-01", "--resources", "era5"]
         + ["--min-days", "3"],
         NOW,
@@ -70,7 +70,7 @@ def test_history_arguments_reach_the_run_and_the_remainder_is_printed(
     assert received == {
         "destination": "duckdb",
         "now": NOW,
-        "subset": "staging",
+        "subset": "dev",
         "max_weighted_calls": 50.0,
         "resources": ["era5"],
         "since": date(2024, 3, 1),

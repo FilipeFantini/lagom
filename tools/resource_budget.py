@@ -363,8 +363,8 @@ def jobs_peak_bytes(ephemeral: list[Workload]) -> int:
     """Memory every ephemeral job requests if all of them run at the same time.
 
     Counting only the largest job assumes no two ever overlap, and nothing
-    enforces that: staging's and prod's pipelines share a schedule, and a run
-    started by hand can land on top of a scheduled one. The sum is the peak
+    enforces that: a Dagster run and the Argo CD chart's hook Job are
+    scheduled apart, and either can start while the other runs. The sum is the peak
     the scheduler may really have to place. It overstates jobs whose
     schedules never meet, which is the safe error for a memory gate.
     """

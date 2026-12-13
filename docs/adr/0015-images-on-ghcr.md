@@ -2,6 +2,10 @@
 
 - **Status:** Accepted
 - **Date:** 2026-10-16
+- **Amended by:** [ADR-0060](0060-one-environment-merge-to-prod.md) (2026-12-13): there is no promotion through staging;
+  prod pins a digest built from `main`, `tools/promotion_check.py` is removed,
+  and the automation of the pin comes next. Decision 3 and the 2026-10-19 note
+  describe the retired order.
 
 ## Context and problem
 

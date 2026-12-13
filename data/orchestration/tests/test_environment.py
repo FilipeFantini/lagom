@@ -9,8 +9,8 @@ import pytest
 from lagom_orchestration.environment import ENVIRONMENT_VAR, OpenMeteoPolicy, open_meteo_policy
 
 
-def test_staging_loads_the_staging_cities_and_keeps_forecasts_a_week() -> None:
-    assert open_meteo_policy({ENVIRONMENT_VAR: "staging"}) == OpenMeteoPolicy("staging", 7)
+def test_dev_loads_the_dev_cities_and_keeps_forecasts_a_week() -> None:
+    assert open_meteo_policy({ENVIRONMENT_VAR: "dev"}) == OpenMeteoPolicy("dev", 7)
 
 
 def test_prod_loads_every_city_and_keeps_forecasts_thirty_days() -> None:
@@ -18,8 +18,8 @@ def test_prod_loads_every_city_and_keeps_forecasts_thirty_days() -> None:
 
 
 def test_the_process_environment_is_read_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(ENVIRONMENT_VAR, "staging")
-    assert open_meteo_policy().cities == "staging"
+    monkeypatch.setenv(ENVIRONMENT_VAR, "dev")
+    assert open_meteo_policy().cities == "dev"
 
 
 @pytest.mark.parametrize("value", [None, ""])
@@ -29,7 +29,7 @@ def test_a_missing_value_fails_naming_the_variable(value: str | None) -> None:
         open_meteo_policy(environment)
 
 
-@pytest.mark.parametrize("value", ["production", "Prod", "dev", " staging"])
+@pytest.mark.parametrize("value", ["production", "Prod", "staging", " dev"])
 def test_an_unknown_value_fails_naming_the_variable_and_the_value(value: str) -> None:
     with pytest.raises(RuntimeError, match=f"{ENVIRONMENT_VAR} is {value!r}"):
         open_meteo_policy({ENVIRONMENT_VAR: value})
