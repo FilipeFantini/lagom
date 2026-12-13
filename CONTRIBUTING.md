@@ -125,8 +125,12 @@ check that it requests nothing from outside. It is a fixture
 check and does not publish. The [tool checks](tools/README.md) cover the
 resource budget, manifest policy and the relative links
 and anchors of the maintained Markdown. The whole history
-is scanned for [secrets](#secrets). These checks are what stands between a
-merge and prod ([ADR-0060](docs/adr/0060-one-environment-merge-to-prod.md)).
+is scanned for [secrets](#secrets). The [`images`](.github/workflows/images.yml)
+workflow builds and smoke-tests the image of a pull request that changes it, and
+scans it with Trivy: a CRITICAL vulnerability with a fixed version fails it.
+These checks are what stands between a merge and prod: merging a change to the
+image publishes it and pins it in prod, with no second pull request
+([ADR-0060](docs/adr/0060-one-environment-merge-to-prod.md)).
 
 ### Branch protection
 
@@ -214,7 +218,8 @@ reached `main`, describe the gate that now catches it or why none can.
 
 For guarded paths, add a section titled **For the operator**, in plain words.
 Say what changes, what it touches, what could go wrong and how to reverse
-it. For an image pin, cover the changes since the previous pin. Keep the
+it. For an image pinned by hand (a rollback), cover the changes between the
+two pins. Keep the
 diff scoped to the description and omit tool-generated credit trailers.
 
 ## Adding a data source

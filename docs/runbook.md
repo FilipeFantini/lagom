@@ -293,20 +293,34 @@ kubectl -n argocd get application root -o jsonpath='{.status.sync.revision}'
 The revision must match the merge or a later commit. Check the affected
 Application is `Synced` and `Healthy` and run its procedure below.
 
-**Pin an image.** There is one environment: a change goes from merge to prod
-([ADR-0060](adr/0060-one-environment-merge-to-prod.md)). Read the published
-orchestration image digest in the `images` workflow summary for the intended
-`main` commit. In a pull request from `main`, set
+**An image reaches prod by its merge**
+([ADR-0060](adr/0060-one-environment-merge-to-prod.md)). A push to `main` that
+changes the image's inputs runs the `images` workflow: `publish` builds and
+pushes the image, then `deploy` pins `<commit-sha>@sha256:<digest>` in
+`infra/dagster-prod/values.yaml` and pushes that commit,
+`chore(prod): deploy the image built from <sha7>`. Its job summary says what it
+did: `pinned …`, `prod already pins …`, or `… does not descend from: not pinned`
+(an older build that finished after a newer one, left alone on purpose). After
+Argo CD syncs, reload the code location before launching a run by hand, then
+confirm the code server runs the new digest and the next scheduled runs succeed
+([Dagster](#dagster)). If `deploy` fails, prod keeps the previous image: read
+the job's log, and pin by hand meanwhile (below).
+
+**Pin by hand, or roll back.** In a pull request, set
 `dagster-user-deployments.deployments[].image.tag` in
-`infra/dagster-prod/values.yaml` to `<commit-sha>@sha256:<digest>`. After
-merge, reload the code location, then confirm the code server and the next
-`usgs` and `dashboards` runs use it and succeed ([Dagster](#dagster)).
-**Roll back** with a pull request that reverts the pin to the previous
-digest. A run that wrote wrong data is repaired by running the job again on
-the restored image: the loads merge or replace, so nothing duplicates. If the
-lake itself must go back, DuckLake keeps 7 days of snapshots
+`infra/dagster-prod/values.yaml` to the `<commit-sha>@sha256:<digest>` the
+`publish` job's summary printed for the intended commit; it is guarded, so it
+waits for the operator's approval. A rollback is such a pull request with the
+previous digest; the next image built from `main` moves prod forward again. A
+run that wrote wrong data is repaired by running the job again on the restored
+image: the loads merge or replace, so nothing duplicates. If the lake itself
+must go back, DuckLake keeps 7 days of snapshots
 ([lake maintenance](#the-open-meteo-jobs), *Retention*), and prod's Postgres,
 which holds the catalog, is [backed up](#backup-and-restore).
+
+**If the deploy key leaks**, delete it in the repository's *Settings → Deploy
+keys*: the `deploy` job then fails on its push, and images are pinned by hand
+until a new key is set up (*Retire staging*, step a).
 
 **Remove an Application or a non-pruned object.** Before merging, identify
 objects that [Argo CD leaves behind](platform.md#gitops--argo-cd) and plan
@@ -324,16 +338,59 @@ The staging environment was retired by
 the same pull request; what Git does not hold is removed by the operator, in
 this order. Each step names its check.
 
-**a. Before merge: drop the retired required check.** The CI job
-`promotion (prod pins only staging's digests)` is removed by the pull request,
-so a required check of that name would wait forever. In the repository
-settings, *Rules → Rulesets →* `main` *→ Require status checks to pass*, remove
-`promotion (prod pins only staging's digests)` and save. Check:
+**a. Before merge: the ruleset, the deploy key and the `deploy` environment.**
+The pull request removes the CI job `promotion (prod pins only staging's
+digests)`, so a required check of that name would wait forever, and adds the
+`deploy` job, which needs a key to push the pin. Agents never change rulesets
+or environments; the operator runs this from the repository root, with `gh`
+logged in as an administrator. The private key never leaves the pipe into the
+secret, and is deleted at the end:
 
 ```bash
-gh api repos/FilipeFantini/lagom/rules/branches/main \
-  | grep -c "promotion (prod pins only staging's digests)"   # 0
+# 1. A deploy key with write access; the private half becomes the environment's secret.
+ssh-keygen -q -t ed25519 -N "" -C "lagom deploy (images.yml)" -f ~/lagom-deploy
+gh repo deploy-key add ~/lagom-deploy.pub --repo FilipeFantini/lagom \
+  --title "lagom deploy (images.yml)" --allow-write
+# 2. The environment `deploy`, usable only by jobs on main, holding the key.
+gh api -X PUT repos/FilipeFantini/lagom/environments/deploy --input - <<'JSON'
+{"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+JSON
+gh api -X POST repos/FilipeFantini/lagom/environments/deploy/deployment-branch-policies \
+  -f name=main -f type=branch
+gh secret set DEPLOY_KEY --repo FilipeFantini/lagom --env deploy < ~/lagom-deploy
+rm ~/lagom-deploy ~/lagom-deploy.pub
+# 3. The ruleset of main: drop the retired check, let deploy keys bypass.
+id=$(gh api repos/FilipeFantini/lagom/rulesets -q '.[] | select(.name=="main") | .id')
+gh api repos/FilipeFantini/lagom/rulesets/$id | python3 -c '
+import json, sys
+r = json.load(sys.stdin)
+for rule in r["rules"]:
+    if rule["type"] == "required_status_checks":
+        p = rule["parameters"]
+        p["required_status_checks"] = [c for c in p["required_status_checks"]
+            if c["context"] != "promotion (prod pins only staging\x27s digests)"]
+actors = [a for a in r.get("bypass_actors", []) if a["actor_type"] != "DeployKey"]
+actors.append({"actor_id": None, "actor_type": "DeployKey", "bypass_mode": "always"})
+print(json.dumps({"name": r["name"], "target": r["target"], "enforcement": r["enforcement"],
+                  "conditions": r["conditions"], "rules": r["rules"], "bypass_actors": actors}))
+' | gh api -X PUT repos/FilipeFantini/lagom/rulesets/$id --input - >/dev/null
 ```
+
+Check each:
+
+```bash
+gh repo deploy-key list --repo FilipeFantini/lagom              # one key, read-write
+gh api repos/FilipeFantini/lagom/environments/deploy/deployment-branch-policies -q '.branch_policies[].name'   # main
+gh secret list --repo FilipeFantini/lagom --env deploy          # DEPLOY_KEY
+gh api repos/FilipeFantini/lagom/rulesets/$id -q '.bypass_actors'   # [{"actor_id":null,"actor_type":"DeployKey","bypass_mode":"always"}]
+gh api repos/FilipeFantini/lagom/rules/branches/main | grep -c "promotion (prod pins only staging's digests)"   # 0
+```
+
+After the merge, the `images` workflow of the merge commit runs `deploy`; its
+summary must say `pinned …`, and `main` must hold the
+`chore(prod): deploy the image built from …` commit. The `DeployKey` bypass is
+documented by GitHub's REST API; if the push is refused anyway, the job fails
+loudly, prod keeps its image, and the image is pinned by hand (*Deploy*).
 
 **b. After merge: delete the namespace.** The root Application prunes the
 Applications `dagster-staging` and `postgres-staging`. They carry no

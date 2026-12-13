@@ -188,14 +188,21 @@ tests and reconciliations, the dashboards' render against fixture gold, the
 secret scan, CodeQL and Dependabot
 ([ADR-0048](adr/0048-dependency-and-code-scanning-for-the-public-repository.md)).
 The accepted limit: a change that passes the fixtures and breaks on real data
-reaches prod. It is reversed by reverting the image pin, the data is rebuilt by
+reaches prod. It is reversed by pinning the previous image, the data is rebuilt by
 running the jobs again, prod's Postgres is [backed up](#backups), and DuckLake
 keeps 7 days of snapshots (runbook: [*Deploy*](runbook.md#deploy)).
 
-**Images are pinned by digest** ([ADR-0015](adr/0015-images-on-ghcr.md)). Prod
-pins a digest built from `main` by the `images` workflow, in a pull request of
-its own; a revert of that pull request is the rollback. Automating that pin on
-merge, and an image scan, are the next change.
+**Images are pinned by digest, by the merge itself**
+([ADR-0015](adr/0015-images-on-ghcr.md), [ADR-0060](adr/0060-one-environment-merge-to-prod.md)).
+When a push to `main` publishes an image, the `deploy` job of the `images`
+workflow writes its `<commit sha>@<digest>` into
+`infra/dagster-prod/values.yaml` with [`tools/pin_image.py`](../tools/pin_image.py)
+and pushes that one-line commit to `main`; Argo CD rolls the code server onto
+it. It pushes with a deploy key that the `main` ruleset lets past its rules,
+kept as a secret of the `deploy` environment, which only jobs on `main` can
+use. It never moves prod back to an older commit, and runs one at a time. A
+merge that changes no image (infrastructure or documentation) needs no pin:
+Argo CD applies it directly.
 [`tools/manifest_policy.py`](../tools/manifest_policy.py) fails an Application
 with an implicit `prune`, a chart not pinned to an exact version, a Git source
 outside this repository, or an image without a tag or digest
@@ -208,8 +215,10 @@ location, built from the repository root by
 [`images.yml`](../.github/workflows/images.yml) on a native arm64 runner
 ([`data/orchestration/Dockerfile`](../data/orchestration/Dockerfile)). It
 bundles every source's code, the dbt project, dbt Charts and the boards. A pull
-request builds and smoke-tests it; a push to `main` publishes it tagged with
-the commit SHA and prints the digest. The image is multi-stage, pinned by
+request builds, smoke-tests and scans it: Trivy lists every HIGH and CRITICAL
+known vulnerability in the job summary and fails the build on a CRITICAL one
+that has a fixed version. A push to `main` publishes it tagged with the commit
+SHA and pins it in prod (above). The image is multi-stage, pinned by
 digest at the base, runs as UID 10001 on a read-only root filesystem, and
 writes only under `/tmp` (an `emptyDir`). The first pull of a digest takes
 minutes. Later runs reuse the node's copy.
@@ -336,8 +345,15 @@ job takes turns in the one run slot, so it adds no request.
 - **Scanners find known defects, not intent.** Dependabot reports published
   vulnerabilities and CodeQL reports findings
   ([ADR-0048](adr/0048-dependency-and-code-scanning-for-the-public-repository.md));
-  harmful code that looks ordinary passes both. The reviewer and the
-  operator's approval of each pin are what stop it reaching the node.
+  harmful code that looks ordinary passes both. The reviewer, and the
+  operator's approval of a change to a guarded path, are what stop it reaching
+  the node; since [ADR-0060](adr/0060-one-environment-merge-to-prod.md) the
+  image pin is no longer a separate approval.
+- **The deploy key bypasses `main`'s rules.** Whoever holds it can push
+  anything to `main`, and Argo CD applies it. It is a secret of the `deploy`
+  environment, restricted to jobs on `main`, so only merged, reviewed workflow
+  code can use it; a leak means revoking the key in the repository's
+  *Deploy keys*.
 
 ## Deliberately absent, and when it enters
 
@@ -351,10 +367,8 @@ job takes turns in the one run slot, so it adds no request.
 | Short-lived credentials (a secret store or workload identity), and the writers' credentials split by layer | a real client, or a second team on the cluster ([ADR-0044](adr/0044-per-job-credentials-and-the-dashboards-publishing-path.md) built the first part) |
 | Automated secret rotation | its mechanism is chosen in an ADR; secrets are sealed by hand today ([ADR-0010](adr/0010-sealed-secrets.md)) |
 | An in-cluster policy engine (Kyverno, Gatekeeper) | a second writer to the cluster besides Argo CD ([ADR-0013](adr/0013-agent-driven-development-guardrails.md)) |
-| Automated prod digest pin on merge, and an image scan | the next change after [ADR-0060](adr/0060-one-environment-merge-to-prod.md); its pull requests pass the same checks and reviewer ([ADR-0015](adr/0015-images-on-ghcr.md)) |
 | Jobs without an image of their own | GitHub announces billing for Container registry storage or bandwidth ([ADR-0015](adr/0015-images-on-ghcr.md)) |
 | A GitHub account or App for agents, apart from the operator's token | a second developer, an agent action that must be attributed apart, or a runner connector that accepts an App ([ADR-0035](adr/0035-agents-use-the-operators-scoped-token.md)) |
-
 | Per-developer RBAC | a second developer: the operator's kubeconfig is cluster-admin and is not shared |
 
 Status of the work in progress is in the

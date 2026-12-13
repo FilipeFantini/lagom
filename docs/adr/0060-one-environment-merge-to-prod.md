@@ -15,8 +15,8 @@
 - **Amends:**
   - [ADR-0015](0015-images-on-ghcr.md), decision 3 and its 2026-10-19 note:
     there is no promotion through staging, and `tools/promotion_check.py` is
-    removed. Prod pins a digest built from `main` by the `images` workflow; the
-    automation of that pin comes next (decision 4).
+    removed. The `images` workflow pins each digest it builds from `main` in
+    prod (decision 4).
   - [ADR-0026](0026-dagster-one-instance-per-environment.md): one Dagster, in
     prod; "one instance per environment" now means one.
   - [ADR-0046](0046-memory-for-streaming-staging-on-demand-and-one-run-slot.md):
@@ -97,7 +97,7 @@ still costs a Postgres and a quota.
    (the namespace, the R2 buckets and tokens, the Healthchecks.io check, the
    ruleset's required check), by the runbook's *Retire staging (once)*.
 2. **Delivery is merge → prod.** A code change merges to `main`, which builds
-   the image; a pull request pins its digest in `infra/dagster-prod/values.yaml`.
+   the image and pins its digest in `infra/dagster-prod/values.yaml` (decision 4).
    The CI job `promotion (prod pins only staging's digests)` and
    `tools/promotion_check.py` are removed: they assert an order that no longer
    exists. The manifest policy still requires this repository's images to be
@@ -115,10 +115,28 @@ still costs a Postgres and a quota.
    on the new image fails until the Open-Meteo history restart (ADR-0057's
    amendment of 2026-12-13) drops that table and dlt's schema; the restart is
    launched right after the first deploy of this change.
-4. **Next, not in this change:** the prod digest is pinned automatically on
-   merge, after the image is built and smoke-tested, and the image is scanned
-   for known vulnerabilities before it is pinned. Both pass the same checks
-   and reviewer.
+4. **The merge pins the image.** On a push to `main` that publishes an image,
+   the `deploy` job of `images.yml` rewrites the one `tag:` line of
+   `infra/dagster-prod/values.yaml` to `<commit sha>@<digest>` with
+   `tools/pin_image.py` and pushes that commit to `main`; Argo CD rolls the code
+   server onto it. It never pins a commit older than the one prod has, runs
+   one deploy at a time, and starts again from the new `main` when a merge
+   lands in between.
+   - **How it gets past `main`'s rules.** GitHub does not document a
+     workflow's `GITHUB_TOKEN` as a ruleset bypass actor. The job pushes with a
+     **deploy key with write access**, the ruleset's documented `DeployKey`
+     bypass. The private key is a secret of the `deploy` environment, whose
+     deployment branches are `main` only, so a pull request's workflow cannot
+     read it. The pin commit goes past the required checks and the
+     `guardrail` approval of `/infra/`: the image it pins was built from a
+     commit that passed both, and the commit changes one line that
+     `pin_image.py` validates.
+   - **The image is scanned before it can merge.** Every pull request's build
+     runs Trivy (pinned by digest, as a container): HIGH and CRITICAL findings
+     are listed in the job summary, and a CRITICAL one with a fixed version
+     fails the build. Findings without a fix are reported, not failed on.
+   - **Rollback** is a pull request that pins the previous digest; the next
+     image built from `main` moves prod forward again.
 
 ## Consequences
 
@@ -126,8 +144,8 @@ still costs a Postgres and a quota.
 
 - 1,708 MiB of requests are free: the budget counts 3,026 MiB of the 5,632 MiB
   ceiling.
-- A change reaches prod in one pull request plus its pin, and in one once the
-  pin is automated.
+- A change reaches prod in one pull request: its merge builds and pins the
+  image.
 - Local development needs nothing but `uv`: no port-forward, no tailnet, no
   password.
 - Fewer things to keep current: one Dagster, one Postgres, one set of buckets,
@@ -139,8 +157,8 @@ still costs a Postgres and a quota.
   The fixtures are small and hand-made; a column the source changes, a run that
   needs more memory on real volumes, or a credential or network path that only
   the cluster has, is first seen in prod. What limits the damage:
-  - **Rollback is a revert of the pin**: a pull request that puts back the
-    previous digest, reconciled in minutes.
+  - **Rollback is a pin of the previous digest**: a pull request, reconciled in
+    minutes.
   - **The data is rebuilt by re-running**: every load merges or replaces on its
     key, so a job run again after the fix produces the same rows, not
     duplicates.
@@ -152,6 +170,11 @@ still costs a Postgres and a quota.
 - **Prod's runs are the first real-data runs** of a change. A failed run alarms
   as before; a wrong number that passes the tests is caught only by the data
   tests on real data in prod's own build.
+- **A key that bypasses `main`'s rules exists** (decision 4). It lives only in
+  the `deploy` environment, usable by jobs on `main`; whoever obtained it could
+  push to `main` unreviewed, and Argo CD would apply it. Revoking it in the
+  repository's *Deploy keys* stops the automation, not delivery: a pin by pull
+  request still works.
 - **No place to rehearse an infrastructure change.** A new chart version, a
   Postgres setting or a NetworkPolicy is applied to prod directly, after
   `helm template`, `kubectl diff` and the budget check.
@@ -168,5 +191,6 @@ still costs a Postgres and a quota.
 - **Cost:** none. R2 holds less, and Healthchecks.io one check fewer.
 - **Reversal:** restore the two Applications and their directories from Git
   history, seal new Secrets for the namespace, recreate the buckets and tokens,
-  and bring back the promotion check and the required status. About a day of
+  bring back the promotion check and the required status, and remove the
+  `deploy` job, its environment, the deploy key and the ruleset's bypass. About a day of
   work, and 1,708 MiB of requests that must then be free.

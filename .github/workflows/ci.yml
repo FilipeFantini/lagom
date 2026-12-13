@@ -162,8 +162,7 @@ jobs:
       # one the image runs. The catalog and the Parquet files are a temporary
       # directory on the runner: no R2, no Postgres. The R2 variables are
       # placeholders the profile requires; nothing here opens a connection to
-      # it. `gold_reader_privileges` is not run: it needs a Postgres role, and
-      # dbt_project.yml enables it on the postgres target only.
+      # it.
       - name: dbt build (lake target, fixture bronze)
         run: |
           set -euo pipefail

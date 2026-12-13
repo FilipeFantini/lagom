@@ -193,13 +193,15 @@ jobs:
           printf '### %s\n\n`%s@%s`\n' "$IMAGE" "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
 
   # Pushes to main, after `publish`: pin the new image in prod (ADR-0060). The
-  # only job that writes to the repository, through the workflow's own
-  # GITHUB_TOKEN, which the `main` ruleset lets GitHub Actions push past its
-  # pull-request rule; no other secret is used. It changes one line,
-  # infra/dagster-prod/values.yaml's `tag:`, through tools/pin_image.py, and
-  # Argo CD rolls the code server onto it. The commit it makes runs no workflow
-  # (GitHub never starts one for GITHUB_TOKEN's pushes); what it pins was built
-  # from a commit that had passed every required check and the review.
+  # only job that writes to the repository. It pushes with a deploy key that the
+  # `main` ruleset lets past its rules (bypass actor `DeployKey`; GitHub does not
+  # document GITHUB_TOKEN as one). The key is a secret of the `deploy`
+  # environment, which only jobs on `main` may use, so no pull request's workflow
+  # can read it. It changes one line, infra/dagster-prod/values.yaml's `tag:`,
+  # through tools/pin_image.py, and Argo CD rolls the code server onto it. What
+  # it pins was built from a commit that had passed every required check and the
+  # review. The pin commit goes past the required checks, which the bypass
+  # allows on purpose; CI still runs on it once it is on main.
   #
   # One deploy at a time, in push order. A build of an older commit that ends
   # after a newer one is not pinned: prod only moves forward along main.
@@ -208,18 +210,20 @@ jobs:
     needs: publish
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    environment: deploy
     permissions:
-      contents: write
+      contents: read
     concurrency:
       group: deploy-prod
       cancel-in-progress: false
     steps:
       # The newest main, whole history, so the pinned commit can be compared
-      # with this one. The token is kept for the push below.
+      # with this one. The deploy key stays configured for the push below.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           fetch-depth: 0
+          ssh-key: ${{ secrets.DEPLOY_KEY }}
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
       - name: Pin the image in prod
         env:
