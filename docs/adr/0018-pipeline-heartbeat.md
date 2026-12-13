@@ -5,6 +5,9 @@
 - **Amended by:** [ADR-0033](0033-dagster-alerts-through-healthchecks.md):
   the check and the Secret pass to Dagster's sensors, which add an immediate
   `/fail`; the CronJob's `heartbeat` container goes with the CronJob.
+- **Revisited by:** [ADR-0059](0059-observability-every-stage-and-the-node.md)
+  and [ADR-0061](0061-alerts-from-grafana-to-telegram.md) (2026-12-13): Grafana
+  is adopted, and since ADR-0061 it reaches a person through Telegram.
 
 ## Context and problem
 

@@ -25,6 +25,10 @@
     before adoption still holds (decision 6).
 - **Amended by:** [ADR-0060](0060-one-environment-merge-to-prod.md) (2026-12-13): staging is retired, so decisions 3 and
   5 apply to prod only.
+- **Amended by:** [ADR-0061](0061-alerts-from-grafana-to-telegram.md) (2026-12-13):
+  alerts go to Telegram, sent by Grafana; the requirement "Alerts by e-mail,
+  no notification token in the cluster" and decisions 3, 5 and 8 are amended
+  there. Healthchecks.io stays as the external dead-man's switch.
 - **Revisits:** [ADR-0018](0018-pipeline-heartbeat.md)'s rejection of
   Grafana (150 MB resident, no way to reach a person): Grafana is adopted as
   a viewer only; reaching a person stays with Healthchecks.io.
