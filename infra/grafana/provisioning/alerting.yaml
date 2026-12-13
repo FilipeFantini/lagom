@@ -6,9 +6,9 @@
 # `lagom.dev/config-revision` in values.yaml, which restarts it.
 #
 # Grafana expands environment variables in these files: `$__env{NAME}` is the
-# variable's value, and so is a bare `$NAME`. No other `$` appears here for
-# that reason; templates use `.Labels`, `.Values` and `.Value`, not their `$`
-# aliases.
+# variable's value, and, by Grafana's documentation, so is a bare `$NAME`. No
+# other `$` appears here for that reason; templates use `.Labels`, `.Values`
+# and `.Value`, not their `$` aliases.
 apiVersion: v1
 kind: ConfigMap
 metadata:
