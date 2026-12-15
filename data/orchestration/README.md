@@ -169,7 +169,7 @@ its own tag, and a run's Pod gets the two lists together
 |---|---|---|
 | `DESTINATION__DUCKLAKE__CREDENTIALS__*` (`DUCKLAKE_NAME`, `METADATA_SCHEMA`, `STORAGE__BUCKET_URL`, `REGION_NAME`) | the environment's values | dlt's DuckLake destination: what is not secret |
 | `LAGOM_LAKE_DATA_PATH`, `LAGOM_LAKE_METADATA_SCHEMA`, `PGSSLMODE` | the environment's values | the lake's bucket and schema, for dbt and maintenance |
-| `LAGOM_DUCKDB_MEMORY_LIMIT` | a run's `dagster-k8s/config` tag, for a full refresh only | DuckDB's memory limit in dbt's builds and in the lake maintenance; 256MB when unset ([warehouse](../warehouse/README.md#the-open-meteo-models)) |
+| `LAGOM_DUCKDB_MEMORY_LIMIT` | the `open_meteo_history` job's `dagster-k8s/config` tag (512MB), and a run's tag for a full refresh | DuckDB's memory limit in dbt's builds and in the lake maintenance; 256MB when unset ([warehouse](../warehouse/README.md#the-open-meteo-models)) |
 | `LAGOM_ENVIRONMENT` | prod's values (`prod`); `dev` for a local run | the environment's name, which no other variable gives: the Open-Meteo asset and the maintenance step read it, and fail naming it if it is missing or unknown. The code location loads without it, so `usgs` is unaffected |
 | `HEARTBEAT_URL` | the environment's values, from the Secret `pipeline-heartbeat` | the check's ping URL (a secret): required by the code location, so every run Pod holds it (ADR-0033 decision 5, still true) |
 | `LAGOM_DASHBOARDS_BUCKET` | the environment's values | the bucket the pages are published to (`lagom-prod-dashboards`) |

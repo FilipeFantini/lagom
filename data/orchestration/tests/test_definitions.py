@@ -161,7 +161,7 @@ def test_run_resources_override_the_code_servers(defs) -> None:  # type: ignore[
     from dagster_k8s.container_context import K8sContainerContext
     from dagster_k8s.job import get_user_defined_k8s_config
 
-    from lagom_orchestration.definitions import RUN_RESOURCES
+    from lagom_orchestration.definitions import HISTORY_RUN_RESOURCES, RUN_RESOURCES
 
     code_location = K8sContainerContext(
         resources={"requests": {"cpu": "50m", "memory": "320Mi"}, "limits": {"memory": "512Mi"}}
@@ -178,7 +178,10 @@ def test_run_resources_override_the_code_servers(defs) -> None:  # type: ignore[
         run = code_location.merge(
             K8sContainerContext(run_k8s_config=get_user_defined_k8s_config(job.tags))
         )
-        assert run.run_k8s_config.container_config["resources"] == RUN_RESOURCES, job.name
+        expected_resources = (
+            HISTORY_RUN_RESOURCES if job.name == "open_meteo_history" else RUN_RESOURCES
+        )
+        assert run.run_k8s_config.container_config["resources"] == expected_resources, job.name
 
 
 def _run_pod_env(job, code_location_env):  # type: ignore[no-untyped-def]
@@ -832,6 +835,8 @@ def test_the_runbooks_full_refresh_tag_keeps_the_runs_request_and_credentials(de
 
     from lagom_orchestration.definitions import (
         HISTORY_DEADLINE_SECONDS,
+        HISTORY_DUCKDB_MEMORY_LIMIT,
+        HISTORY_RUN_RESOURCES,
         RUN_RESOURCES,
         WRITER_ENV,
     )
@@ -853,8 +858,11 @@ def test_the_runbooks_full_refresh_tag_keeps_the_runs_request_and_credentials(de
     history = _job(defs, "open_meteo_history")
     own = json.loads(history.tags["dagster-k8s/config"])
     assert own["job_spec_config"] == expected["job_spec_config"]
-    assert own["container_config"]["resources"] == RUN_RESOURCES
-    assert own["container_config"]["env"] == WRITER_ENV
+    assert own["container_config"]["resources"] == HISTORY_RUN_RESOURCES
+    assert own["container_config"]["env"] == [
+        *WRITER_ENV,
+        {"name": "LAGOM_DUCKDB_MEMORY_LIMIT", "value": HISTORY_DUCKDB_MEMORY_LIMIT},
+    ]
     assert AssetKey(["gold", "fct_conditions_hourly"]) in history.asset_layer.executable_asset_keys
 
 
@@ -941,7 +949,11 @@ def _run_job_spec(job):  # type: ignore[no-untyped-def]
 
 def test_only_the_history_run_is_stopped_after_an_hour(defs) -> None:  # type: ignore[no-untyped-def]
     """Prod's first full history run needed more than the 25 minutes every run gets."""
-    from lagom_orchestration.definitions import HISTORY_DEADLINE_SECONDS, RUN_RESOURCES
+    from lagom_orchestration.definitions import (
+        HISTORY_DEADLINE_SECONDS,
+        HISTORY_RUN_RESOURCES,
+        RUN_RESOURCES,
+    )
 
     for job in defs.resolve_all_job_defs():
         if job.name not in PIPELINE_JOBS | {"dashboards", "source_freshness"}:
@@ -952,4 +964,7 @@ def test_only_the_history_run_is_stopped_after_an_hour(defs) -> None:  # type: i
         # The rest of the instance's Job settings stay.
         assert spec.backoff_limit == 0, job.name
         assert spec.ttl_seconds_after_finished == 3600, job.name
-        assert spec.template.spec.containers[0].resources.limits == RUN_RESOURCES["limits"]
+        limits = (HISTORY_RUN_RESOURCES if job.name == "open_meteo_history" else RUN_RESOURCES)[
+            "limits"
+        ]
+        assert spec.template.spec.containers[0].resources.limits == limits, job.name

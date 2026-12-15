@@ -233,6 +233,18 @@ open_meteo_live_job = define_asset_job(
 # reached dbt. An hour holds a full budget at that pace, and the models after it; the stop
 # still ends a hung run before the next day's.
 HISTORY_DEADLINE_SECONDS = 3600
+# A history run's memory. Its load leaves the run's process at about 710 MiB resident, and dbt
+# then builds `fct_conditions_hourly` from every key the backfill loaded since the last build.
+# Prod's runs of 2026-12-14 and 12-15 failed there with DuckDB out of memory at 256MB, after
+# loading 600,000 rows or more. The request stays the one every run declares, so the budget
+# check is unchanged; the limit above it is a burst the node must have room for (it had about
+# 3 GiB free on 2026-12-15, `kubectl top node`). DuckDB gets 512MB: 710 MiB for the run's
+# process, 512 MiB for DuckDB and about 150 MiB for dbt's Python stay under 1.5 GiB.
+HISTORY_RUN_RESOURCES = {
+    "requests": RUN_RESOURCES["requests"],
+    "limits": {"memory": "1536Mi"},
+}
+HISTORY_DUCKDB_MEMORY_LIMIT = "512MB"
 # Once a day: the past days, within the daily budget of weighted calls, and the models only
 # when it loaded something (the asset yields nothing otherwise, and Dagster skips the step).
 open_meteo_history_job = define_asset_job(
@@ -242,7 +254,13 @@ open_meteo_history_job = define_asset_job(
         **OPEN_METEO_TAGS,
         # camelCase, as the instance writes it: the launcher merges the two key by key.
         "dagster-k8s/config": {
-            "container_config": {"resources": RUN_RESOURCES, "env": WRITER_ENV},
+            "container_config": {
+                "resources": HISTORY_RUN_RESOURCES,
+                "env": [
+                    *WRITER_ENV,
+                    {"name": "LAGOM_DUCKDB_MEMORY_LIMIT", "value": HISTORY_DUCKDB_MEMORY_LIMIT},
+                ],
+            },
             "job_spec_config": {"activeDeadlineSeconds": HISTORY_DEADLINE_SECONDS},
         },
     },

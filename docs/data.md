@@ -378,7 +378,10 @@ kills, so how much anonymous memory dbt held is not known. `fct_conditions_hourl
 each run of the backfill, so this is the run to watch. If one is OOM-killed, the loads it
 committed stay and the next run resumes, and the choices are DuckDB's memory limit for that
 run, a larger limit for history runs (a budget change), or a smaller daily budget (a longer
-backfill). In prod a request to Previous Runs took about 5.6 s, against about 1 s in the
+backfill). The first two were taken after prod's runs of 2026-12-14 and 12-15 failed in dbt,
+with DuckDB out of memory at 256MB building this table: the load had left the run's process
+at 712 MiB resident (2026-12-15, 618,317 rows). A history run now has a 1.5 GiB limit over
+the same 768 MiB request, and DuckDB 512MB. In prod a request to Previous Runs took about 5.6 s, against about 1 s in the
 retired staging,
 so a full budget took longer than the 25 minutes every run had, and the history job's stop is
 an hour ([runbook](runbook.md#the-open-meteo-jobs)). Those requests asked Previous Runs for 52
