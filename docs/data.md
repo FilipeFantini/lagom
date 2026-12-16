@@ -402,26 +402,36 @@ duration (not measured yet). A full refresh of the table needs about 1.6 to 1.8 
 restart's own, which rebuilds the table from that run's load alone, about 200,000 rows.
 A local lake with the 5 `dev` cities is 40 times smaller.
 
-## Add a source
+## Add a project
 
-1. Choose a public source, declare its availability and replay limits, and
-   agree the data contract and freshness target with the operator.
-2. Add a project and dlt source configuration in `data/sources/<name>/`.
-   Record its cursor, key, write disposition, and credentials it needs.
-3. Define bronze as a dbt source. Add silver and gold models and contracts
-   in [the warehouse](../data/warehouse/README.md). Include deterministic
-   malformed and boundary fixtures, reconciliation and freshness checks.
-4. Register the source's assets and schedule in the shared
-   [Dagster code location](../data/orchestration/README.md). Use the existing
-   run slot and declare the job's resources and minimum credentials. Update
-   the [platform budget](platform.md#resource-budget) if requests change.
-5. Prove a rerun and a backfill against fixtures, then build on the source's
-   real data in a local lake ([CONTRIBUTING](../CONTRIBUTING.md#local-development))
-   before the merge that reaches prod. Update the source
-   documentation with its contract, limitations, and how to run it.
+A project is a question answered from one or more sources, on the shared
+stack: its ingestion, its tables, its reports, its jobs, and everything that
+watches them. Follow these steps in order. The last column says what fails
+when a step is skipped. A step marked *review* has no automatic check: the
+reviewer looks for it.
+
+| # | Step | Where | Enforced by |
+|---|---|---|---|
+| 1 | Agree the question, the source, its terms (licence, quota, replay limits), the data contract and the freshness target with the operator. A lasting choice gets a decision record. | `docs/adr/` | review |
+| 2 | Ingest with dlt: cursor, key, write disposition, the credentials it needs, quota pacing and bounded retries. | `data/sources/<source>/` | the source's tests |
+| 3 | Declare bronze as a dbt source, with freshness thresholds that follow the job's cadence. | `data/warehouse/models/staging/<source>/` | `source_freshness` hourly, then a Telegram message |
+| 4 | Build silver and gold under `models/marts/<project>/`. Every gold model has a description, an enforced contract and `meta.owner`. Add reconciliation and boundary tests, and fixtures with malformed and edge rows. | `data/warehouse/` | the metadata contract (CI, `dashboards (render)`), `dbt build` in CI |
+| 5 | A report is a dbt Charts board and an exposure of the same name, with a url, an owner and exactly the models the board reads. | `data/dashboards/charts/`, `models/marts/<project>/_<project>__exposures.yml` | the metadata contract, `check_boards.py` |
+| 6 | Register the assets: each with a `lagom/stage` tag, and the ingest and gold ones reporting `rows` and `watermark` ([Observability contract](#observability-contract)). | `data/orchestration/` | `test_jobs_and_schedules` (tags) |
+| 7 | Define the job with its `lagom/project` tag and a run tag for the queue. Add it to `JOBS`, with its schedule and its resources (request, limit, deadline). | `lagom_orchestration/definitions.py` | `test_definitions.py` (resources, queue, schedules) |
+| 8 | Alerts and the daily summary need nothing more. A failed run messages Telegram, and the summary lists every job in `JOBS` ([ADR-0062](adr/0062-healthchecks-watches-the-platform-and-pipelines-report-to-telegram.md)). | — | `test_alarm.py` |
+| 9 | Add the project to the portal: id, title, question, its marts folder and its job tag. Its tables, reports and jobs then appear by themselves. A new operator tool also needs its entry in `tools.yaml`. | `data/portal/projects.yaml` | `test_every_project_job_and_tool_has_its_link` |
+| 10 | Measure a run's memory on real data in a local lake, then in prod's first runs, and record the peak. Update the budget if requests change. | [Memory of a run](#memory-of-a-run), [Platform](platform.md#resource-budget) | `resource budget` (CI) for requests; review for the measurement |
+| 11 | Prove a rerun gives the same rows and a backfill resumes, against fixtures, before the merge that reaches prod ([CONTRIBUTING](../CONTRIBUTING.md#local-development)). | the source's tests | review |
+| 12 | Document it in the same change: the source's README (contract, limits, how to run), this file's job table and sections, and the runbook's section for operating its jobs. | `data/sources/<source>/README.md`, here, `docs/runbook.md` | `doc links` (CI); review for content |
+| 13 | Track it: an issue in the [GitHub Project](https://github.com/users/FilipeFantini/projects/2), and, when the operator wants one, the project's page on `ofantini.com`, in the site's repository. | GitHub, `ofantini.com` | review |
+
+Not yet automatic: a per-project panel in Grafana. It comes with the
+pipeline's results in VictoriaMetrics ([#202](https://github.com/FilipeFantini/lagom/issues/202)).
+Until then, a project's health is on the portal and in Dagster.
 
 The [repository layout decision](adr/0053-repository-layout-infra-and-data.md)
-describes the intended boundary. A new source reuses the deployment backbone.
+describes the intended boundary. A new project reuses the deployment backbone.
 
 ## Deliberately absent, and when it enters
 

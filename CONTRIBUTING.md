@@ -229,9 +229,9 @@ it. For an image pinned by hand (a rollback), cover the changes between the
 two pins. Keep the
 diff scoped to the description and omit tool-generated credit trailers.
 
-## Adding a data source
+## Adding a project
 
-Follow [Add a source](docs/data.md#add-a-source) and its contract and
+Follow [Add a project](docs/data.md#add-a-project) and its contract and
 verification requirements.
 
 ## Secrets

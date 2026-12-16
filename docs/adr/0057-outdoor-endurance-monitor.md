@@ -240,7 +240,7 @@ outcome for this project.
 
 1. **A second data project on the shared stack.** Sources under
    `data/sources/`, models in the warehouse, assets in the shared code
-   location, the existing run slot ([data.md, Add a source](../data.md#add-a-source)).
+   location, the existing run slot ([data.md, Add a project](../data.md#add-a-project)).
    No new namespace and no new resident process.
 2. **Open-Meteo first.** Forecast and Air Quality for the live data; Previous
    Runs for history and for forecast reliability by lead time; ERA5 as an
