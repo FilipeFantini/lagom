@@ -111,6 +111,13 @@ WATERMARK_MAX_AHEAD = timedelta(minutes=2)
 # `dashboards (render)` checks it), so there are no assets to cache for longer
 # or to upload before the HTML.
 PAGE_CONTENT_TYPE = "text/html; charset=utf-8"
+# Each published file's type, by its extension: the portal adds a stylesheet
+# and its fonts (ADR-0063). Another extension fails before any upload.
+CONTENT_TYPES = {
+    ".html": PAGE_CONTENT_TYPE,
+    ".css": "text/css; charset=utf-8",
+    ".woff2": "font/woff2",
+}
 PAGE_CACHE_CONTROL = "public, max-age=300"
 
 # Where each kind of page lives in the bucket (ADR-0056, decision 3). The
@@ -319,6 +326,8 @@ def _check_keys(prefix: str, objects: Mapping[str, bytes]) -> None:
             raise RuntimeError(
                 f"{key!r} is not directly under the prefix {prefix!r}; nothing was uploaded"
             )
+        if Path(key).suffix not in CONTENT_TYPES:
+            raise RuntimeError(f"{key!r} has no known content type; nothing was uploaded")
 
 
 def publish(client, bucket: str, prefix: str, objects: Mapping[str, bytes]) -> list[str]:  # type: ignore[no-untyped-def]
@@ -340,7 +349,7 @@ def publish(client, bucket: str, prefix: str, objects: Mapping[str, bytes]) -> l
                 Bucket=bucket,
                 Key=key,
                 Body=objects[key],
-                ContentType=PAGE_CONTENT_TYPE,
+                ContentType=CONTENT_TYPES[Path(key).suffix],
                 CacheControl=PAGE_CACHE_CONTROL,
             )
         stale: list[str] = []
@@ -412,6 +421,16 @@ def run_docs(repo: Path, environ: Mapping[str, str] = os.environ) -> str:
     check_no_secrets(objects, environ)
     (key,) = publish(client, bucket, DOCS_PREFIX, objects)
     return key
+
+
+def run_portal(objects: Mapping[str, bytes], environ: Mapping[str, str] = os.environ) -> list[str]:
+    """The portal (ADR-0063): check, then publish under `portal/`. Returns the keys published."""
+    # Imported here: the portal's modules import dbt_docs, which imports this module.
+    from lagom_orchestration.portal.publish import PREFIX
+
+    bucket, client = _bucket_and_client(environ)
+    check_no_secrets(objects, environ)
+    return publish(client, bucket, PREFIX, objects)
 
 
 def build_render_trigger(

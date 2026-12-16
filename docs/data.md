@@ -169,7 +169,7 @@ warehouse project into one image.
 | `open_meteo_live` | Every two hours at :20 (`20 */2 * * *`) | Load the newest weather forecasts for the environment's cities, and air quality at 10:20 and 22:20 (and on any run while its table has no rows); then build the cities', the forecast's and the rules' models, then judge the new forecast issue and store its [verdicts](#endurance-verdicts), then build the models over them |
 | `open_meteo_history` | Daily at 03:40 | Load past days within 3,000 weighted calls (a backfill of about nine days from 2025-12-01, then about one request a week per city); then build the history models, only if it loaded something. Stopped after an hour, not the 25 minutes of every other run. A run launched by hand with the tag `lagom/open-meteo-restart` drops the Open-Meteo tables and the progress first, and builds the history models whole |
 | `lake_maintenance` | Daily at 04:15 | Delete the Open-Meteo forecast issues and their hourly verdicts past the environment's retention (30 days in prod, 7 in a local run), compact small files, expire snapshots older than seven days, delete unreferenced files and refresh the catalog reader's grants |
-| `dashboards` | After a successful `usgs` run | Render, reconcile and publish reports, then dbt's documentation |
+| `dashboards` | After a successful `usgs` run | Render, reconcile and publish reports, then dbt's documentation, then the portal |
 | `source_freshness` | Hourly at :50 | Read the lake and check every dbt source with a freshness threshold, including the verdicts |
 
 The Open-Meteo jobs take their turn in the same run slot, under a pipeline tag of their own
@@ -246,6 +246,14 @@ with gold, reading the favourable hours from the windows and not from the hours 
 counts. The levels are for a healthy, recreational adult who is not acclimatized; the wind
 limits are Lagom's own mapping of the Beaufort scale; NowCast, defined for observed series, is
 applied to a forecast by assumption; an hour not judged is never counted as favourable.
+
+The portal is the job's last step and the host's entry
+([ADR-0063](adr/0063-the-portal-every-project-and-tool-one-click-away.md)): an
+index of every project (its question, reports and jobs' last success), the
+operator's tools behind Access, and the documentation, plus one page per
+project with its gold tables, each linked to its page in dbt's documentation.
+It is generated from the manifest, the jobs' runs and two registries in
+[`data/portal/`](../data/portal/projects.yaml), which CI holds complete.
 
 dbt's documentation is the job's second step: `dbt docs generate --static`
 writes one page, with the manifest and the catalog (each table's columns, read

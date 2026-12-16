@@ -19,4 +19,5 @@
 !data/dashboards/check_boards.py
 !data/dashboards/charts/
 !data/dashboards/partials/
+!data/portal/
 **/__pycache__

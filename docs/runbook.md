@@ -771,6 +771,23 @@ done
 Each of the three redirects prints `302 https://<host>/docs/index.html`, and each
 report `200`.
 
+**The portal moves the entry (ADR-0063).** Once the first `dashboards` run
+after the portal's merge has published `portal/index.html`, the operator edits
+that rule once: rename it `lagom: entry to the portal`, filter on `/` alone
+(`http.request.uri.path in {"/"}`), and set the expression to
+`concat("https://", http.host, "/portal/index.html")`. `/docs` and `/docs/`
+need no rule any more: every link to the documentation is
+`/docs/index.html`, from the portal. Then `/` prints
+`302 https://<host>/portal/index.html`, and
+`curl -fsS https://lagom.ofantini.com/portal/index.html | grep -c 'Every project'`
+prints `1`.
+
+**A new project, tool or job.** The portal lists what the registries name:
+`data/portal/projects.yaml` (a folder under `models/marts/` and a job tag per
+project) and `data/portal/tools.yaml` (each path routed for
+`ops.ofantini.com`). CI's `test_every_project_job_and_tool_has_its_link` fails
+on anything they miss; add the entry in the same change.
+
 A run that fails after the reports leaves them current and the documentation
 as it was; the failure names the check that refused the page.
 
