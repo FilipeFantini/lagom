@@ -290,3 +290,45 @@ def test_the_missing_variable_message_shows_no_value(monkeypatch: pytest.MonkeyP
     with pytest.raises(RuntimeError) as raised:
         alarm.heartbeat_url()
     assert "https://" not in str(raised.value)
+
+
+def test_check_url_per_job() -> None:
+    base = "https://hc-ping.invalid/key"
+    assert alarm.check_url(base, "prod", "open_meteo_live") == (
+        "https://hc-ping.invalid/key/lagom-prod-open_meteo_live"
+    )
+    fail = alarm.check_url(base, "prod", "open_meteo_live", failed=True)
+    assert fail == "https://hc-ping.invalid/key/lagom-prod-open_meteo_live/fail"
+
+
+def test_the_ping_base_url_must_be_https_and_the_message_hides_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(alarm.PING_URL_VAR, "http://hc-ping.invalid/key")
+    with pytest.raises(RuntimeError, match="https") as raised:
+        alarm.ping_base_url()
+    assert alarm.PING_URL_VAR in str(raised.value)
+    assert "hc-ping" not in str(raised.value)
+    monkeypatch.setenv(alarm.PING_URL_VAR, "https://user:s3cret@hc-ping.invalid/key")
+    with pytest.raises(RuntimeError, match="userinfo") as raised:
+        alarm.ping_base_url()
+    assert alarm.PING_URL_VAR in str(raised.value)
+    assert "s3cret" not in str(raised.value)
+    monkeypatch.delenv(alarm.PING_URL_VAR, raising=False)
+    with pytest.raises(RuntimeError, match=alarm.PING_URL_VAR):
+        alarm.ping_base_url()
+    monkeypatch.setenv(alarm.PING_URL_VAR, "")
+    with pytest.raises(RuntimeError, match=alarm.PING_URL_VAR):
+        alarm.ping_base_url()
+    monkeypatch.setenv(alarm.PING_URL_VAR, "https://hc-ping.invalid/key/")
+    assert alarm.ping_base_url() == "https://hc-ping.invalid/key"
+
+
+def test_environment_name() -> None:
+    from lagom_orchestration.environment import environment_name
+
+    assert environment_name({"LAGOM_ENVIRONMENT": "prod"}) == "prod"
+    with pytest.raises(RuntimeError, match="not set"):
+        environment_name({})
+    with pytest.raises(RuntimeError, match="'staging'"):
+        environment_name({"LAGOM_ENVIRONMENT": "staging"})

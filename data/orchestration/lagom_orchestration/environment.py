@@ -34,8 +34,8 @@ POLICIES = {
 }
 
 
-def open_meteo_policy(environment: dict[str, str] | None = None) -> OpenMeteoPolicy:
-    """The policy of the environment named by `LAGOM_ENVIRONMENT` (or of `environment`)."""
+def environment_name(environment: dict[str, str] | None = None) -> str:
+    """The name in `LAGOM_ENVIRONMENT` (or in `environment`), one of POLICIES' keys."""
     variables = os.environ if environment is None else environment
     name = variables.get(ENVIRONMENT_VAR)
     if not name:
@@ -43,10 +43,14 @@ def open_meteo_policy(environment: dict[str, str] | None = None) -> OpenMeteoPol
             f"environment variable {ENVIRONMENT_VAR} is not set: expected one of "
             f"{sorted(POLICIES)} (infra/dagster-prod/values.yaml sets it on the code server)"
         )
-    try:
-        return POLICIES[name]
-    except KeyError:
+    if name not in POLICIES:
         raise RuntimeError(
             f"environment variable {ENVIRONMENT_VAR} is {name!r}: "
             f"expected one of {sorted(POLICIES)}"
-        ) from None
+        )
+    return name
+
+
+def open_meteo_policy(environment: dict[str, str] | None = None) -> OpenMeteoPolicy:
+    """The policy of the environment named by `LAGOM_ENVIRONMENT` (or of `environment`)."""
+    return POLICIES[environment_name(environment)]

@@ -39,6 +39,8 @@ from dagster._core.definitions.unresolved_asset_job_definition import Unresolved
 from lagom_orchestration.redact import redact_secrets
 
 HEARTBEAT_URL_VAR = "HEARTBEAT_URL"
+# The project's ping-key URL, https://hc-ping.com/<ping-key>; a secret.
+PING_URL_VAR = "HEALTHCHECKS_PING_URL"
 
 ATTEMPTS = 3
 TIMEOUT_SECONDS = 10
@@ -53,25 +55,48 @@ MAX_BODY_BYTES = 10_000
 TRUNCATION_MARK = "\n[... truncated ...]\n"
 
 
-def heartbeat_url() -> str:
-    """The check's ping URL, or an error that does not name its value.
+def _secret_https_url(var: str) -> str:
+    """The https URL in the environment variable `var`, or an error that does not name its value.
 
     Only https, with a host and no userinfo. The value itself is never part of
     the message: a file or http URL would be a place to send the failure body.
     """
-    url = os.environ.get(HEARTBEAT_URL_VAR)
+    url = os.environ.get(var)
     if not url:
         raise RuntimeError(
-            f"environment variable {HEARTBEAT_URL_VAR} is not set or is empty: "
+            f"environment variable {var} is not set or is empty: "
             "the code location cannot raise the alarm (ADR-0033)"
         )
     parsed = urlparse(url)
     if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
         raise RuntimeError(
-            f"environment variable {HEARTBEAT_URL_VAR} must be an https URL "
+            f"environment variable {var} must be an https URL "
             "with a host and no userinfo; the value is not shown"
         )
     return url
+
+
+def heartbeat_url() -> str:
+    """The check's ping URL, or an error that does not name its value."""
+    return _secret_https_url(HEARTBEAT_URL_VAR)
+
+
+def ping_base_url() -> str:
+    """The project's ping-key URL without a trailing "/", or an error that
+    does not name its value."""
+    return _secret_https_url(PING_URL_VAR).rstrip("/")
+
+
+def check_slug(environment: str, job_name: str) -> str:
+    """The check of a job in an environment: `lagom-<environment>-<job>`, as
+    created in Healthchecks.io."""
+    return f"lagom-{environment}-{job_name}"
+
+
+def check_url(base: str, environment: str, job_name: str, *, failed: bool = False) -> str:
+    """The URL that pings a job's check, or reports its failure with `failed=True`."""
+    url = f"{base}/{check_slug(environment, job_name)}"
+    return f"{url}/fail" if failed else url
 
 
 def send(url: str, body: str) -> None:
