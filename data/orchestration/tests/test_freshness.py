@@ -16,7 +16,7 @@ from lagom_orchestration.lake import attach_lake
 
 WAREHOUSE = Path(__file__).resolve().parents[2] / "warehouse"
 NOW = datetime(2026, 12, 5, 6, 50, tzinfo=UTC)
-PING = "https://hc-ping.invalid/freshness-test"
+TELEGRAM = "https://api.telegram.org/bot1:test/sendMessage"
 
 
 @job
@@ -33,7 +33,8 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "LAGOM_R2_ACCESS_KEY_ID": "test",
         "LAGOM_R2_SECRET_ACCESS_KEY": "test",
         "LAGOM_R2_ENDPOINT": "https://test.invalid",
-        "HEARTBEAT_URL": PING,
+        "TELEGRAM_BOT_TOKEN": "1:test",
+        "TELEGRAM_CHAT_ID": "0",
     }.items():
         monkeypatch.setenv(key, value)
     project = tmp_path / "warehouse"
@@ -114,12 +115,12 @@ def test_freshness_thresholds_and_alarm(
             dagster_run=result.dagster_run,
             dagster_event=result.get_run_failure_event(),
         ).for_run_failure()
-        _, failure_alarm = build_alarm_sensors(define_asset_job("usgs"))
+        failure_alarm, _ = build_alarm_sensors([define_asset_job("usgs")])
         with Mocker() as http:
-            request = http.post(f"{PING}/fail", status_code=200)
+            request = http.post(TELEGRAM, json={"ok": True})
             failure_alarm(context)
             assert request.call_count == 1
-            assert message in request.last_request.text
+            assert message in request.last_request.json()["text"]
 
 
 OPEN_METEO_SOURCES = WAREHOUSE / "models/staging/open_meteo/_open_meteo__sources.yml"

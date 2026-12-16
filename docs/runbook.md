@@ -567,78 +567,65 @@ it enters history or is exposed elsewhere, then seal a replacement.
 
 ### Pipeline heartbeat
 
-Prod's Dagster reports to its check at Healthchecks.io
-([ADR-0018](adr/0018-pipeline-heartbeat.md),
-[ADR-0033](adr/0033-dagster-alerts-through-healthchecks.md)). The sensor
-`usgs_success_heartbeat` pings it after each successful `usgs` run, so a
-missing ping is the alarm for "nothing runs"; `run_failure_alarm` calls its
-`/fail` with the job, the run ID and the error as soon as any run fails, so
-the check goes down at once. Configure these checks in its console:
+Two alarms, kept apart
+([ADR-0062](adr/0062-healthchecks-watches-the-platform-and-pipelines-report-to-telegram.md)):
 
-- One check, `lagom-usgs-prod`.
-- Schedule: *Cron*, `0 6,18 * * *`, time zone UTC, the `usgs` schedule.
-- Grace: 20 minutes. Review duration in Dagster if normal runs approach it.
-- Integration: e-mail to the operator.
+- **The platform going silent:** Healthchecks.io, outside the node, expects a
+  ping every 5 minutes from Grafana's *Watchdog* rule
+  (`infra/grafana/provisioning/alerting.yaml`) and e-mails when it stops. It
+  stops when the node, the cluster, Grafana or VictoriaMetrics does.
+- **A pipeline run:** Dagster messages the Telegram chat at once when a run
+  fails (`run_failure_alarm`), and once a day after 21:00 UTC with each job's
+  runs of the last 24 hours (`daily_run_summary`).
 
-Open-Meteo shares the check. If ingestion or verdicts stop,
-the hourly `source_freshness` run detects it after the corresponding data
-passes its [error threshold](../data/warehouse/README.md#tests). Its failure
-report gives the source, age and newest timestamp when dbt could measure
-them. A backfill can legitimately report stale history until it catches up.
-The next successful `usgs` run clears the shared check. If the freshness
-schedule itself stops, its absence is visible in Dagster.
-
-After an image is pinned, inspect a `source_freshness` run and its
-`resident memory peak` and `memory peak of the run's container` logs. For a
-stale source, match the failed run ID in the `run_failure_alarm`
-sensor tick to the check's `/fail` event. Use a source that is already
-stale or arrange an approved drill before intentionally delaying a job.
-
-The check's schedule must match the `usgs` schedule in
-`data/orchestration/lagom_orchestration/definitions.py`. Change it by hand in
-the console **before** a schedule change reaches the environment: until both
-agree, a check on the old cron alarms falsely, or one on a looser cron misses
-an outage.
-
-**Seal the ping URL.** The URL is a secret — whoever has it
-can report a success — so it is pasted when the command waits, never typed on
-the command line. It reaches the code server as `HEARTBEAT_URL`
-(`infra/dagster-prod/values.yaml`):
+**The check (the operator, once).** In the Healthchecks.io console, open the
+existing check (`lagom-usgs-prod`; renaming it `lagom-platform` is optional,
+its URL does not change). *Change Schedule…* → *Simple*: period **5 minutes**,
+grace **10 minutes**. Keep e-mail as its integration. Grafana reads the check's
+URL from the Secret `grafana-healthchecks` in `observability`
+(`infra/observability/grafana-healthchecks-sealed.yaml`); to seal a new URL,
+paste it when the command waits:
 
 ```bash
-read -rs HC_URL && kubectl --context <node-name> create secret generic pipeline-heartbeat -n prod \
+read -rs HC_URL && kubectl --context <node-name> create secret generic grafana-healthchecks -n observability \
   --from-literal=url="$HC_URL" --dry-run=client -o yaml \
-  | kubeseal --context <node-name> --format yaml > infra/postgres-prod/pipeline-heartbeat-sealed.yaml; unset HC_URL
+  | kubeseal --context <node-name> --format yaml > infra/observability/grafana-healthchecks-sealed.yaml; unset HC_URL
 ```
 
-**Verify** after the change reaches the namespace:
+**The bot in prod.** Dagster uses the bot Grafana uses, sealed for `prod` as
+`dagster-telegram` (keys `bot-token`, `chat-id`,
+`infra/postgres-prod/dagster-telegram-sealed.yaml`). A new token from BotFather
+is sealed in both namespaces, `grafana-telegram` in `observability` and this
+one, in the same change.
 
-1. The code server Pod is ready: it does not start without `HEARTBEAT_URL`.
-   In prod, *Automation → Sensors* shows both sensors running.
-2. After the next `usgs` run, the daemon logs
-   `Sensor "usgs_success_heartbeat" acted on run status SUCCESS of run <id>`
-   (`kubectl -n prod logs deploy/dagster-daemon`), and the check turns
-   *up*, with the run's ID in the ping's body.
-3. To prove `/fail`, use an approved failure drill. Launch one failing run:
-   on the `usgs` job page,
-   *Materialize all* ▾ → *Open launchpad* → *Edit tags*, and give the tag
-   `dagster-k8s/config` this value, which keeps the run's resources and points
-   the catalog at a host that does not exist, so dlt fails before writing
-   anything:
+**Verify** after the change reaches the cluster:
+
+1. *Alerting → Alert rules* in Grafana shows *Watchdog* firing, and the check
+   in Healthchecks.io turns *up* within 5 minutes, with pings arriving every
+   5 or 6 minutes.
+2. The code server Pod is ready: it does not start without the bot's
+   variables. *Automation → Sensors* shows `run_failure_alarm` and
+   `daily_run_summary` running.
+3. After 21:00 UTC, the chat receives the summary, and the sensor's cursor
+   holds the date.
+4. To prove the failure message, use an approved failure drill. Launch one
+   failing run: on the `usgs` job page, *Materialize all* ▾ → *Open launchpad*
+   → *Edit tags*, and give the tag `dagster-k8s/config` this value, which
+   keeps the run's resources and points the catalog at a host that does not
+   exist, so dlt fails before writing anything:
 
    ```json
    {"container_config": {"resources": {"requests": {"cpu": "50m", "memory": "768Mi"}, "limits": {"memory": "1Gi"}}, "env": [{"name": "DESTINATION__DUCKLAKE__CREDENTIALS__CATALOG", "value": "postgresql://alarm-test.invalid/none"}]}}
    ```
 
-   The daemon logs `Sensor "run_failure_alarm" acted on run status FAILURE`,
-   the check goes *down* and e-mails, and the next scheduled run clears it.
+   The chat receives *Lagom: a run failed* with the job, the run ID and the
+   error.
 
-**When the e-mail arrives:** a `/fail` carries the job, the run ID and the
-error in its body (*Events* of the check in the console). A missing ping
-means no `usgs` run succeeded: check the run list in the UI, then
-*Automation → Sensors* for a failed tick, then the daemon and the code server
-Pods. A `/fail` that could not be sent after three attempts leaves only a
-failed tick in the UI (ADR-0033, decision 6).
+**When the e-mail arrives** from Healthchecks.io, the platform is silent:
+check the node (`kubectl get nodes`), then Grafana's Pod and VictoriaMetrics'
+in `observability`. **When a failure message arrives**, open the run in Dagster
+by its ID. A message that could not be sent after three attempts leaves only a
+failed tick in *Automation → Sensors*.
 
 ### The catalog's read-only role
 
@@ -948,7 +935,8 @@ covers the whole hostname, so it opens nothing. To undo it, delete the rule.
 
    In a private window, open Grafana, log in with Access's code and check
    that *Overview* shows the node's figures, that *Alerting → Alert rules*
-   lists the eight rules in folder *Lagom* as *Normal*, and that the user menu
+   lists the nine rules in folder *Lagom*, all *Normal* but *Watchdog*, which
+   is always *Firing* (ADR-0062), and that the user menu
    shows the role Viewer. A 401 page means Grafana refused the token: check
    that `auth.jwt` in `infra/grafana/values.yaml` holds the same team name
    and audience tag as `infra/cloudflared/config.yaml`.

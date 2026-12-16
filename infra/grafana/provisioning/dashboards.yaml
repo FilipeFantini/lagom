@@ -418,7 +418,7 @@ data:
             "sortOrder": 1,
             "dashboardAlerts": false,
             "alertName": "",
-            "alertInstanceLabelFilter": "",
+            "alertInstanceLabelFilter": "{severity!=\"none\"}",
             "showInstances": true,
             "stateFilter": {
               "firing": true,

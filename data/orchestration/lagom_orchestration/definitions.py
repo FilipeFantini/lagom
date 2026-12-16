@@ -38,7 +38,7 @@ from data.sources.open_meteo.assets import (
 )
 from data.sources.usgs.assets import usgs_events
 
-from lagom_orchestration.alarm import build_alarm_sensors
+from lagom_orchestration.alarm import JobLike, build_alarm_sensors
 from lagom_orchestration.dashboards import build_render_trigger, run_docs, run_reports
 from lagom_orchestration.environment import open_meteo_policy
 from lagom_orchestration.freshness import check_source_freshness
@@ -387,6 +387,16 @@ def source_freshness() -> None:
     check_source_freshness()
 
 
+# Every job: the daily summary names each one, so a job that stops running shows.
+JOBS: list[JobLike] = [
+    usgs_job,
+    open_meteo_live_job,
+    open_meteo_history_job,
+    lake_maintenance,
+    dashboards_job,
+    source_freshness,
+]
+
 defs = Definitions(
     assets=[
         usgs_events,
@@ -402,14 +412,7 @@ defs = Definitions(
     # and dbt's imports a second time. The steps run one after the other
     # anyway, so nothing is lost. dbt still runs as its own process.
     executor=in_process_executor,
-    jobs=[
-        usgs_job,
-        open_meteo_live_job,
-        open_meteo_history_job,
-        lake_maintenance,
-        dashboards_job,
-        source_freshness,
-    ],
+    jobs=JOBS,
     schedules=[
         # Twice a day: the dashboards show the last 30 days, which two loads a
         # day keep current enough, and it leaves the single run slot free
@@ -454,11 +457,10 @@ defs = Definitions(
             default_status=DefaultScheduleStatus.RUNNING,
         ),
     ],
-    # Reads HEARTBEAT_URL now: without it the code location does not load
-    # (ADR-0033). It is the one variable the code location needs to load, so
-    # it stays in the code server's environment, which every run inherits:
-    # run Pods import this module too.
-    sensors=[*build_alarm_sensors(usgs_job), build_render_trigger(usgs_job, dashboards_job)],
+    # Reads TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID now: without them the code
+    # location does not load (ADR-0062). They stay in the code server's
+    # environment, which every run inherits: run Pods import this module too.
+    sensors=[*build_alarm_sensors(JOBS), build_render_trigger(usgs_job, dashboards_job)],
     resources={
         "dbt": DbtCliResource(project_dir=warehouse_project),
         "freshness_dbt": DbtCliResource(

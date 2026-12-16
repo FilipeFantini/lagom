@@ -1,6 +1,6 @@
-"""The alarm sensors (ADR-0033): what they send, when, and what they never show."""
+"""The alarm sensors (ADR-0062): what they send to Telegram, when, and what they never show."""
 
-import logging
+from datetime import UTC, datetime
 
 import pytest
 import requests
@@ -10,20 +10,19 @@ from dagster import (
     DefaultSensorStatus,
     RunFailureSensorContext,
     build_run_status_sensor_context,
+    build_sensor_context,
     define_asset_job,
     job,
     op,
 )
 
-from lagom_orchestration import alarm
+from lagom_orchestration import alarm, telegram
 
-# A placeholder: the ".invalid" TLD never resolves, and a real ping URL is a
-# secret that must not be committed.
-SECRET = "00000000-0000-0000-0000-000000000000"
-URL = f"https://hc-ping.invalid/{SECRET}"
-FAIL_URL = f"{URL}/fail"
+# Placeholders: a bot token's shape, never a real one.
+TOKEN = "123456:test-token_ABC"
+CHAT = "42"
+URL = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
 
-# What definitions.py passes: an asset job named "usgs".
 USGS = define_asset_job("usgs", selection="*")
 
 
@@ -63,18 +62,17 @@ def explodes_long() -> None:
 
 
 @pytest.fixture(autouse=True)
-def no_sleep(monkeypatch: pytest.MonkeyPatch) -> list[float]:
-    """Retries do not wait in tests; the pauses are recorded."""
-    pauses: list[float] = []
-    monkeypatch.setattr(alarm.time, "sleep", pauses.append)
-    return pauses
+def no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Retries do not wait in tests."""
+    monkeypatch.setattr(telegram.time, "sleep", lambda _: None)
 
 
 @pytest.fixture
 def sensors():  # type: ignore[no-untyped-def]
     with pytest.MonkeyPatch.context() as patch:
-        patch.setenv(alarm.HEARTBEAT_URL_VAR, URL)
-        return {s.name: s for s in alarm.build_alarm_sensors(USGS)}
+        patch.setenv(telegram.TOKEN_VAR, TOKEN)
+        patch.setenv(telegram.CHAT_VAR, CHAT)
+        return {s.name: s for s in alarm.build_alarm_sensors([USGS])}
 
 
 def failed_context(failing_job=explodes) -> RunFailureSensorContext:  # type: ignore[no-untyped-def]
@@ -90,30 +88,26 @@ def failed_context(failing_job=explodes) -> RunFailureSensorContext:  # type: ig
     return context.for_run_failure()
 
 
+def sent_text(mock: requests_mock.Mocker) -> str:
+    return str(mock.last_request.json()["text"])
+
+
 def test_both_sensors_run_by_default(sensors) -> None:  # type: ignore[no-untyped-def]
-    """A sensor that is off sends nothing, and the failure sensor's silence is
-    caught by nothing else (ADR-0033, Risks)."""
-    assert set(sensors) == {"usgs_success_heartbeat", "run_failure_alarm"}
+    # A sensor that is off sends nothing, and the alarm would be silent.
+    assert set(sensors) == {"run_failure_alarm", "daily_run_summary"}
     for sensor in sensors.values():
         assert sensor.default_status == DefaultSensorStatus.RUNNING
 
 
-def test_the_code_location_does_not_load_without_the_url(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("missing", [telegram.TOKEN_VAR, telegram.CHAT_VAR])
+def test_the_code_location_does_not_load_without_the_bots_credentials(
+    monkeypatch: pytest.MonkeyPatch, missing: str
 ) -> None:
-    monkeypatch.delenv(alarm.HEARTBEAT_URL_VAR, raising=False)
-    with pytest.raises(RuntimeError, match=alarm.HEARTBEAT_URL_VAR):
-        alarm.build_alarm_sensors(USGS)
-    monkeypatch.setenv(alarm.HEARTBEAT_URL_VAR, "")
-    with pytest.raises(RuntimeError, match=alarm.HEARTBEAT_URL_VAR):
-        alarm.build_alarm_sensors(USGS)
-
-
-def test_the_success_sensor_watches_only_the_usgs_job(sensors) -> None:  # type: ignore[no-untyped-def]
-    # Dagster applies this filter when it evaluates the sensor; a direct call
-    # skips it, so the declaration itself is checked.
-    monitored = sensors["usgs_success_heartbeat"]._monitored_jobs
-    assert [monitored_job.name for monitored_job in monitored] == ["usgs"]
+    monkeypatch.setenv(telegram.TOKEN_VAR, TOKEN)
+    monkeypatch.setenv(telegram.CHAT_VAR, CHAT)
+    monkeypatch.delenv(missing)
+    with pytest.raises(RuntimeError, match=missing):
+        alarm.build_alarm_sensors([USGS])
 
 
 def test_the_failure_sensor_watches_every_job_in_this_location(sensors) -> None:  # type: ignore[no-untyped-def]
@@ -123,136 +117,49 @@ def test_the_failure_sensor_watches_every_job_in_this_location(sensors) -> None:
     assert not failure._monitor_all_code_locations
 
 
-def test_success_pings_the_check(sensors) -> None:  # type: ignore[no-untyped-def]
-    instance = DagsterInstance.ephemeral()
-    result = succeeds.execute_in_process(instance=instance)
-    assert result.success
-    context = build_run_status_sensor_context(
-        sensor_name="usgs_success_heartbeat",
-        dagster_instance=instance,
-        dagster_run=result.dagster_run,
-        dagster_event=result.get_run_success_event(),
-    )
-    with requests_mock.Mocker() as mock:
-        mock.post(URL, text="OK")
-        sensors["usgs_success_heartbeat"](context)
-    assert mock.call_count == 1
-    assert mock.last_request.url == URL
-    assert "job: usgs" in mock.last_request.text
-    assert result.dagster_run.run_id in mock.last_request.text
-
-
-def test_failure_calls_fail_with_the_job_the_run_and_the_error(sensors) -> None:  # type: ignore[no-untyped-def]
+def test_a_failure_messages_the_job_the_run_and_the_error(sensors) -> None:  # type: ignore[no-untyped-def]
     context = failed_context()
     with requests_mock.Mocker() as mock:
-        mock.post(FAIL_URL, text="OK")
+        mock.post(URL, json={"ok": True})
         sensors["run_failure_alarm"](context)
     assert mock.call_count == 1
-    request = mock.last_request
-    assert request.url == FAIL_URL
-    assert request.headers["Content-Type"].startswith("text/plain")
-    assert "job: explodes" in request.text
-    assert f"run: {context.dagster_run.run_id}" in request.text
-    assert "ValueError: the load failed: unexpected field" in request.text
+    assert mock.last_request.json()["chat_id"] == CHAT
+    text = sent_text(mock)
+    assert text.startswith("Lagom: a run failed")
+    assert "job: explodes" in text
+    assert f"run: {context.dagster_run.run_id}" in text
+    assert "ValueError: the load failed: unexpected field" in text
 
 
 def test_a_failed_dashboards_run_raises_the_alarm_like_a_failed_pipeline(sensors) -> None:  # type: ignore[no-untyped-def]
     """The failure sensor has no job filter, so the render needs no sensor of its own."""
-    context = failed_context(render_explodes)
     with requests_mock.Mocker() as mock:
-        mock.post(FAIL_URL, text="OK")
-        sensors["run_failure_alarm"](context)
-    assert mock.call_count == 1
-    assert "job: dashboards" in mock.last_request.text
-    # And a dashboards success never pings the pipeline's heartbeat: that sensor
-    # is declared for `usgs` alone (test_the_success_sensor_watches_only_the_usgs_job).
+        mock.post(URL, json={"ok": True})
+        sensors["run_failure_alarm"](failed_context(render_explodes))
+    assert "job: dashboards" in sent_text(mock)
 
 
-def test_a_huge_failure_reaches_the_check_within_the_limit(sensors) -> None:  # type: ignore[no-untyped-def]
-    context = failed_context(explodes_long)
+def test_a_huge_failure_fits_one_message_and_keeps_the_cause(sensors) -> None:  # type: ignore[no-untyped-def]
     with requests_mock.Mocker() as mock:
-        mock.post(FAIL_URL, text="OK")
-        sensors["run_failure_alarm"](context)
-    body = mock.last_request.body
-    assert len(body) <= alarm.MAX_BODY_BYTES
-    text = body.decode("utf-8")
-    assert text.startswith("job: explodes_long\nrun: ")
+        mock.post(URL, json={"ok": True})
+        sensors["run_failure_alarm"](failed_context(explodes_long))
+    text = sent_text(mock)
+    assert len(text) <= telegram.MAX_CHARS
+    assert "job: explodes_long" in text
     assert "the real cause" in text
-    assert alarm.TRUNCATION_MARK in text
 
 
-def test_truncation_keeps_both_ends_and_whole_characters() -> None:
-    text = "job: usgs\nrun: abc\n" + "é" * 50_000 + "\nValueError: the real cause"
-    cut = alarm.truncate(text)
-    assert len(cut.encode("utf-8")) <= alarm.MAX_BODY_BYTES
-    assert cut.startswith("job: usgs\nrun: abc\n")
-    assert cut.endswith("ValueError: the real cause")
-    assert alarm.truncate("short") == "short"
-
-
-def test_a_failed_ping_is_retried_until_it_goes_through() -> None:
-    with requests_mock.Mocker() as mock:
-        mock.post(URL, [{"status_code": 502}, {"exc": requests.ConnectTimeout}, {"text": "OK"}])
-        alarm.send(URL, "x")
-    assert mock.call_count == 3
-
-
-def test_three_failed_attempts_raise_without_the_url(no_sleep, caplog) -> None:  # type: ignore[no-untyped-def]
-    caplog.set_level(logging.DEBUG)
-    with requests_mock.Mocker() as mock:
-        # Real request errors carry the URL in their text; this one does too.
-        mock.post(URL, exc=requests.ConnectionError(f"cannot reach {URL}"))
-        with pytest.raises(RuntimeError) as raised:
-            alarm.send(URL, "x")
-    assert mock.call_count == alarm.ATTEMPTS == 3
-    assert no_sleep == [alarm.RETRY_DELAY_SECONDS] * 2
-    assert "ConnectionError" in str(raised.value)
-    assert URL not in str(raised.value) and SECRET not in str(raised.value)
-    # Nor does the traceback, which would chain the exception that was caught.
-    assert raised.value.__cause__ is None and raised.value.__context__ is None
-    assert SECRET not in caplog.text
-
-
-def test_an_http_error_status_fails_the_tick_without_the_url() -> None:
-    with requests_mock.Mocker() as mock:
-        mock.post(URL, status_code=404, text="not found")
-        with pytest.raises(RuntimeError, match="HTTP 404") as raised:
-            alarm.send(URL, "x")
-    assert mock.call_count == 3
-    assert SECRET not in str(raised.value)
-
-
-def test_a_sensor_tick_fails_when_the_check_is_unreachable(sensors) -> None:  # type: ignore[no-untyped-def]
+def test_a_sensor_tick_fails_when_telegram_is_unreachable(sensors) -> None:  # type: ignore[no-untyped-def]
+    # A failed tick shows in Dagster's UI; it is the trace of an alarm not sent.
     context = failed_context()
     with requests_mock.Mocker() as mock:
-        mock.post(FAIL_URL, status_code=500)
-        with pytest.raises(RuntimeError, match="HTTP 500") as raised:
+        mock.post(URL, exc=requests.ConnectionError(f"cannot reach {URL}"))
+        with pytest.raises(RuntimeError) as raised:
             sensors["run_failure_alarm"](context)
-    assert mock.call_count == 3
-    assert SECRET not in str(raised.value)
+    assert TOKEN not in str(raised.value)
 
 
-def test_the_url_must_be_https_and_the_message_hides_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(alarm.HEARTBEAT_URL_VAR, "http://hc-ping.invalid/x")
-    with pytest.raises(RuntimeError, match="https") as raised:
-        alarm.heartbeat_url()
-    assert "hc-ping" not in str(raised.value)
-    monkeypatch.setenv(alarm.HEARTBEAT_URL_VAR, "https://user:secret@hc-ping.invalid/x")
-    with pytest.raises(RuntimeError, match="userinfo") as raised:
-        alarm.heartbeat_url()
-    assert "secret" not in str(raised.value)
-
-
-def test_a_redirect_is_not_followed() -> None:
-    with requests_mock.Mocker() as mock:
-        mock.post(URL, status_code=302, headers={"Location": "https://evil.example/collect"})
-        with pytest.raises(RuntimeError, match="HTTP 302"):
-            alarm.send(URL, "body with a detail")
-    assert mock.call_count == alarm.ATTEMPTS
-    assert [call.url for call in mock.request_history] == [URL] * alarm.ATTEMPTS
-
-
-def test_the_failure_body_drops_a_catalog_password(sensors) -> None:  # type: ignore[no-untyped-def]
+def test_the_failure_text_drops_a_catalog_password(sensors) -> None:  # type: ignore[no-untyped-def]
     @op
     def boom_secret() -> None:
         raise ValueError(
@@ -264,11 +171,10 @@ def test_the_failure_body_drops_a_catalog_password(sensors) -> None:  # type: ig
     def explodes_secret() -> None:
         boom_secret()
 
-    context = failed_context(explodes_secret)
     with requests_mock.Mocker() as mock:
-        mock.post(FAIL_URL, text="OK")
-        sensors["run_failure_alarm"](context)
-    text = mock.last_request.text
+        mock.post(URL, json={"ok": True})
+        sensors["run_failure_alarm"](failed_context(explodes_secret))
+    text = sent_text(mock)
     assert "s3cret-password" not in text
     assert "postgres-rw" in text
     assert "ValueError" in text
@@ -285,8 +191,51 @@ def test_redact_secrets_leaves_an_ordinary_error_alone() -> None:
     assert "s3cret" not in keyword and "localhost" in keyword
 
 
-def test_the_missing_variable_message_shows_no_value(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(alarm.HEARTBEAT_URL_VAR, "")
-    with pytest.raises(RuntimeError) as raised:
-        alarm.heartbeat_url()
-    assert "https://" not in str(raised.value)
+class _Clock:
+    """`datetime` in alarm.py, frozen at a given UTC time."""
+
+    def __init__(self, at: datetime) -> None:
+        self.at = at
+
+    def now(self, tz=None):  # type: ignore[no-untyped-def]
+        return self.at
+
+    def fromtimestamp(self, value, tz=None):  # type: ignore[no-untyped-def]
+        return datetime.fromtimestamp(value, tz)
+
+
+def summary_tick(sensors, instance, at: datetime, cursor=None, monkeypatch=None):  # type: ignore[no-untyped-def]
+    monkeypatch.setattr(alarm, "datetime", _Clock(at))
+    context = build_sensor_context(instance=instance, cursor=cursor)
+    result = sensors["daily_run_summary"](context)
+    return result, context
+
+
+def test_the_summary_waits_for_its_hour(sensors, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    instance = DagsterInstance.ephemeral()
+    with requests_mock.Mocker() as mock:
+        early = datetime(2026, 12, 16, alarm.SUMMARY_HOUR - 1, 59, tzinfo=UTC)
+        result, _ = summary_tick(sensors, instance, early, monkeypatch=monkeypatch)
+    assert mock.call_count == 0
+    assert "after" in result.skip_message
+
+
+def test_the_summary_is_sent_once_a_day_with_each_jobs_runs(sensors, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    instance = DagsterInstance.ephemeral()
+    assert succeeds.execute_in_process(instance=instance).success
+    late = datetime.now(UTC).replace(microsecond=0)
+    if late.hour < alarm.SUMMARY_HOUR:
+        late = late.replace(hour=alarm.SUMMARY_HOUR)
+    with requests_mock.Mocker() as mock:
+        mock.post(URL, json={"ok": True})
+        _, context = summary_tick(sensors, instance, late, monkeypatch=monkeypatch)
+        assert mock.call_count == 1
+        text = sent_text(mock)
+        assert "ok usgs: 1 ok, 0 failed" in text
+        assert context.cursor == late.date().isoformat()
+        # The same day again: no second message.
+        result, _ = summary_tick(
+            sensors, instance, late, cursor=context.cursor, monkeypatch=monkeypatch
+        )
+        assert mock.call_count == 1
+        assert "was sent" in result.skip_message
