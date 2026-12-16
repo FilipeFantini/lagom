@@ -424,6 +424,7 @@ defs = Definitions(
         verdicts,
         pages,
         docs,
+        portal,
     ],
     # Every step in the run's own process. The default executor starts each
     # step in a new Python process beside the run's, which holds Dagster, dlt
