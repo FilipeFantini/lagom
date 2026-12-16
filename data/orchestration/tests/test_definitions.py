@@ -477,9 +477,13 @@ def test_the_dashboards_job_is_queued_with_the_pipeline_and_in_its_own_group(def
     job = next(j for j in defs.resolve_all_job_defs() if j.name == "dashboards")
     assert job.tags["lagom/pipeline"] == "usgs"
     # One job, one Pod, one set of credentials: the documentation is the second
-    # step of the same run, after the reports, so a failure of it leaves them current.
-    assert job.asset_layer.executable_asset_keys == {key, docs}
+    # step of the same run, after the reports, so a failure of it leaves them current;
+    # the portal is the third, after the documentation it links to (ADR-0063).
+    portal = AssetKey(["dashboards", "portal"])
+    assert job.asset_layer.executable_asset_keys == {key, docs, portal}
     assert graph.get(docs).parent_keys == {key}
+    assert graph.get(portal).parent_keys == {docs}
+    assert portal not in usgs.asset_layer.executable_asset_keys
 
 
 @pytest.mark.parametrize("environment", ["prod"])
