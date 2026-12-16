@@ -129,15 +129,18 @@ restart drops bronze's earlier hours, which an incremental build would keep in g
 Two sensors run in the code server, both `RUNNING` from the start (a test
 asserts it: a sensor that is off sends nothing):
 
-- `usgs_success_heartbeat` pings the environment's Healthchecks.io check after
-  each successful `usgs` run. A missing ping is the alarm for "nothing runs".
-- `run_failure_alarm` calls the check's `/fail` after any failed run in this
-  code location, with the job, the run ID and the error as a plain-text body,
-  cut to 10,000 bytes (Healthchecks.io stores 100 kB). It e-mails at once.
+Each job has its own Healthchecks.io check, `lagom-<environment>-<job>`
+(`check_url` in `alarm.py`):
 
-`source_freshness` sends stale sources through `run_failure_alarm`. A successful
-`usgs` run can still clear an alert raised by a different job because the check
-is shared. See [Pipeline heartbeat](../../docs/runbook.md#pipeline-heartbeat).
+- `run_success_ping` pings a job's check after each of its successful runs. It
+  watches every job in `JOBS` (`definitions.py`), so a new job gets a check in
+  the change that adds it. A missing ping is the alarm for "this job stopped".
+- `run_failure_alarm` calls that job's check `/fail` after any failed run in
+  this code location, with the job, the run ID and the error as a plain-text
+  body, cut to 10,000 bytes (Healthchecks.io stores 100 kB). It e-mails at once.
+
+`source_freshness` sends stale sources through its own check, and only its own
+next success clears it. See [Pipeline heartbeat](../../docs/runbook.md#pipeline-heartbeat).
 
 Each call is tried three times, with a 10-second timeout, and then raises, so
 the sensor's tick fails and shows in the UI. Dagster still moves past the run
@@ -145,16 +148,19 @@ that tick was for, so a `/fail` that could not be sent is not retried later:
 the failed tick is the only trace, and for a failed `lake_maintenance` run
 nothing else raises the alarm.
 
-The ping URL is a secret: whoever has it can silence the alarm. It is read
-from `HEARTBEAT_URL` when the code location loads, and **the code location
-does not load without it**. Nothing prints it: a failed call reports only the
+The project's ping-key URL is a secret: whoever has it can silence the alarm. It is read
+from `HEALTHCHECKS_PING_URL` when the code location loads, with the
+environment's name from `LAGOM_ENVIRONMENT`, and **the code location does not
+load without either**. Nothing prints it: a failed call reports only the
 error's class or the HTTP status. The Pod's log level stays at INFO or above,
 because `urllib3`'s debug lines carry the URL's path.
 
-**Where it is set:** each environment's values give the code server
-`HEARTBEAT_URL` from the Secret `pipeline-heartbeat`, in the change that
-retired that environment's CronJob (both on 2026-11-07). An image with `alarm.py` is never pinned in an environment whose
-values do not set it.
+**Where it is set:** prod's values give the code server
+`HEALTHCHECKS_PING_URL` from the Secret `healthchecks-ping`. `HEARTBEAT_URL`
+(Secret `pipeline-heartbeat`) stays beside it only until the image that reads
+the new variable is deployed, so no deploy runs without an alarm; the next
+change removes it. An image is never pinned in an environment whose values do
+not set what it reads.
 Run Pods import this same module, so they too refuse to load without the
 variable. They receive it with the rest of the code server's environment, as
 ADR-0033 decision 5 records.
@@ -171,7 +177,8 @@ its own tag, and a run's Pod gets the two lists together
 | `LAGOM_LAKE_DATA_PATH`, `LAGOM_LAKE_METADATA_SCHEMA`, `PGSSLMODE` | the environment's values | the lake's bucket and schema, for dbt and maintenance |
 | `LAGOM_DUCKDB_MEMORY_LIMIT` | the `open_meteo_history` job's `dagster-k8s/config` tag (512MB), and a run's tag for a full refresh | DuckDB's memory limit in dbt's builds and in the lake maintenance; 256MB when unset ([warehouse](../warehouse/README.md#the-open-meteo-models)) |
 | `LAGOM_ENVIRONMENT` | prod's values (`prod`); `dev` for a local run | the environment's name, which no other variable gives: the Open-Meteo asset and the maintenance step read it, and fail naming it if it is missing or unknown. The code location loads without it, so `usgs` is unaffected |
-| `HEARTBEAT_URL` | the environment's values, from the Secret `pipeline-heartbeat` | the check's ping URL (a secret): required by the code location, so every run Pod holds it (ADR-0033 decision 5, still true) |
+| `HEALTHCHECKS_PING_URL` | prod's values, from the Secret `healthchecks-ping` | the project's ping-key URL (a secret): each job's check is `<url>/lagom-<environment>-<job>`; required by the code location, so every run Pod holds it (ADR-0033 decision 5) |
+| `HEARTBEAT_URL` | prod's values, from the Secret `pipeline-heartbeat` | the single check of the image deployed before per-job checks; removed once the new image runs |
 | `LAGOM_DASHBOARDS_BUCKET` | the environment's values | the bucket the pages are published to (`lagom-prod-dashboards`) |
 | `PG_URI` | each job's tag (`WRITER_ENV`), from `postgres-app` | the catalog owner's connection string |
 | `LAGOM_R2_ACCESS_KEY_ID`, `LAGOM_R2_SECRET_ACCESS_KEY`, `LAGOM_R2_ENDPOINT` | each job's tag, from `r2-lake` | the environment's R2 write token |
@@ -202,10 +209,11 @@ uv run dagster job execute -m lagom_orchestration.definitions -j usgs
 rm -rf "$T"
 ```
 
-The command above needs `HEARTBEAT_URL` too, because the code location does
-not load without it: add `HEARTBEAT_URL=https://hc-ping.invalid/local` to the
-`export` line, and `LAGOM_ENVIRONMENT=dev` for an Open-Meteo job or the
-maintenance (the five `dev` cities, 7 days of forecasts). The `.invalid` host never resolves, so nothing is pinged; and
+The command above needs `HEALTHCHECKS_PING_URL` and `LAGOM_ENVIRONMENT` too,
+because the code location does not load without them: add
+`HEALTHCHECKS_PING_URL=https://hc-ping.invalid/local LAGOM_ENVIRONMENT=dev` to the
+`export` line (`dev` also gives an Open-Meteo job or the maintenance the five
+`dev` cities and 7 days of forecasts). The `.invalid` host never resolves, so nothing is pinged; and
 the sensors only run under the daemon, which this command does not start.
 
 On the operator's Mac, 2026-10-28: 9,878 events loaded, dbt `PASS=33`, in 35 s,

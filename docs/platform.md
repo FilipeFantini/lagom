@@ -210,8 +210,9 @@ reach VictoriaMetrics yet; until they do, a failed run alarms through
 Healthchecks.io ([ADR-0033](adr/0033-dagster-alerts-through-healthchecks.md)).
 
 **From outside the node.** Healthchecks.io is the dead-man's switch: a
-check that expects a ping, and alarms when it stops. It is pinged after each
-successful `usgs` run, so it reports the node, or the pipeline, going silent.
+check that expects a ping, and alarms when it stops. Each job has its own
+check, pinged after each of its successful runs, so it reports the node, or
+any one job, going silent.
 It is the only alarm that survives the node, and the only one that sees
 Grafana itself stop.
 

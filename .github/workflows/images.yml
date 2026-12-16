@@ -49,15 +49,15 @@ jobs:
           # context is the repository root and its Dockerfile is named.
           # It has no entrypoint (the chart passes the whole command), so its
           # smoke test loads the definitions, as the code server does: first
-          # without HEARTBEAT_URL, which must fail (ADR-0033), then with a
-          # placeholder that is never called, which must load; then dbt Charts
+          # without HEALTHCHECKS_PING_URL and LAGOM_ENVIRONMENT, which must fail
+          # (ADR-0033), then with a placeholder that is never called, which must load; then dbt Charts
           # (`dct`, for the `dashboards` job) must run.
           - name: orchestration
             context: .
             file: data/orchestration/Dockerfile
             smoke: >-
               ! python -c 'import lagom_orchestration.definitions' 2>/dev/null &&
-              HEARTBEAT_URL=https://hc-ping.invalid/smoke python -c 'import lagom_orchestration.definitions' &&
+              HEALTHCHECKS_PING_URL=https://hc-ping.invalid/smoke LAGOM_ENVIRONMENT=prod python -c 'import lagom_orchestration.definitions' &&
               dct --version
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -108,15 +108,15 @@ jobs:
           # context is the repository root and its Dockerfile is named.
           # It has no entrypoint (the chart passes the whole command), so its
           # smoke test loads the definitions, as the code server does: first
-          # without HEARTBEAT_URL, which must fail (ADR-0033), then with a
-          # placeholder that is never called, which must load; then dbt Charts
+          # without HEALTHCHECKS_PING_URL and LAGOM_ENVIRONMENT, which must fail
+          # (ADR-0033), then with a placeholder that is never called, which must load; then dbt Charts
           # (`dct`, for the `dashboards` job) must run.
           - name: orchestration
             context: .
             file: data/orchestration/Dockerfile
             smoke: >-
               ! python -c 'import lagom_orchestration.definitions' 2>/dev/null &&
-              HEARTBEAT_URL=https://hc-ping.invalid/smoke python -c 'import lagom_orchestration.definitions' &&
+              HEALTHCHECKS_PING_URL=https://hc-ping.invalid/smoke LAGOM_ENVIRONMENT=prod python -c 'import lagom_orchestration.definitions' &&
               dct --version
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

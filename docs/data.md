@@ -183,8 +183,8 @@ A second history run on the same day, launched by hand, would pass the daily lim
 The [runbook](runbook.md#the-open-meteo-jobs) says how to operate them.
 
 The [pipeline heartbeat](runbook.md#pipeline-heartbeat) verifies that runs keep
-succeeding. A failure sends its run identifier and redacted error to the same
-Healthchecks.io check. The writer jobs still use the catalog owner's
+succeeding. A failure sends its run identifier and redacted error to the
+failed job's own Healthchecks.io check. The writer jobs still use the catalog owner's
 connection string and a shared write token for the environment's lake. See
 [ADR-0044](adr/0044-per-job-credentials-and-the-dashboards-publishing-path.md)
 for the per-job credential design and the remaining boundaries.

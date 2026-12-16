@@ -33,7 +33,8 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "LAGOM_R2_ACCESS_KEY_ID": "test",
         "LAGOM_R2_SECRET_ACCESS_KEY": "test",
         "LAGOM_R2_ENDPOINT": "https://test.invalid",
-        "HEARTBEAT_URL": PING,
+        "HEALTHCHECKS_PING_URL": PING,
+        "LAGOM_ENVIRONMENT": "prod",
     }.items():
         monkeypatch.setenv(key, value)
     project = tmp_path / "warehouse"
@@ -114,9 +115,9 @@ def test_freshness_thresholds_and_alarm(
             dagster_run=result.dagster_run,
             dagster_event=result.get_run_failure_event(),
         ).for_run_failure()
-        _, failure_alarm = build_alarm_sensors(define_asset_job("usgs"))
+        _, failure_alarm = build_alarm_sensors([define_asset_job("usgs")])
         with Mocker() as http:
-            request = http.post(f"{PING}/fail", status_code=200)
+            request = http.post(f"{PING}/lagom-prod-freshness_test/fail", status_code=200)
             failure_alarm(context)
             assert request.call_count == 1
             assert message in request.last_request.text

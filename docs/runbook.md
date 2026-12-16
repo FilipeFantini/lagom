@@ -567,58 +567,66 @@ it enters history or is exposed elsewhere, then seal a replacement.
 
 ### Pipeline heartbeat
 
-Prod's Dagster reports to its check at Healthchecks.io
-([ADR-0018](adr/0018-pipeline-heartbeat.md),
-[ADR-0033](adr/0033-dagster-alerts-through-healthchecks.md)). The sensor
-`usgs_success_heartbeat` pings it after each successful `usgs` run, so a
-missing ping is the alarm for "nothing runs"; `run_failure_alarm` calls its
-`/fail` with the job, the run ID and the error as soon as any run fails, so
-the check goes down at once. Configure these checks in its console:
+Prod's Dagster reports to Healthchecks.io, one check per job
+([ADR-0033](adr/0033-dagster-alerts-through-healthchecks.md),
+[ADR-0059](adr/0059-observability-every-stage-and-the-node.md), decision 3).
+The sensor `run_success_ping` pings a job's check after each of its successful
+runs, so a missing ping means that job stopped; `run_failure_alarm` calls the
+job's `/fail` with the job, the run ID and the error as soon as a run fails, so
+that check goes down at once and only that job's next success clears it.
 
-- One check, `lagom-usgs-prod`.
-- Schedule: *Cron*, `0 6,18 * * *`, time zone UTC, the `usgs` schedule.
-- Grace: 20 minutes. Review duration in Dagster if normal runs approach it.
-- Integration: e-mail to the operator.
+A check's address is the project's ping-key URL and the check's slug:
+`https://hc-ping.com/<ping-key>/lagom-prod-<job>`. The ping key is a secret:
+whoever has it can report a success for any check.
 
-Open-Meteo shares the check. If ingestion or verdicts stop,
-the hourly `source_freshness` run detects it after the corresponding data
-passes its [error threshold](../data/warehouse/README.md#tests). Its failure
-report gives the source, age and newest timestamp when dbt could measure
-them. A backfill can legitimately report stale history until it catches up.
-The next successful `usgs` run clears the shared check. If the freshness
-schedule itself stops, its absence is visible in Dagster.
+**The checks.** In the Healthchecks.io project, under *Settings → API Access*,
+create the project's *ping key* once. Then create one check per job, with
+*Cron* schedules in UTC that match `data/orchestration/lagom_orchestration/definitions.py`,
+and e-mail to the operator as the integration. The grace covers the run, and
+the wait for the single run slot behind `open_meteo_history` (up to an hour):
 
-After an image is pinned, inspect a `source_freshness` run and its
-`resident memory peak` and `memory peak of the run's container` logs. For a
-stale source, match the failed run ID in the `run_failure_alarm`
-sensor tick to the check's `/fail` event. Use a source that is already
-stale or arrange an approved drill before intentionally delaying a job.
+| Slug | Cron (UTC) | Grace | Longest run (2026-12-03 to 12-16) |
+|---|---|---|---|
+| `lagom-prod-usgs` | `0 6,18 * * *` | 30 min | 0.7 min |
+| `lagom-prod-dashboards` | `0 6,18 * * *` (it follows `usgs`) | 45 min | 1.9 min |
+| `lagom-prod-open_meteo_live` | `20 */2 * * *` | 75 min | 7.6 min |
+| `lagom-prod-open_meteo_history` | `40 3 * * *` | 75 min | 57.5 min |
+| `lagom-prod-lake_maintenance` | `15 4 * * *` | 60 min | 2.3 min |
+| `lagom-prod-source_freshness` | `50 * * * *` | 75 min | 0.5 min |
 
-The check's schedule must match the `usgs` schedule in
-`data/orchestration/lagom_orchestration/definitions.py`. Change it by hand in
-the console **before** a schedule change reaches the environment: until both
-agree, a check on the old cron alarms falsely, or one on a looser cron misses
-an outage.
+A job added to `JOBS` needs its check before its image is pinned: a ping to a
+slug that does not exist answers 404, and the sensor's tick fails.
+Change a check's cron in the console **before** the schedule change reaches
+prod: until both agree, a check on the old cron alarms falsely, or one on a
+looser cron misses an outage.
 
-**Seal the ping URL.** The URL is a secret — whoever has it
-can report a success — so it is pasted when the command waits, never typed on
-the command line. It reaches the code server as `HEARTBEAT_URL`
+**Seal the ping-key URL.** Paste it when the command waits, never on the
+command line. It reaches the code server as `HEALTHCHECKS_PING_URL`
 (`infra/dagster-prod/values.yaml`):
 
 ```bash
-read -rs HC_URL && kubectl --context <node-name> create secret generic pipeline-heartbeat -n prod \
+read -rs HC_URL && kubectl --context <node-name> create secret generic healthchecks-ping -n prod \
   --from-literal=url="$HC_URL" --dry-run=client -o yaml \
-  | kubeseal --context <node-name> --format yaml > infra/postgres-prod/pipeline-heartbeat-sealed.yaml; unset HC_URL
+  | kubeseal --context <node-name> --format yaml > infra/postgres-prod/healthchecks-ping-sealed.yaml; unset HC_URL
 ```
+
+The value is `https://hc-ping.com/<ping-key>`, with no slug and no trailing
+slash. Until the image that reads it is deployed, the old `HEARTBEAT_URL`
+(Secret `pipeline-heartbeat`, check `lagom-usgs-prod`) stays beside it, so the
+change never leaves prod without an alarm. Once the new image runs and every
+check has received a ping, a follow-up change removes `HEARTBEAT_URL`, its
+SealedSecret, and the old check in the console.
 
 **Verify** after the change reaches the namespace:
 
-1. The code server Pod is ready: it does not start without `HEARTBEAT_URL`.
-   In prod, *Automation → Sensors* shows both sensors running.
-2. After the next `usgs` run, the daemon logs
-   `Sensor "usgs_success_heartbeat" acted on run status SUCCESS of run <id>`
-   (`kubectl -n prod logs deploy/dagster-daemon`), and the check turns
-   *up*, with the run's ID in the ping's body.
+1. The code server Pod is ready: it does not start without
+   `HEALTHCHECKS_PING_URL` and `LAGOM_ENVIRONMENT`. In prod,
+   *Automation → Sensors* shows `run_success_ping` and `run_failure_alarm`
+   running.
+2. After each job's next scheduled run, its check turns *up* with the run's ID
+   in the ping's body, and the daemon logs
+   `Sensor "run_success_ping" acted on run status SUCCESS of run <id>`
+   (`kubectl -n prod logs deploy/dagster-daemon`).
 3. To prove `/fail`, use an approved failure drill. Launch one failing run:
    on the `usgs` job page,
    *Materialize all* ▾ → *Open launchpad* → *Edit tags*, and give the tag
@@ -630,15 +638,15 @@ read -rs HC_URL && kubectl --context <node-name> create secret generic pipeline-
    {"container_config": {"resources": {"requests": {"cpu": "50m", "memory": "768Mi"}, "limits": {"memory": "1Gi"}}, "env": [{"name": "DESTINATION__DUCKLAKE__CREDENTIALS__CATALOG", "value": "postgresql://alarm-test.invalid/none"}]}}
    ```
 
-   The daemon logs `Sensor "run_failure_alarm" acted on run status FAILURE`,
-   the check goes *down* and e-mails, and the next scheduled run clears it.
+   `lagom-prod-usgs` goes *down* and e-mails, every other check stays *up*,
+   and the next scheduled `usgs` run clears it.
 
-**When the e-mail arrives:** a `/fail` carries the job, the run ID and the
-error in its body (*Events* of the check in the console). A missing ping
-means no `usgs` run succeeded: check the run list in the UI, then
-*Automation → Sensors* for a failed tick, then the daemon and the code server
-Pods. A `/fail` that could not be sent after three attempts leaves only a
-failed tick in the UI (ADR-0033, decision 6).
+**When the e-mail arrives:** its subject names the job's check. A `/fail`
+carries the job, the run ID and the error in its body (*Events* of the check in
+the console). A missing ping means no run of that job succeeded: check the run
+list in the UI, then *Automation → Sensors* for a failed tick, then the daemon
+and the code server Pods. A `/fail` that could not be sent after three attempts
+leaves only a failed tick in the UI (ADR-0033, decision 6).
 
 ### The catalog's read-only role
 
