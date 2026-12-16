@@ -43,10 +43,11 @@ def defs(tmp_path_factory: pytest.TempPathFactory):  # type: ignore[no-untyped-d
         check=True,
         env={**os.environ, **PARSE_ENV},
     )
-    # The code location refuses to load without the alarm's ping URL (ADR-0033);
-    # the sensors capture it when the module is imported.
+    # The code location refuses to load without the alarm's Telegram credentials (ADR-0062);
+    # the sensors capture them when the module is imported.
     with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("HEARTBEAT_URL", "https://hc-ping.invalid/test")
+        patch.setenv("TELEGRAM_BOT_TOKEN", "1:test")
+        patch.setenv("TELEGRAM_CHAT_ID", "0")
         from lagom_orchestration.definitions import defs
 
     return defs
@@ -100,19 +101,19 @@ def test_dbt_tests_are_exposed_as_asset_checks(defs) -> None:  # type: ignore[no
 
 def test_the_alarm_sensors_are_registered_and_running(defs) -> None:  # type: ignore[no-untyped-def]
     assert {s.name for s in defs.sensors} == {
-        "usgs_success_heartbeat",
+        "daily_run_summary",
         "run_failure_alarm",
         "render_dashboards_after_usgs",
     }
     assert all(s.default_status == DefaultSensorStatus.RUNNING for s in defs.sensors)
 
 
-def test_the_code_location_does_not_load_without_the_ping_url(defs) -> None:  # type: ignore[no-untyped-def]
+def test_the_code_location_does_not_load_without_the_bot_token(defs) -> None:  # type: ignore[no-untyped-def]
     """The real load path: a code server started without the variable stops.
 
     `defs` is requested so the dbt manifest the module reads already exists.
     """
-    env = {k: v for k, v in os.environ.items() if k != "HEARTBEAT_URL"}
+    env = {k: v for k, v in os.environ.items() if k != "TELEGRAM_BOT_TOKEN"}
     env["PYTHONPATH"] = os.pathsep.join(sys.path)
     done = subprocess.run(
         [sys.executable, "-c", "import lagom_orchestration.definitions"],
@@ -121,22 +122,25 @@ def test_the_code_location_does_not_load_without_the_ping_url(defs) -> None:  # 
         text=True,
     )
     assert done.returncode != 0
-    assert "HEARTBEAT_URL is not set or is empty" in done.stderr
+    assert "TELEGRAM_BOT_TOKEN is not set or is empty" in done.stderr
 
 
-def test_the_code_location_loads_with_only_the_ping_url(defs, tmp_path) -> None:  # type: ignore[no-untyped-def]
+def test_the_code_location_loads_with_only_the_telegram_credentials(defs, tmp_path) -> None:  # type: ignore[no-untyped-def]
     """What the code server and an untagged run hold is enough to import the module.
 
     The credentials are not in the code server's environment (ADR-0044), so the
-    module must not read one when it loads. The process gets the ping URL and
-    nothing else of the platform's: no catalog, no R2 key, no dlt variable.
+    module must not read one when it loads. The process gets the Telegram
+    credentials and nothing else of the platform's: no catalog, no R2 key,
+    no dlt variable.
     """
     env = {
         "PATH": os.environ["PATH"],
         "HOME": str(tmp_path),
         "PYTHONPATH": os.pathsep.join(sys.path),
-        "HEARTBEAT_URL": "https://hc-ping.invalid/test",
+        "TELEGRAM_BOT_TOKEN": "1:test",
+        "TELEGRAM_CHAT_ID": "0",
     }
+    assert "HEARTBEAT_URL" not in env
     done = subprocess.run(
         [sys.executable, "-c", "import lagom_orchestration.definitions"],
         env=env,
@@ -236,9 +240,17 @@ def _run_pod_env(job, code_location_env):  # type: ignore[no-untyped-def]
 # What the code server holds: what it needs to load, which a run's process needs too.
 LOADING_ENV = [
     {
+        "name": "TELEGRAM_BOT_TOKEN",
+        "valueFrom": {"secretKeyRef": {"name": "dagster-telegram", "key": "bot-token"}},
+    },
+    {
+        "name": "TELEGRAM_CHAT_ID",
+        "valueFrom": {"secretKeyRef": {"name": "dagster-telegram", "key": "chat-id"}},
+    },
+    {
         "name": "HEARTBEAT_URL",
         "valueFrom": {"secretKeyRef": {"name": "pipeline-heartbeat", "key": "url"}},
-    }
+    },
 ]
 WRITER_SECRETS = {
     "PG_URI": ("postgres-app", "uri"),
@@ -260,6 +272,7 @@ def test_the_writing_jobs_pods_get_the_owner_and_write_credentials(defs) -> None
         # The code server's own variable is still there, and the composed
         # variables follow the Secrets they read: Kubernetes expands $(NAME)
         # only from variables defined above it.
+        assert env["TELEGRAM_BOT_TOKEN"].value_from.secret_key_ref.name == "dagster-telegram"
         assert env["HEARTBEAT_URL"].value_from.secret_key_ref.name == "pipeline-heartbeat"
         names = list(env)
         for name, value in {k: v.value for k, v in env.items() if v.value}.items():
@@ -314,6 +327,8 @@ PIPELINE_ENV_NAMES = {
     "LAGOM_LAKE_CATALOG",
     "LAGOM_LAKE_DATA_PATH",
     "LAGOM_LAKE_METADATA_SCHEMA",
+    "TELEGRAM_BOT_TOKEN",
+    "TELEGRAM_CHAT_ID",
     "HEARTBEAT_URL",
 }
 
@@ -334,7 +349,11 @@ def test_the_code_server_holds_no_credential_but_the_ping_url(defs, environment)
     secrets = {
         e["name"]: e["valueFrom"]["secretKeyRef"]["name"] for e in code_server if "valueFrom" in e
     }
-    assert secrets == {"HEARTBEAT_URL": "pipeline-heartbeat"}
+    assert secrets == {
+        "TELEGRAM_BOT_TOKEN": "dagster-telegram",
+        "TELEGRAM_CHAT_ID": "dagster-telegram",
+        "HEARTBEAT_URL": "pipeline-heartbeat",
+    }
     assert not any("$(" in e.get("value", "") for e in code_server)
 
     # A Pod from the code server's environment alone: no owner, no R2 token.
@@ -423,6 +442,8 @@ def test_the_dashboards_pod_holds_the_readers_credentials_and_no_writers(  # typ
     # run's process writes its events to Dagster's metadata database.
     assert secrets == {
         **READER_SECRETS,
+        "TELEGRAM_BOT_TOKEN": ("dagster-telegram", "bot-token"),
+        "TELEGRAM_CHAT_ID": ("dagster-telegram", "chat-id"),
         "HEARTBEAT_URL": ("pipeline-heartbeat", "url"),
         "DAGSTER_PG_PASSWORD": ("dagster-db", "postgresql-password"),
     }
@@ -485,6 +506,8 @@ def test_source_freshness_has_only_lake_reader_credentials(defs, environment) ->
             for name, value in READER_SECRETS.items()
             if not name.startswith("LAGOM_DASHBOARDS_")
         },
+        "TELEGRAM_BOT_TOKEN": ("dagster-telegram", "bot-token"),
+        "TELEGRAM_CHAT_ID": ("dagster-telegram", "chat-id"),
         "HEARTBEAT_URL": ("pipeline-heartbeat", "url"),
         "DAGSTER_PG_PASSWORD": ("dagster-db", "postgresql-password"),
     }

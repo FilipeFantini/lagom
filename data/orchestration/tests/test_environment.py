@@ -45,7 +45,8 @@ def test_the_code_location_loads_without_the_variable(tmp_path) -> None:  # type
         "PATH": os.environ["PATH"],
         "HOME": str(tmp_path),
         "PYTHONPATH": os.pathsep.join(sys.path),
-        "HEARTBEAT_URL": "https://hc-ping.invalid/test",
+        "TELEGRAM_BOT_TOKEN": "1:test",
+        "TELEGRAM_CHAT_ID": "0",
     }
     assert ENVIRONMENT_VAR not in env
     done = subprocess.run(

@@ -72,6 +72,7 @@ POD = {
     "LAGOM_DASHBOARDS_SECRET_ACCESS_KEY": "bucket-secret",
     "LAGOM_DASHBOARDS_ENDPOINT": "https://bucket.invalid",
     "HEARTBEAT_URL": "https://hc-ping.invalid/ping",
+    "TELEGRAM_BOT_TOKEN": "999:leak-test-token",
     "DO_NOT_TRACK": "1",
     "DBT_SEND_ANONYMOUS_USAGE_STATS": "false",
 }
@@ -188,6 +189,7 @@ def test_dct_and_the_check_get_the_lakes_variables_and_nothing_else(
         # The bucket's token, the ping URL: not for a tool we do not control.
         assert not {n for n in names if n.startswith("LAGOM_DASHBOARDS_")}, call["tool"]
         assert "HEARTBEAT_URL" not in names, call["tool"]
+        assert "TELEGRAM_BOT_TOKEN" not in names, call["tool"]
         # Telemetry stays on in the cluster (ADR-0044, decision 9): the step
         # does not turn it off, whatever the Pod's environment says.
         assert "DO_NOT_TRACK" not in names, call["tool"]
@@ -578,6 +580,7 @@ SECRET_VARIABLES = [
     "LAGOM_DASHBOARDS_SECRET_ACCESS_KEY",
     "LAGOM_DASHBOARDS_ENDPOINT",
     "HEARTBEAT_URL",
+    "TELEGRAM_BOT_TOKEN",
 ]
 
 
