@@ -46,7 +46,8 @@ def defs(tmp_path_factory: pytest.TempPathFactory):  # type: ignore[no-untyped-d
     # The code location refuses to load without the alarm's ping URL (ADR-0033);
     # the sensors capture it when the module is imported.
     with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("HEARTBEAT_URL", "https://hc-ping.invalid/test")
+        patch.setenv("HEALTHCHECKS_PING_URL", "https://hc-ping.invalid/test")
+        patch.setenv("LAGOM_ENVIRONMENT", "prod")
         from lagom_orchestration.definitions import defs
 
     return defs
@@ -100,7 +101,7 @@ def test_dbt_tests_are_exposed_as_asset_checks(defs) -> None:  # type: ignore[no
 
 def test_the_alarm_sensors_are_registered_and_running(defs) -> None:  # type: ignore[no-untyped-def]
     assert {s.name for s in defs.sensors} == {
-        "usgs_success_heartbeat",
+        "run_success_ping",
         "run_failure_alarm",
         "render_dashboards_after_usgs",
     }
@@ -112,7 +113,7 @@ def test_the_code_location_does_not_load_without_the_ping_url(defs) -> None:  # 
 
     `defs` is requested so the dbt manifest the module reads already exists.
     """
-    env = {k: v for k, v in os.environ.items() if k != "HEARTBEAT_URL"}
+    env = {k: v for k, v in os.environ.items() if k != "HEALTHCHECKS_PING_URL"}
     env["PYTHONPATH"] = os.pathsep.join(sys.path)
     done = subprocess.run(
         [sys.executable, "-c", "import lagom_orchestration.definitions"],
@@ -121,7 +122,7 @@ def test_the_code_location_does_not_load_without_the_ping_url(defs) -> None:  # 
         text=True,
     )
     assert done.returncode != 0
-    assert "HEARTBEAT_URL is not set or is empty" in done.stderr
+    assert "HEALTHCHECKS_PING_URL is not set or is empty" in done.stderr
 
 
 def test_the_code_location_loads_with_only_the_ping_url(defs, tmp_path) -> None:  # type: ignore[no-untyped-def]
@@ -135,7 +136,8 @@ def test_the_code_location_loads_with_only_the_ping_url(defs, tmp_path) -> None:
         "PATH": os.environ["PATH"],
         "HOME": str(tmp_path),
         "PYTHONPATH": os.pathsep.join(sys.path),
-        "HEARTBEAT_URL": "https://hc-ping.invalid/test",
+        "HEALTHCHECKS_PING_URL": "https://hc-ping.invalid/test",
+        "LAGOM_ENVIRONMENT": "prod",
     }
     done = subprocess.run(
         [sys.executable, "-c", "import lagom_orchestration.definitions"],
@@ -238,7 +240,11 @@ LOADING_ENV = [
     {
         "name": "HEARTBEAT_URL",
         "valueFrom": {"secretKeyRef": {"name": "pipeline-heartbeat", "key": "url"}},
-    }
+    },
+    {
+        "name": "HEALTHCHECKS_PING_URL",
+        "valueFrom": {"secretKeyRef": {"name": "healthchecks-ping", "key": "url"}},
+    },
 ]
 WRITER_SECRETS = {
     "PG_URI": ("postgres-app", "uri"),
@@ -261,6 +267,7 @@ def test_the_writing_jobs_pods_get_the_owner_and_write_credentials(defs) -> None
         # variables follow the Secrets they read: Kubernetes expands $(NAME)
         # only from variables defined above it.
         assert env["HEARTBEAT_URL"].value_from.secret_key_ref.name == "pipeline-heartbeat"
+        assert env["HEALTHCHECKS_PING_URL"].value_from.secret_key_ref.name == "healthchecks-ping"
         names = list(env)
         for name, value in {k: v.value for k, v in env.items() if v.value}.items():
             for reference in re.findall(r"\$\((\w+)\)", value):
@@ -315,6 +322,7 @@ PIPELINE_ENV_NAMES = {
     "LAGOM_LAKE_DATA_PATH",
     "LAGOM_LAKE_METADATA_SCHEMA",
     "HEARTBEAT_URL",
+    "HEALTHCHECKS_PING_URL",
 }
 
 
@@ -334,7 +342,10 @@ def test_the_code_server_holds_no_credential_but_the_ping_url(defs, environment)
     secrets = {
         e["name"]: e["valueFrom"]["secretKeyRef"]["name"] for e in code_server if "valueFrom" in e
     }
-    assert secrets == {"HEARTBEAT_URL": "pipeline-heartbeat"}
+    assert secrets == {
+        "HEARTBEAT_URL": "pipeline-heartbeat",
+        "HEALTHCHECKS_PING_URL": "healthchecks-ping",
+    }
     assert not any("$(" in e.get("value", "") for e in code_server)
 
     # A Pod from the code server's environment alone: no owner, no R2 token.
@@ -424,6 +435,7 @@ def test_the_dashboards_pod_holds_the_readers_credentials_and_no_writers(  # typ
     assert secrets == {
         **READER_SECRETS,
         "HEARTBEAT_URL": ("pipeline-heartbeat", "url"),
+        "HEALTHCHECKS_PING_URL": ("healthchecks-ping", "url"),
         "DAGSTER_PG_PASSWORD": ("dagster-db", "postgresql-password"),
     }
     assert {name for name, _ in secrets.values()}.isdisjoint({"postgres-app", "r2-lake"})
@@ -486,6 +498,7 @@ def test_source_freshness_has_only_lake_reader_credentials(defs, environment) ->
             if not name.startswith("LAGOM_DASHBOARDS_")
         },
         "HEARTBEAT_URL": ("pipeline-heartbeat", "url"),
+        "HEALTHCHECKS_PING_URL": ("healthchecks-ping", "url"),
         "DAGSTER_PG_PASSWORD": ("dagster-db", "postgresql-password"),
     }
     catalog = next(e.value for e in pod if e.name == "LAGOM_LAKE_CATALOG")
