@@ -206,9 +206,9 @@ def delete_expired_verdicts(
 ) -> int:
     """Delete the verdicts of the issues older than `retention_days` before `now`; return the rows.
 
-    The same cut-off as the forecasts', on the issue's time. Only `verdict_hourly`: the
-    permanent `verdict_kept` is another table and is not named here. The table must exist
-    (`verdict_table_exists`), and a second run deletes nothing more.
+    The same cut-off as the forecasts', on the issue's time. Only `endurance_verdict_by_issue`:
+    the permanent `endurance_verdict_kept` is another table and is not named here. The table must
+    exist (`verdict_table_exists`), and a second run deletes nothing more.
     """
     return _delete_counted(connection, verdict_retention_statements(retention_days, now, alias))
 
