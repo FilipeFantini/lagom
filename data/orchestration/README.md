@@ -7,7 +7,7 @@ One image, `lagom-orchestration`, runs both the code server and every run Pod.
 |---|---|
 | `lagom_orchestration/definitions.py` | The `Definitions`: each source's assets, the dbt project as assets, the jobs and their schedules |
 | `lagom_orchestration/environment.py` | Which environment a run is in (`LAGOM_ENVIRONMENT`) and what the Open-Meteo source does there: its cities and how long it keeps forecasts |
-| `lagom_orchestration/alarm.py` | The two sensors that raise the alarm through Healthchecks.io ([ADR-0033](../../docs/adr/0033-dagster-alerts-through-healthchecks.md)) |
+| `lagom_orchestration/alarm.py` | The two sensors that report to the operator's Telegram chat: a failed run at once, a daily summary ([ADR-0062](../../docs/adr/0062-healthchecks-watches-the-platform-and-pipelines-report-to-telegram.md)) |
 | `lagom_orchestration/freshness.py` | The hourly read-only `dbt source freshness` run and its operator-facing failure message |
 | `lagom_orchestration/observability.py` | The stage and project tags and the gold table measurements emitted by dbt assets |
 | `lagom_orchestration/dashboards.py` | The `dashboards` job's step (render, check, watermark, upload to R2) and the sensor that starts it after each `usgs` run ([ADR-0044](../../docs/adr/0044-per-job-credentials-and-the-dashboards-publishing-path.md)) |
@@ -125,36 +125,38 @@ a run has. No job or schedule sets it; the
 restart tag, `lagom/open-meteo-restart: true`, makes the build a `--full-refresh` too: the
 restart drops bronze's earlier hours, which an incremental build would keep in gold.
 
-**The alarm** ([ADR-0033](../../docs/adr/0033-dagster-alerts-through-healthchecks.md)).
+**The alarm** ([ADR-0062](../../docs/adr/0062-healthchecks-watches-the-platform-and-pipelines-report-to-telegram.md)).
 Two sensors run in the code server, both `RUNNING` from the start (a test
-asserts it: a sensor that is off sends nothing):
+asserts it: a sensor that is off sends nothing), and they message the
+operator's Telegram chat through the bot Grafana uses (`telegram.py`):
 
-- `usgs_success_heartbeat` pings the environment's Healthchecks.io check after
-  each successful `usgs` run. A missing ping is the alarm for "nothing runs".
-- `run_failure_alarm` calls the check's `/fail` after any failed run in this
-  code location, with the job, the run ID and the error as a plain-text body,
-  cut to 10,000 bytes (Healthchecks.io stores 100 kB). It e-mails at once.
+- `run_failure_alarm`, after any failed run in this code location: the job,
+  the run ID and the error, redacted (`redact.py`) and cut to Telegram's
+  limit, keeping both ends. `source_freshness` reports stale sources this way.
+- `daily_run_summary`, once a day after 21:00 UTC: each job in `JOBS`
+  (`definitions.py`) with its successes and failures of the last 24 hours, and
+  the jobs with no success named first (`run_summary.py`). A job added to
+  `JOBS` appears with no other change.
 
-`source_freshness` sends stale sources through `run_failure_alarm`. A successful
-`usgs` run can still clear an alert raised by a different job because the check
-is shared. See [Pipeline heartbeat](../../docs/runbook.md#pipeline-heartbeat).
+Each message is tried three times, with a 10-second timeout, and then raises,
+so the sensor's tick fails and shows in the UI. Dagster still moves past the
+run that tick was for, so a failure message that could not be sent is not
+retried later: the failed tick is the only trace.
 
-Each call is tried three times, with a 10-second timeout, and then raises, so
-the sensor's tick fails and shows in the UI. Dagster still moves past the run
-that tick was for, so a `/fail` that could not be sent is not retried later:
-the failed tick is the only trace, and for a failed `lake_maintenance` run
-nothing else raises the alarm.
+Healthchecks.io is not called from here: Grafana's Watchdog rule pings it, so
+it reports the platform going silent ([Pipeline heartbeat](../../docs/runbook.md#pipeline-heartbeat)).
 
-The ping URL is a secret: whoever has it can silence the alarm. It is read
-from `HEARTBEAT_URL` when the code location loads, and **the code location
-does not load without it**. Nothing prints it: a failed call reports only the
-error's class or the HTTP status. The Pod's log level stays at INFO or above,
-because `urllib3`'s debug lines carry the URL's path.
+The bot's token is a secret: it sits in the API's URL. It is read with the
+chat's ID when the code location loads, and **the code location does not load
+without them**. Nothing prints it: a failed call reports only the error's
+class, the HTTP status or Telegram's refusal. The Pod's log level stays at INFO
+or above, because `urllib3`'s debug lines carry the URL's path.
 
-**Where it is set:** each environment's values give the code server
-`HEARTBEAT_URL` from the Secret `pipeline-heartbeat`, in the change that
-retired that environment's CronJob (both on 2026-11-07). An image with `alarm.py` is never pinned in an environment whose
-values do not set it.
+**Where it is set:** prod's values give the code server `TELEGRAM_BOT_TOKEN`
+and `TELEGRAM_CHAT_ID` from the Secret `dagster-telegram`. `HEARTBEAT_URL`
+(Secret `pipeline-heartbeat`) stays beside them only until the image that no
+longer reads it is deployed; the next change removes it. An image is never
+pinned where the values do not set what it reads.
 Run Pods import this same module, so they too refuse to load without the
 variable. They receive it with the rest of the code server's environment, as
 ADR-0033 decision 5 records.
@@ -171,7 +173,8 @@ its own tag, and a run's Pod gets the two lists together
 | `LAGOM_LAKE_DATA_PATH`, `LAGOM_LAKE_METADATA_SCHEMA`, `PGSSLMODE` | the environment's values | the lake's bucket and schema, for dbt and maintenance |
 | `LAGOM_DUCKDB_MEMORY_LIMIT` | the `open_meteo_history` job's `dagster-k8s/config` tag (512MB), and a run's tag for a full refresh | DuckDB's memory limit in dbt's builds and in the lake maintenance; 256MB when unset ([warehouse](../warehouse/README.md#the-open-meteo-models)) |
 | `LAGOM_ENVIRONMENT` | prod's values (`prod`); `dev` for a local run | the environment's name, which no other variable gives: the Open-Meteo asset and the maintenance step read it, and fail naming it if it is missing or unknown. The code location loads without it, so `usgs` is unaffected |
-| `HEARTBEAT_URL` | the environment's values, from the Secret `pipeline-heartbeat` | the check's ping URL (a secret): required by the code location, so every run Pod holds it (ADR-0033 decision 5, still true) |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | prod's values, from the Secret `dagster-telegram` | the bot and chat the alarm messages (the token is a secret): required by the code location, so every run Pod holds them (ADR-0033 decision 5) |
+| `HEARTBEAT_URL` | prod's values, from the Secret `pipeline-heartbeat` | read only by the image deployed before ADR-0062; removed once the new image runs |
 | `LAGOM_DASHBOARDS_BUCKET` | the environment's values | the bucket the pages are published to (`lagom-prod-dashboards`) |
 | `PG_URI` | each job's tag (`WRITER_ENV`), from `postgres-app` | the catalog owner's connection string |
 | `LAGOM_R2_ACCESS_KEY_ID`, `LAGOM_R2_SECRET_ACCESS_KEY`, `LAGOM_R2_ENDPOINT` | each job's tag, from `r2-lake` | the environment's R2 write token |
@@ -202,10 +205,11 @@ uv run dagster job execute -m lagom_orchestration.definitions -j usgs
 rm -rf "$T"
 ```
 
-The command above needs `HEARTBEAT_URL` too, because the code location does
-not load without it: add `HEARTBEAT_URL=https://hc-ping.invalid/local` to the
-`export` line, and `LAGOM_ENVIRONMENT=dev` for an Open-Meteo job or the
-maintenance (the five `dev` cities, 7 days of forecasts). The `.invalid` host never resolves, so nothing is pinged; and
+The command above needs the bot's variables too, because the code location
+does not load without them: add `TELEGRAM_BOT_TOKEN=1:local TELEGRAM_CHAT_ID=0`
+to the `export` line, and `LAGOM_ENVIRONMENT=dev` for an Open-Meteo job or the
+maintenance (the five `dev` cities, 7 days of forecasts). A placeholder token
+is refused by Telegram, so nothing is sent; and
 the sensors only run under the daemon, which this command does not start.
 
 On the operator's Mac, 2026-10-28: 9,878 events loaded, dbt `PASS=33`, in 35 s,

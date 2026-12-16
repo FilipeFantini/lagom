@@ -205,15 +205,16 @@ Secret `grafana-telegram`, sealed in Git, through Grafana's environment. The
 rules, with each threshold and its reason, are in
 [`alerting.yaml`](../infra/grafana/provisioning/alerting.yaml); what to do
 for each is in the runbook
-([*Observability*](runbook.md#observability)). The pipeline's results do not
-reach VictoriaMetrics yet; until they do, a failed run alarms through
-Healthchecks.io ([ADR-0033](adr/0033-dagster-alerts-through-healthchecks.md)).
+([*Observability*](runbook.md#observability)). A failed pipeline run is sent
+to the same chat by Dagster itself, with its error, and a daily summary lists
+each job's runs ([ADR-0062](adr/0062-healthchecks-watches-the-platform-and-pipelines-report-to-telegram.md)).
 
 **From outside the node.** Healthchecks.io is the dead-man's switch: a
-check that expects a ping, and alarms when it stops. It is pinged after each
-successful `usgs` run, so it reports the node, or the pipeline, going silent.
-It is the only alarm that survives the node, and the only one that sees
-Grafana itself stop.
+check that expects a ping, and alarms when it stops. Grafana's *Watchdog*
+rule always fires, and its notification is the ping, every 5 minutes. When the
+node, the cluster, Grafana or VictoriaMetrics stops, the pings stop. It is the
+only alarm that survives the node, and nothing about it changes when a job or
+a project is added (ADR-0062).
 
 **Login and state.** `cloudflared` checks Access's token, then Grafana
 verifies the same token (its signature against the team's keys, its issuer

@@ -121,7 +121,7 @@ dagster-user-deployments:
         # Built from main and pinned here by the `deploy` job of
         # .github/workflows/images.yml, as `<commit sha>@<digest>` (ADR-0060):
         # tools/pin_image.py rewrites the tag line below and nothing else.
-        # The code location needs HEARTBEAT_URL, set below.
+        # The code location needs TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID, set below.
         tag: "84fd0555b37c34e7d92482e5c4df4831520d819b@sha256:4a1c276f78628ab989e9ef5b0e73217fa0dcdaa7ce3721dd64780738cd0fe93b"
         pullPolicy: IfNotPresent
       dagsterApiGrpcArgs: ["-m", "lagom_orchestration.definitions"]
@@ -197,10 +197,16 @@ dagster-user-deployments:
         # lagom_orchestration/definitions.py), like the lake's read-only ones.
         - name: LAGOM_DASHBOARDS_BUCKET
           value: lagom-prod-dashboards
-        # The alarm's ping URL (ADR-0033): prod's Healthchecks.io check,
-        # sealed in postgres-prod/pipeline-heartbeat-sealed.yaml, the
-        # CronJob's until it was retired. The code location does not load
-        # without it. Run Pods inherit it because they import the same module
-        # (ADR-0033, decision 5).
+        # The alarm reports to Telegram (ADR-0062): the bot Grafana uses, its
+        # token and chat sealed for prod in postgres-prod/dagster-telegram-sealed.yaml.
+        # The code location does not load without them. Run Pods inherit them
+        # because they import the same module (ADR-0033, decision 5).
+        - name: TELEGRAM_BOT_TOKEN
+          valueFrom: {secretKeyRef: {name: dagster-telegram, key: bot-token}}
+        - name: TELEGRAM_CHAT_ID
+          valueFrom: {secretKeyRef: {name: dagster-telegram, key: chat-id}}
+        # Kept only for the image deployed before ADR-0062, which still reads
+        # it, so the deploy is never without an alarm. Removed, with its
+        # SealedSecret, once the new image runs.
         - name: HEARTBEAT_URL
           valueFrom: {secretKeyRef: {name: pipeline-heartbeat, key: url}}

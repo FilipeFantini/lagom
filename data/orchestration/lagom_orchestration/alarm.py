@@ -1,127 +1,54 @@
-"""Dagster raises the alarm through Healthchecks.io (ADR-0033, ADR-0018).
+"""Dagster reports to the operator's Telegram chat (ADR-0062, amending ADR-0033).
 
-Two sensors, both running in the code server:
+Two sensors, both running in the code server, with no run Pod:
 
-- after each successful `usgs` run, a ping to the environment's check: a
-  missing ping is the alarm for "nothing runs";
-- after any failed run in this code location, a call to the check's `/fail`
-  with the job, the run ID and the error, so the e-mail says why.
+- after any failed run in this code location, a message at once with the job,
+  the run ID and the error, so the message says why;
+- once a day, after SUMMARY_HOUR UTC, a summary of the last 24 hours: each
+  job's successes and failures, and the jobs with no success, named first.
 
-The ping URL is a secret: whoever has it can silence the alarm. It is read
-from `HEARTBEAT_URL` when the code location loads, and nothing here prints it,
-logs it, or puts it in an exception message. It must be https. A redirect is
-not followed: the check answers directly, and following one would send the
-body to whatever host answered.
+Healthchecks.io is no longer called from here: it watches the platform through
+Grafana's Watchdog rule (ADR-0062, decision 1).
 
-The failure body is the job, the run and the error, with credentials removed.
+The bot's token is a secret, read with the chat's ID when the code location
+loads (telegram.credentials): a code location without them does not load.
+The failure text is the job, the run and the error, with credentials removed.
 DuckDB repeats the catalog URI, password included, when the lake fails to
-attach; that text would otherwise be stored by Healthchecks.io and e-mailed.
+attach; that text would otherwise be stored by Telegram.
 """
 
-import os
-import time
-from urllib.parse import urlparse
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
 
-import requests
 from dagster import (
     DagsterRunStatus,
     DefaultSensorStatus,
+    JobDefinition,
     RunFailureSensorContext,
-    RunStatusSensorContext,
+    RunsFilter,
     SensorDefinition,
+    SensorEvaluationContext,
+    SkipReason,
     run_failure_sensor,
-    run_status_sensor,
+    sensor,
 )
 
 # define_asset_job returns this type; dagster does not export it at the top level.
 from dagster._core.definitions.unresolved_asset_job_definition import UnresolvedAssetJobDefinition
 
 from lagom_orchestration.redact import redact_secrets
+from lagom_orchestration.run_summary import FinishedRun, summarize
+from lagom_orchestration.telegram import credentials, send_message
 
-HEARTBEAT_URL_VAR = "HEARTBEAT_URL"
+# Any job a sensor can name: an asset job before resolution, a job definition after.
+JobLike = UnresolvedAssetJobDefinition | JobDefinition
 
-ATTEMPTS = 3
-TIMEOUT_SECONDS = 10
-RETRY_DELAY_SECONDS = 2
-
-# Healthchecks.io documents that it stores the first 100 kB of a ping's body
-# and ignores the rest (https://healthchecks.io/docs/http_api/, read
-# 2026-11-07; the response header Ping-Body-Limit says 100000). The cap is a
-# tenth of that: an e-mail is read by a person, and the start of the error and
-# the end of a traceback are what they need.
-MAX_BODY_BYTES = 10_000
-TRUNCATION_MARK = "\n[... truncated ...]\n"
-
-
-def heartbeat_url() -> str:
-    """The check's ping URL, or an error that does not name its value.
-
-    Only https, with a host and no userinfo. The value itself is never part of
-    the message: a file or http URL would be a place to send the failure body.
-    """
-    url = os.environ.get(HEARTBEAT_URL_VAR)
-    if not url:
-        raise RuntimeError(
-            f"environment variable {HEARTBEAT_URL_VAR} is not set or is empty: "
-            "the code location cannot raise the alarm (ADR-0033)"
-        )
-    parsed = urlparse(url)
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
-        raise RuntimeError(
-            f"environment variable {HEARTBEAT_URL_VAR} must be an https URL "
-            "with a host and no userinfo; the value is not shown"
-        )
-    return url
-
-
-def send(url: str, body: str) -> None:
-    """POST a plain-text body to `url`; raise once `ATTEMPTS` have failed.
-
-    The exception of a failed request carries the URL in its text, so it is
-    never chained or printed: the last failure is reduced to its class name or
-    its HTTP status, and raised outside the `except` block.
-    """
-    reason = ""
-    for attempt in range(1, ATTEMPTS + 1):
-        try:
-            response = requests.post(
-                url,
-                data=body.encode("utf-8"),
-                headers={"Content-Type": "text/plain; charset=utf-8"},
-                timeout=TIMEOUT_SECONDS,
-                allow_redirects=False,
-            )
-        except requests.RequestException as error:
-            reason = type(error).__name__
-        else:
-            # 2xx only. response.ok is also true for a redirect, and a redirect
-            # is not followed: the body would go to the Location host.
-            if 200 <= response.status_code < 300:
-                return
-            reason = f"HTTP {response.status_code}"
-        if attempt < ATTEMPTS:
-            time.sleep(RETRY_DELAY_SECONDS)
-    raise RuntimeError(f"Healthchecks.io was not reached after {ATTEMPTS} attempts: {reason}")
-
-
-def truncate(text: str, limit: int = MAX_BODY_BYTES) -> str:
-    """Keep the first and the last of `text` within `limit` bytes of UTF-8.
-
-    The head holds the job and the run ID, the tail holds the exception a
-    traceback ends with; the middle goes.
-    """
-    raw = text.encode("utf-8")
-    if len(raw) <= limit:
-        return text
-    mark = TRUNCATION_MARK.encode("utf-8")
-    head = (limit - len(mark)) // 2
-    tail = limit - len(mark) - head
-    # `ignore` drops a multi-byte character cut in half.
-    return (
-        raw[:head].decode("utf-8", errors="ignore")
-        + TRUNCATION_MARK
-        + raw[len(raw) - tail :].decode("utf-8", errors="ignore")
-    )
+# 21:00 UTC is 18:00 in Brasília: after the day's runs, before the evening.
+SUMMARY_HOUR = 21
+# The summary sensor wakes every 15 minutes; its cursor, the date last sent,
+# keeps it to one message a day.
+SUMMARY_INTERVAL_SECONDS = 900
+WINDOW = timedelta(hours=24)
 
 
 def failure_report(context: RunFailureSensorContext) -> str:
@@ -136,28 +63,60 @@ def failure_report(context: RunFailureSensorContext) -> str:
         error = event.step_failure_data.error
         if error is not None:
             lines.append(f"step {event.step_key} failed:\n{error.to_string()}")
-    return truncate(redact_secrets("\n".join(lines)))
+    return redact_secrets("\n".join(lines))
 
 
-def build_alarm_sensors(usgs_job: UnresolvedAssetJobDefinition) -> list[SensorDefinition]:
-    """The two sensors, reading `HEARTBEAT_URL` now: a code location without it does not load."""
-    url = heartbeat_url()
+def build_alarm_sensors(jobs: Sequence[JobLike]) -> list[SensorDefinition]:
+    """The two sensors. The bot's credentials are read now: without them nothing loads."""
+    token, chat_id = credentials()
+    names = [job.name for job in jobs]
 
-    @run_status_sensor(
-        name="usgs_success_heartbeat",
-        run_status=DagsterRunStatus.SUCCESS,
-        monitored_jobs=[usgs_job],
-        default_status=DefaultSensorStatus.RUNNING,
-    )
-    def usgs_success_heartbeat(context: RunStatusSensorContext) -> None:
-        run = context.dagster_run
-        send(url, f"job: {run.job_name}\nrun: {run.run_id}\nsucceeded")
-
-    @run_failure_sensor(
-        name="run_failure_alarm",
-        default_status=DefaultSensorStatus.RUNNING,
-    )
+    @run_failure_sensor(name="run_failure_alarm", default_status=DefaultSensorStatus.RUNNING)
     def run_failure_alarm(context: RunFailureSensorContext) -> None:
-        send(f"{url.rstrip('/')}/fail", failure_report(context))
+        send_message(token, chat_id, "Lagom: a run failed\n\n" + failure_report(context))
 
-    return [usgs_success_heartbeat, run_failure_alarm]
+    @sensor(
+        name="daily_run_summary",
+        minimum_interval_seconds=SUMMARY_INTERVAL_SECONDS,
+        default_status=DefaultSensorStatus.RUNNING,
+    )
+    def daily_run_summary(context: SensorEvaluationContext) -> SkipReason | None:
+        now = datetime.now(UTC)
+        today = now.date().isoformat()
+        if now.hour < SUMMARY_HOUR:
+            return SkipReason(f"the summary is sent after {SUMMARY_HOUR}:00 UTC")
+        if context.cursor == today:
+            return SkipReason(f"the summary of {today} was sent")
+        send_message(token, chat_id, run_summary_text(context, names, now))
+        context.update_cursor(today)
+        return None
+
+    return [run_failure_alarm, daily_run_summary]
+
+
+def run_summary_text(context: SensorEvaluationContext, names: list[str], now: datetime) -> str:
+    """The summary of the runs that finished in the 24 hours before `now`."""
+    instance = context.instance
+    finished = instance.get_run_records(
+        filters=RunsFilter(
+            statuses=[DagsterRunStatus.SUCCESS, DagsterRunStatus.FAILURE],
+            updated_after=now - WINDOW,
+        )
+    )
+    runs = [
+        FinishedRun(
+            job=record.dagster_run.job_name,
+            succeeded=record.dagster_run.status == DagsterRunStatus.SUCCESS,
+            ended_at=datetime.fromtimestamp(record.end_time, UTC),
+        )
+        for record in finished
+        if record.end_time is not None
+    ]
+    last_success: dict[str, datetime] = {}
+    for name in names:
+        newest = instance.get_run_records(
+            filters=RunsFilter(job_name=name, statuses=[DagsterRunStatus.SUCCESS]), limit=1
+        )
+        if newest and newest[0].end_time is not None:
+            last_success[name] = datetime.fromtimestamp(newest[0].end_time, UTC)
+    return summarize(names, runs, last_success, now)
