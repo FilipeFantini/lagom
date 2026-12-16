@@ -158,3 +158,21 @@ def test_an_unknown_extension_uploads_nothing() -> None:
     client = s3_client("bucket.invalid", "key", "secret")
     with Stubber(client), pytest.raises(RuntimeError, match="no known content type"):
         publish(client, "b", PREFIX, {f"{PREFIX}notes.txt": b"x"})
+
+
+def test_the_dashboards_job_builds_the_portal_after_the_docs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An asset defined but not registered never runs: the job must hold it, after `docs`."""
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "1:test")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "0")
+    from dagster import AssetKey
+
+    from lagom_orchestration.definitions import defs
+    from lagom_orchestration.definitions import portal as portal_asset
+
+    job = defs.resolve_job_def("dashboards")
+    keys = job.asset_layer.executable_asset_keys
+    portal = AssetKey(["dashboards", "portal"])
+    assert portal in keys
+    assert AssetKey(["dashboards", "docs"]) in portal_asset.asset_deps[portal]
