@@ -153,9 +153,7 @@ class, the HTTP status or Telegram's refusal. The Pod's log level stays at INFO
 or above, because `urllib3`'s debug lines carry the URL's path.
 
 **Where it is set:** prod's values give the code server `TELEGRAM_BOT_TOKEN`
-and `TELEGRAM_CHAT_ID` from the Secret `dagster-telegram`. `HEARTBEAT_URL`
-(Secret `pipeline-heartbeat`) stays beside them only until the image that no
-longer reads it is deployed; the next change removes it. An image is never
+and `TELEGRAM_CHAT_ID` from the Secret `dagster-telegram`. An image is never
 pinned where the values do not set what it reads.
 Run Pods import this same module, so they too refuse to load without the
 variable. They receive it with the rest of the code server's environment, as
@@ -174,7 +172,6 @@ its own tag, and a run's Pod gets the two lists together
 | `LAGOM_DUCKDB_MEMORY_LIMIT` | the `open_meteo_history` job's `dagster-k8s/config` tag (512MB), and a run's tag for a full refresh | DuckDB's memory limit in dbt's builds and in the lake maintenance; 256MB when unset ([warehouse](../warehouse/README.md#the-open-meteo-models)) |
 | `LAGOM_ENVIRONMENT` | prod's values (`prod`); `dev` for a local run | the environment's name, which no other variable gives: the Open-Meteo asset and the maintenance step read it, and fail naming it if it is missing or unknown. The code location loads without it, so `usgs` is unaffected |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | prod's values, from the Secret `dagster-telegram` | the bot and chat the alarm messages (the token is a secret): required by the code location, so every run Pod holds them (ADR-0033 decision 5) |
-| `HEARTBEAT_URL` | prod's values, from the Secret `pipeline-heartbeat` | read only by the image deployed before ADR-0062; removed once the new image runs |
 | `LAGOM_DASHBOARDS_BUCKET` | the environment's values | the bucket the pages are published to (`lagom-prod-dashboards`) |
 | `PG_URI` | each job's tag (`WRITER_ENV`), from `postgres-app` | the catalog owner's connection string |
 | `LAGOM_R2_ACCESS_KEY_ID`, `LAGOM_R2_SECRET_ACCESS_KEY`, `LAGOM_R2_ENDPOINT` | each job's tag, from `r2-lake` | the environment's R2 write token |

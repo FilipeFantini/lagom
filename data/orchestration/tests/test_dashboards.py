@@ -71,7 +71,6 @@ POD = {
     "LAGOM_DASHBOARDS_ACCESS_KEY_ID": "bucket-key",
     "LAGOM_DASHBOARDS_SECRET_ACCESS_KEY": "bucket-secret",
     "LAGOM_DASHBOARDS_ENDPOINT": "https://bucket.invalid",
-    "HEARTBEAT_URL": "https://hc-ping.invalid/ping",
     "TELEGRAM_BOT_TOKEN": "999:leak-test-token",
     "DO_NOT_TRACK": "1",
     "DBT_SEND_ANONYMOUS_USAGE_STATS": "false",
@@ -188,7 +187,6 @@ def test_dct_and_the_check_get_the_lakes_variables_and_nothing_else(
         assert {"PGPASSWORD", "LAGOM_LAKE_CATALOG", "LAGOM_R2_ACCESS_KEY_ID"} <= names
         # The bucket's token, the ping URL: not for a tool we do not control.
         assert not {n for n in names if n.startswith("LAGOM_DASHBOARDS_")}, call["tool"]
-        assert "HEARTBEAT_URL" not in names, call["tool"]
         assert "TELEGRAM_BOT_TOKEN" not in names, call["tool"]
         # Telemetry stays on in the cluster (ADR-0044, decision 9): the step
         # does not turn it off, whatever the Pod's environment says.
@@ -579,7 +577,6 @@ SECRET_VARIABLES = [
     "LAGOM_DASHBOARDS_ACCESS_KEY_ID",
     "LAGOM_DASHBOARDS_SECRET_ACCESS_KEY",
     "LAGOM_DASHBOARDS_ENDPOINT",
-    "HEARTBEAT_URL",
     "TELEGRAM_BOT_TOKEN",
 ]
 
@@ -608,7 +605,7 @@ def test_the_leak_guard_finds_an_endpoints_host_without_its_scheme(name: str) ->
 
 def test_the_leak_guard_ignores_a_variable_that_is_unset_or_empty() -> None:
     # An empty value would match every page.
-    environ = {**POD, "PGPASSWORD": "", "HEARTBEAT_URL": ""}
+    environ = {**POD, "PGPASSWORD": "", "TELEGRAM_BOT_TOKEN": ""}
     del environ["LAGOM_R2_ENDPOINT"]
     check_no_secrets({"a.html": b"<html>any text</html>"}, environ)
 

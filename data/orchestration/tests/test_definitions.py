@@ -140,7 +140,6 @@ def test_the_code_location_loads_with_only_the_telegram_credentials(defs, tmp_pa
         "TELEGRAM_BOT_TOKEN": "1:test",
         "TELEGRAM_CHAT_ID": "0",
     }
-    assert "HEARTBEAT_URL" not in env
     done = subprocess.run(
         [sys.executable, "-c", "import lagom_orchestration.definitions"],
         env=env,
@@ -247,10 +246,6 @@ LOADING_ENV = [
         "name": "TELEGRAM_CHAT_ID",
         "valueFrom": {"secretKeyRef": {"name": "dagster-telegram", "key": "chat-id"}},
     },
-    {
-        "name": "HEARTBEAT_URL",
-        "valueFrom": {"secretKeyRef": {"name": "pipeline-heartbeat", "key": "url"}},
-    },
 ]
 WRITER_SECRETS = {
     "PG_URI": ("postgres-app", "uri"),
@@ -273,7 +268,6 @@ def test_the_writing_jobs_pods_get_the_owner_and_write_credentials(defs) -> None
         # variables follow the Secrets they read: Kubernetes expands $(NAME)
         # only from variables defined above it.
         assert env["TELEGRAM_BOT_TOKEN"].value_from.secret_key_ref.name == "dagster-telegram"
-        assert env["HEARTBEAT_URL"].value_from.secret_key_ref.name == "pipeline-heartbeat"
         names = list(env)
         for name, value in {k: v.value for k, v in env.items() if v.value}.items():
             for reference in re.findall(r"\$\((\w+)\)", value):
@@ -329,7 +323,6 @@ PIPELINE_ENV_NAMES = {
     "LAGOM_LAKE_METADATA_SCHEMA",
     "TELEGRAM_BOT_TOKEN",
     "TELEGRAM_CHAT_ID",
-    "HEARTBEAT_URL",
 }
 
 
@@ -352,7 +345,6 @@ def test_the_code_server_holds_no_credential_but_the_ping_url(defs, environment)
     assert secrets == {
         "TELEGRAM_BOT_TOKEN": "dagster-telegram",
         "TELEGRAM_CHAT_ID": "dagster-telegram",
-        "HEARTBEAT_URL": "pipeline-heartbeat",
     }
     assert not any("$(" in e.get("value", "") for e in code_server)
 
@@ -444,7 +436,6 @@ def test_the_dashboards_pod_holds_the_readers_credentials_and_no_writers(  # typ
         **READER_SECRETS,
         "TELEGRAM_BOT_TOKEN": ("dagster-telegram", "bot-token"),
         "TELEGRAM_CHAT_ID": ("dagster-telegram", "chat-id"),
-        "HEARTBEAT_URL": ("pipeline-heartbeat", "url"),
         "DAGSTER_PG_PASSWORD": ("dagster-db", "postgresql-password"),
     }
     assert {name for name, _ in secrets.values()}.isdisjoint({"postgres-app", "r2-lake"})
@@ -508,7 +499,6 @@ def test_source_freshness_has_only_lake_reader_credentials(defs, environment) ->
         },
         "TELEGRAM_BOT_TOKEN": ("dagster-telegram", "bot-token"),
         "TELEGRAM_CHAT_ID": ("dagster-telegram", "chat-id"),
-        "HEARTBEAT_URL": ("pipeline-heartbeat", "url"),
         "DAGSTER_PG_PASSWORD": ("dagster-db", "postgresql-password"),
     }
     catalog = next(e.value for e in pod if e.name == "LAGOM_LAKE_CATALOG")
