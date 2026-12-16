@@ -72,7 +72,8 @@ alerts.
    run Pod.
 5. **Dagster stops calling Healthchecks.io.** `HEARTBEAT_URL` stays in prod's
    values only until the image that no longer reads it is deployed, so no
-   deploy is left without an alarm. Then it is removed with its Secret.
+   deploy is left without an alarm. Then it is removed with its Secret
+   (done on 2026-12-16, once the new image ran).
 
 ## Consequences
 

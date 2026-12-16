@@ -30,7 +30,6 @@ POD = {
     "LAGOM_LAKE_CATALOG": "ducklake:postgres:host=postgres-rw user=lake_reader",
     "LAGOM_R2_ENDPOINT": "https://lake.invalid",
     "LAGOM_DASHBOARDS_SECRET_ACCESS_KEY": "bucket-secret",
-    "HEARTBEAT_URL": "https://hc-ping.invalid/ping",
     "TELEGRAM_BOT_TOKEN": "999:leak-test-token",
 }
 
@@ -161,7 +160,7 @@ def test_dbt_gets_the_lakes_variables_and_do_not_track_and_nothing_else(
     assert env["DO_NOT_TRACK"] == "1"
     assert set(env) - {"DO_NOT_TRACK"} <= set(SUBPROCESS_ENV)
     assert env["PGPASSWORD"] == "reader-password"
-    assert "LAGOM_DASHBOARDS_SECRET_ACCESS_KEY" not in env and "HEARTBEAT_URL" not in env
+    assert "LAGOM_DASHBOARDS_SECRET_ACCESS_KEY" not in env
     assert "TELEGRAM_BOT_TOKEN" not in env
 
 
