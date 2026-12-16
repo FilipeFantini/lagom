@@ -1,0 +1,13 @@
+---
+apiVersion: bitnami.com/v1alpha1
+kind: SealedSecret
+metadata:
+  name: grafana-healthchecks
+  namespace: observability
+spec:
+  encryptedData:
+    url: AgAM1gZ3+xFleINFNrdLV9clU/ZwSGOFuxkKpgv1uXq1Uk8rJLgMvNrlrJNCFtgG02sCyYwDkUD+OgKvR56UNyO7aUYPYwi8rHzJtWDc+VzAIdNenZT0ezKU0BckKEL8Z/HScOY3C0aQZUusn5QrDQC36atAbWoPEM8J7Rmb1rVtI08EMq5hLrrsoZm7QX2uKAsAhRjuzznXLdtAe7caI5Q9zip9YVzVnGOzjCsrRc8i+X9TQJHqHA650F5Y+cVlN9d9pVAYIibwhaGy2/EjwxT4FJ6UgbcYw/rn0W7l8EbepcT60lDXvuS0/LnryYX9Tf/cskSVl8+wqQCiFhR/5fPenr1VEhvgVHCfRo/WXLnmz6eg2ujuJZHaq90QJfOFyVDp7nDB0xVAxsNIdY7jCgyJaDfSpiZN9Nh1neCC+8eLgIG5fveoo+PZfhbSCmqDtxV8aKEbbZL62wRUCmTXzf+lvUv/4IXyD62nsxfinau/mDaYxn0DUc/UID1mDIHJG4f/yjmGpG4A8AFEwtG3feKGVuHee8rDFkjwiJjkdXWjEmxSDMaPFqmK3KMAYXaJJqmEfIaPTqh2OvRc5vF/QBwf8cccKYlJHFMuE/ljcExDi100ek4FbhU5NMUOF5A4fUukkQHOy5xg0QddB3gBDU4NIXVYwvURuZ9X/L7WH+eSb68c1c2u5azo5+GchNhfn5Zd1+G5H04bMqlIhTIDWyUfDWPgeAIqQR0TnOeLoEBmgsJeQhfsDcZgga+xq8Rappt8WPjHK25yJg==
+  template:
+    metadata:
+      name: grafana-healthchecks
+      namespace: observability

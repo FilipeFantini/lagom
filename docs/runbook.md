@@ -948,7 +948,8 @@ covers the whole hostname, so it opens nothing. To undo it, delete the rule.
 
    In a private window, open Grafana, log in with Access's code and check
    that *Overview* shows the node's figures, that *Alerting → Alert rules*
-   lists the eight rules in folder *Lagom* as *Normal*, and that the user menu
+   lists the nine rules in folder *Lagom*, all *Normal* but *Watchdog*, which
+   is always *Firing* (ADR-0062), and that the user menu
    shows the role Viewer. A 401 page means Grafana refused the token: check
    that `auth.jwt` in `infra/grafana/values.yaml` holds the same team name
    and audience tag as `infra/cloudflared/config.yaml`.

@@ -65,6 +65,18 @@ data:
               # every value it prints.
               parse_mode: HTML
               disable_web_page_preview: true
+      # The dead-man's switch (ADR-0062): Healthchecks.io, outside the node,
+      # expects the Watchdog rule's ping every few minutes and e-mails when it
+      # stops. The URL is the check's, a secret, from grafana-healthchecks.
+      - orgId: 1
+        name: healthchecks
+        receivers:
+          - uid: healthchecks
+            type: webhook
+            disableResolveMessage: true
+            settings:
+              url: $__env{HEALTHCHECKS_URL}
+              httpMethod: POST
 
   policies.yaml: |
     apiVersion: 1
@@ -80,6 +92,15 @@ data:
         group_interval: 5m
         # A problem that lasts is repeated every 4 hours, not every 5 minutes.
         repeat_interval: 4h
+        routes:
+          # Watchdog never reaches Telegram: it fires always, and its
+          # notification is the ping. Repeated every 5 minutes against a check
+          # with a 5-minute period and a 10-minute grace.
+          - receiver: healthchecks
+            object_matchers: [["alertname", "=", "Watchdog"]]
+            group_wait: 0s
+            group_interval: 1m
+            repeat_interval: 5m
 
   rules.yaml: |
     apiVersion: 1
@@ -332,6 +353,36 @@ data:
             labels: {severity: warning}
             annotations:
               summary: 'VictoriaMetrics cannot scrape {{ .Labels.job }} at {{ .Labels.instance }}.'
+
+          # Always firing (ADR-0062): its notification pings Healthchecks.io.
+          # It stops when the node, the cluster, Grafana or VictoriaMetrics
+          # stops (a failed query puts it in Error, which sends no ping), and
+          # the check then e-mails from outside. Nothing here to tune.
+          - uid: watchdog
+            title: Watchdog
+            condition: C
+            data:
+              - refId: A
+                relativeTimeRange: {from: 300, to: 0}
+                datasourceUid: victoriametrics
+                model:
+                  refId: A
+                  instant: true
+                  expr: vector(1)
+              - refId: C
+                datasourceUid: __expr__
+                model:
+                  refId: C
+                  type: threshold
+                  expression: A
+                  conditions:
+                    - evaluator: {type: gt, params: [0]}
+            for: 0s
+            noDataState: OK
+            execErrState: Error
+            labels: {severity: none}
+            annotations:
+              summary: 'The platform is alive.'
 
           # Prod's Postgres holds DuckLake's catalog and Dagster's metadata:
           # nothing runs without it. `cnpg_collector_up` is 1 while the
