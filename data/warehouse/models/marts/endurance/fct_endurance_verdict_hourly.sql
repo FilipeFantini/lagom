@@ -16,7 +16,7 @@ with latest as (
     select
         city_id,
         max(issued_at) as issued_at
-    from {{ source('endurance', 'verdict_hourly') }}
+    from {{ source('endurance', 'endurance_verdict_by_issue') }}
     group by city_id
 
 )
@@ -38,6 +38,6 @@ select
     v.uv_index,
     v.wind_speed_kmh,
     v.wind_gusts_kmh
-from {{ source('endurance', 'verdict_hourly') }} as v
+from {{ source('endurance', 'endurance_verdict_by_issue') }} as v
 inner join latest
     on v.city_id = latest.city_id and v.issued_at = latest.issued_at

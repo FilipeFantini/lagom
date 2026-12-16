@@ -6,6 +6,8 @@
   this record cites. The rule engine and the seeds are built in the pull
   request that adds this record; the stored verdicts and their gold are built
   in the same one, in a second step.
+- **Amended by:** [ADR-0064](0064-every-lake-schema-is-a-layer.md): decision 9's
+  tables live in gold, as `endurance_verdict_by_issue` and `endurance_verdict_kept`.
 - **Date:** 2026-12-02
 - **Decided by:** the operator, in conversation on 2026-12-02: a healthy,
   recreational adult who is not acclimatized; heat by WBGT; air quality by

@@ -15,7 +15,7 @@ One image, `lagom-orchestration`, runs both the code server and every run Pod.
 | `lagom_orchestration/dbt_docs.py` | The `dashboards` job's second step: dbt's documentation as one checked page, published as `docs/index.html` ([ADR-0056](../../docs/adr/0056-the-data-console.md)) |
 | `lagom_orchestration/metadata_contract.py` | CI's check that every gold model and every board declares what the documentation needs; it runs in CI, not in a job |
 | `lagom_orchestration/endurance/` | The endurance rule engine ([ADR-0058](../../docs/adr/0058-the-endurance-rule-set.md)): pure functions over arrays, with no Dagster and no lake. `indices.py` (WBGT by `thermofeel`, the sun's angle, wind chill), `aqi.py` (the US AQI from concentrations) and `rules.py` (loads and checks the warehouse's `endurance_rules` seed, judges hours by model A or B). The `open_meteo_live` job's last step calls it through `verdicts.py` |
-| `lagom_orchestration/verdicts.py` | The step that stores the verdicts ([ADR-0058](../../docs/adr/0058-the-endurance-rule-set.md), decision 9): reads each city's newest issue from gold, with the 12 hours of air quality before it from silver, judges models A and B, and writes `endurance.verdict_hourly` and `endurance.verdict_kept` in one DuckLake transaction |
+| `lagom_orchestration/verdicts.py` | The step that stores the verdicts ([ADR-0058](../../docs/adr/0058-the-endurance-rule-set.md), decision 9): reads each city's newest issue from gold, with the 12 hours of air quality before it from silver, judges models A and B, and writes `gold.endurance_verdict_by_issue` and `gold.endurance_verdict_kept` in one DuckLake transaction ([ADR-0064](../../docs/adr/0064-every-lake-schema-is-a-layer.md)). Until prod has run it once, it first moves the two tables out of the old schema `endurance` |
 | `lagom_orchestration/lake.py` | Attaching the environment's DuckLake (read-only on request), its daily maintenance (with the retention of the Open-Meteo forecasts and of the hourly verdicts), and the grants of the catalog's read-only role |
 | `Dockerfile` | Built from the repository root: it bundles `data/sources/*/ingestion`, `data/sources/*/assets` (and the Open-Meteo city list), `data/warehouse` (with its seeds) and the dashboards' boards (`data/dashboards`), and installs dbt Charts |
 | `tests/` | The code location loads, and its graph, schedules and alarm sensors are the intended ones; the endurance engine's indices, AQI and rules |
@@ -35,8 +35,8 @@ One image, `lagom-orchestration`, runs both the code server and every run Pod.
   an asset that reports nothing. The next step is the asset `endurance/verdicts`, which
   depends on the forecast, the cities and the air quality, so it runs after the dbt step: it
   judges each city's new issue with the endurance rule engine (models A and B, running and
-  cycling) and stores the verdicts in the lake, in the schema `endurance`: `verdict_hourly`,
-  one row for each issue, hour, model and sport, and `verdict_kept`, the permanent `final` and
+  cycling) and stores the verdicts in gold: `endurance_verdict_by_issue`,
+  one row for each issue, hour, model and sport, and `endurance_verdict_kept`, the permanent `final` and
   `day_before` verdict of each hour. It writes in one transaction, so a rerun of the same
   issue changes nothing, fails if the forecast is empty, and logs the verdicts by model and
   level, `wbgt_not_converged` and the run's memory peak. It limits its DuckDB to 256MB, as dbt's
@@ -71,8 +71,8 @@ One image, `lagom-orchestration`, runs both the code server and every run Pod.
   [runbook](../../docs/runbook.md#the-open-meteo-jobs)).
 - `lake_maintenance`, daily at 04:15 UTC: first delete the Open-Meteo forecast issues older
   than the environment's retention (30 days in prod, 7 in a local run; it logs the count), and the
-  `endurance.verdict_hourly` rows of those issues by the same cut-off (it logs that count too;
-  `verdict_kept` is never touched, and a table not made yet is not an error);
+  `gold.endurance_verdict_by_issue` rows of those issues by the same cut-off (it logs that count
+  too; `gold.endurance_verdict_kept` is never touched, and a table not made yet is not an error);
   then merge small files, expire snapshots
   older than 7 days, and delete the files nothing references (DuckDB held to
   `LAGOM_DUCKDB_MEMORY_LIMIT`, spilling to `/tmp/duckdb`, as in dbt's builds; the step logs the

@@ -820,7 +820,7 @@ unit_tests:
       its own newest issue, so Madrid's survives and Delhi's older issue is out, with its hours.
     model: fct_endurance_verdict_hourly
     given:
-      - input: source('endurance', 'verdict_hourly')
+      - input: source('endurance', 'endurance_verdict_by_issue')
         rows:
           - {city_id: delhi, issued_at: "2026-11-28 10:00:00+00", valid_at: "2026-11-28 10:00:00+00", model: B, sport: running, level: favourable}
           - {city_id: delhi, issued_at: "2026-11-28 12:00:00+00", valid_at: "2026-11-28 12:00:00+00", model: B, sport: running, level: caution}

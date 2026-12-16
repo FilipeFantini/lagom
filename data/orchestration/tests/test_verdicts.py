@@ -191,16 +191,23 @@ def store(connection: Any, now: str = "2026-12-05T12:00") -> verdicts.Written:
 
 def rows(connection: Any, table: str, order: str, columns: str = "*") -> list[tuple[Any, ...]]:
     return connection.execute(
-        f"SELECT {columns} FROM lake.endurance.{table} ORDER BY {order}"
+        f"SELECT {columns} FROM lake.gold.{table} ORDER BY {order}"
     ).fetchall()
 
 
 def hourly(connection: Any, columns: str = "*") -> list[tuple[Any, ...]]:
-    return rows(connection, "verdict_hourly", "city_id, issued_at, valid_at, model, sport", columns)
+    return rows(
+        connection,
+        "endurance_verdict_by_issue",
+        "city_id, issued_at, valid_at, model, sport",
+        columns,
+    )
 
 
 def kept(connection: Any, columns: str = "*") -> list[tuple[Any, ...]]:
-    return rows(connection, "verdict_kept", "city_id, valid_at, model, sport, horizon", columns)
+    return rows(
+        connection, "endurance_verdict_kept", "city_id, valid_at, model, sport, horizon", columns
+    )
 
 
 WITHOUT_CLOCK = ", ".join(n for n, _ in HOURLY_COLUMNS if n != "computed_at")
@@ -232,12 +239,15 @@ def test_the_created_tables_have_explicit_types_and_the_seeds_variables(lake) ->
     def columns(table: str) -> list[tuple[str, str]]:
         return lake.execute(
             "SELECT column_name, data_type FROM information_schema.columns "
-            "WHERE table_catalog = 'lake' AND table_schema = 'endurance' AND table_name = ? "
+            "WHERE table_catalog = 'lake' AND table_schema = 'gold' AND table_name = ? "
             "ORDER BY ordinal_position",
             [table],
         ).fetchall()
 
-    hourly_columns, kept_columns = columns("verdict_hourly"), columns("verdict_kept")
+    hourly_columns, kept_columns = (
+        columns("endurance_verdict_by_issue"),
+        columns("endurance_verdict_kept"),
+    )
     assert hourly_columns == [
         ("city_id", "VARCHAR"),
         ("issued_at", "TIMESTAMP WITH TIME ZONE"),
@@ -295,7 +305,7 @@ def test_the_variables_of_model_a_are_its_rules_and_the_rest_are_null(lake) -> N
     names = ", ".join(VARIABLE_COLUMNS)
     by_model: dict[str, set[tuple[bool, ...]]] = {"A": set(), "B": set()}
     for model, *values in lake.execute(
-        f"SELECT model, {names} FROM lake.endurance.verdict_hourly"
+        f"SELECT model, {names} FROM lake.gold.endurance_verdict_by_issue"
     ).fetchall():
         by_model[model].add(tuple(value is not None for value in values))
 
@@ -318,15 +328,16 @@ def test_a_rerun_of_the_same_issue_gives_the_same_rows(lake) -> None:  # type: i
     # final for every hour; day_before only for the hours at or after the issue + 24 h:
     # 11:00 to 16:00 on the 3rd, the issue being 10:20 on the 2nd and the forecast 30 hours.
     horizons = [
-        h for (h,) in lake.execute("SELECT horizon FROM lake.endurance.verdict_kept").fetchall()
+        h
+        for (h,) in lake.execute("SELECT horizon FROM lake.gold.endurance_verdict_kept").fetchall()
     ]
     assert (horizons.count("final"), horizons.count("day_before")) == (
         HOURS * per_hour,
         6 * per_hour,
     )
     # The clock is the one thing that changed, in both tables.
-    for table in ("verdict_hourly", "verdict_kept"):
-        stamps = lake.execute(f"SELECT DISTINCT computed_at FROM lake.endurance.{table}").fetchall()
+    for table in ("endurance_verdict_by_issue", "endurance_verdict_kept"):
+        stamps = lake.execute(f"SELECT DISTINCT computed_at FROM lake.gold.{table}").fetchall()
         assert stamps == [(utc("2026-12-02T11:00"),)]
 
 
@@ -420,7 +431,8 @@ def test_the_frame_of_one_city_judged_directly_gives_the_stored_verdicts(lake) -
                 )
             )
             stored = lake.execute(
-                "SELECT level, deciding_rules, unjudged_rules FROM lake.endurance.verdict_hourly "
+                "SELECT level, deciding_rules, unjudged_rules "
+                "FROM lake.gold.endurance_verdict_by_issue "
                 "WHERE city_id = ? AND model = ? AND sport = ? ORDER BY valid_at",
                 [city, model, sport],
             ).fetchall()
@@ -454,11 +466,116 @@ def test_a_failed_write_leaves_the_tables_as_they_were(lake, monkeypatch) -> Non
     monkeypatch.setattr(
         verdicts,
         "store_statements",
-        lambda alias="lake": [*real(alias), "INSERT INTO lake.endurance.no_such_table VALUES (1)"],
+        lambda alias="lake": [*real(alias), "INSERT INTO lake.gold.no_such_table VALUES (1)"],
     )
     with pytest.raises(duckdb.Error, match="no_such_table"):
         store(lake)
     assert (hourly(lake), kept(lake)) == before
+
+
+# ------------------------------------------------- the move out of the schema `endurance`
+
+
+def as_legacy(connection: Any) -> None:
+    """Put the stored verdicts where the step kept them before ADR-0064: `endurance`."""
+    connection.execute("CREATE SCHEMA lake.endurance")
+    for old, new, _ in verdicts.LEGACY_TABLES:
+        connection.execute(f"CREATE TABLE lake.endurance.{old} AS SELECT * FROM lake.gold.{new}")
+        connection.execute(f"DROP TABLE lake.gold.{new}")
+
+
+def schemas(connection: Any) -> set[str]:
+    return {
+        name
+        for (name,) in connection.execute(
+            "SELECT schema_name FROM information_schema.schemata WHERE catalog_name = 'lake'"
+        ).fetchall()
+    }
+
+
+def test_the_first_run_moves_the_legacy_verdicts_into_gold_and_drops_the_schema(lake) -> None:  # type: ignore[no-untyped-def]
+    """Moved and then stored gives what storing both issues in gold gives (the clock apart)."""
+    later = utc("2026-12-02T12:20")
+    build_gold(lake, ISSUE, FAVOURABLE_RAIN)
+    store(lake)
+    build_gold(lake, later, CAUTION_RAIN)
+    store(lake)
+    expected = hourly(lake, WITHOUT_CLOCK), kept(lake, KEPT_WITHOUT_CLOCK)
+    for _, new, _ in verdicts.LEGACY_TABLES:
+        lake.execute(f"DROP TABLE lake.gold.{new}")
+
+    build_gold(lake, ISSUE, FAVOURABLE_RAIN)
+    store(lake)
+    first = len(hourly(lake)), len(kept(lake))
+    as_legacy(lake)
+    build_gold(lake, later, CAUTION_RAIN)
+    written = store(lake)
+
+    assert written.moved == {
+        "endurance_verdict_by_issue": first[0],
+        "endurance_verdict_kept": first[1],
+    }
+    assert (hourly(lake, WITHOUT_CLOCK), kept(lake, KEPT_WITHOUT_CLOCK)) == expected
+    assert "endurance" not in schemas(lake)
+    assert store(lake).moved is None  # once moved, nothing is left to move
+
+
+def test_with_no_legacy_schema_nothing_is_moved(lake) -> None:  # type: ignore[no-untyped-def]
+    build_gold(lake, ISSUE, FAVOURABLE_RAIN)
+    assert store(lake).moved is None
+
+
+def test_only_one_legacy_table_stops_the_step_before_it_writes(lake) -> None:  # type: ignore[no-untyped-def]
+    build_gold(lake, ISSUE, FAVOURABLE_RAIN)
+    store(lake)
+    as_legacy(lake)
+    lake.execute("DROP TABLE lake.endurance.verdict_kept")
+    with pytest.raises(VerdictError, match="only some of"):
+        store(lake)
+    assert hourly(lake) == []
+
+
+def test_legacy_and_gold_rows_together_stop_the_step_and_move_nothing(lake) -> None:  # type: ignore[no-untyped-def]
+    build_gold(lake, ISSUE, FAVOURABLE_RAIN)
+    store(lake)
+    as_legacy(lake)
+    store(lake)  # moves them
+    lake.execute("CREATE SCHEMA lake.endurance")
+    for old, new, _ in verdicts.LEGACY_TABLES:
+        lake.execute(f"CREATE TABLE lake.endurance.{old} AS SELECT * FROM lake.gold.{new}")
+    before = hourly(lake), kept(lake)
+    with pytest.raises(VerdictError, match="already has rows"):
+        store(lake)
+    assert (hourly(lake), kept(lake)) == before
+    assert "endurance" in schemas(lake)
+
+
+def test_a_failed_move_leaves_the_legacy_tables_and_an_empty_gold(lake, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    build_gold(lake, ISSUE, FAVOURABLE_RAIN)
+    store(lake)
+    legacy = hourly(lake), kept(lake)
+    as_legacy(lake)
+    real = verdicts._execute
+
+    def fail_on_drop_schema(connection: Any, statement: str) -> Any:
+        if statement.startswith("DROP SCHEMA"):
+            raise duckdb.Error("injected failure")
+        return real(connection, statement)
+
+    monkeypatch.setattr(verdicts, "_execute", fail_on_drop_schema)
+    with pytest.raises(duckdb.Error, match="injected failure"):
+        store(lake)
+    monkeypatch.undo()
+    assert hourly(lake) == [] and kept(lake) == []
+    orders = (
+        "city_id, issued_at, valid_at, model, sport",
+        "city_id, valid_at, model, sport, horizon",
+    )
+    still_legacy = tuple(
+        lake.execute(f"SELECT * FROM lake.endurance.{old} ORDER BY {order}").fetchall()
+        for (old, _, _), order in zip(verdicts.LEGACY_TABLES, orders, strict=True)
+    )
+    assert still_legacy == legacy
 
 
 # --------------------------------------------------------------------- the kept verdicts
@@ -487,7 +604,7 @@ def expected_kept(issues: list[tuple[datetime, float]]) -> dict[tuple[datetime, 
 def kept_summary(connection: Any, model: str = "B", sport: str = "running") -> dict[Any, Any]:
     """The kept verdicts of one city, model and sport: {(hour, horizon): (issue, level)}."""
     found = connection.execute(
-        "SELECT valid_at, horizon, issued_at, level FROM lake.endurance.verdict_kept "
+        "SELECT valid_at, horizon, issued_at, level FROM lake.gold.endurance_verdict_kept "
         "WHERE city_id = 'delhi' AND model = ? AND sport = ?",
         [model, sport],
     ).fetchall()
@@ -527,10 +644,10 @@ def test_the_kept_verdicts_are_the_final_and_the_day_before_of_each_hour(lake) -
         summary[(utc("2026-12-04T08:00"), "day_before")][0] != issue3
     )
     # One row for each key: nothing duplicated by the three writes.
-    total = lake.execute("SELECT count(*) FROM lake.endurance.verdict_kept").fetchone()
+    total = lake.execute("SELECT count(*) FROM lake.gold.endurance_verdict_kept").fetchone()
     distinct = lake.execute(
         "SELECT count(*) FROM (SELECT DISTINCT city_id, valid_at, model, sport, horizon "
-        "FROM lake.endurance.verdict_kept)"
+        "FROM lake.gold.endurance_verdict_kept)"
     ).fetchone()
     assert total == distinct
 
@@ -573,7 +690,7 @@ def test_an_older_issue_stored_late_does_not_replace_a_newer_one(lake) -> None: 
     }
     # Both issues are in the hourly table, once each.
     issues = lake.execute(
-        "SELECT issued_at, count(*) FROM lake.endurance.verdict_hourly GROUP BY 1 ORDER BY 1"
+        "SELECT issued_at, count(*) FROM lake.gold.endurance_verdict_by_issue GROUP BY 1 ORDER BY 1"
     ).fetchall()
     assert issues == [(first[0], 240), (second[0], 240)]
 
@@ -599,7 +716,7 @@ def test_the_retention_deletes_old_issues_and_keeps_every_kept_verdict(lake) -> 
     remaining = [
         issued
         for (issued,) in lake.execute(
-            "SELECT DISTINCT issued_at FROM lake.endurance.verdict_hourly ORDER BY 1"
+            "SELECT DISTINCT issued_at FROM lake.gold.endurance_verdict_by_issue ORDER BY 1"
         ).fetchall()
     ]
     assert remaining == [issues[2][0], issues[3][0]]
@@ -622,7 +739,8 @@ def test_the_nightly_maintenance_counts_the_verdicts_it_deletes(lake) -> None:  
     assert second == Deleted(forecasts=None, verdicts=0)
     # The old issue's hours are 9 days old: its kept rows, final and day_before, stay.
     horizons = [
-        h for (h,) in lake.execute("SELECT horizon FROM lake.endurance.verdict_kept").fetchall()
+        h
+        for (h,) in lake.execute("SELECT horizon FROM lake.gold.endurance_verdict_kept").fetchall()
     ]
     assert horizons.count("final") == 2 * per_issue
 
