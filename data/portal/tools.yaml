@@ -1,0 +1,28 @@
+# The portal's tools and documentation (ADR-0063, decision 4). CI fails when a
+# path routed for ops.ofantini.com in infra/cloudflared/config.yaml has no tool
+# here, so a tool cannot be deployed without its link.
+tools:
+  - title: Dagster
+    description: Runs, schedules, asset checks and the asset lineage.
+    href: https://ops.ofantini.com/dagster/
+    login: true
+  - title: Grafana
+    description: The node, the alerts and the Ops page of links.
+    href: https://ops.ofantini.com/grafana/
+    login: true
+documentation:
+  - title: Tables and lineage
+    description: dbt's documentation, from each source to the reports.
+    href: /docs/index.html
+  - title: Source code
+    description: The repository, with every decision record and the runbook.
+    href: https://github.com/FilipeFantini/lagom
+  - title: Decision records
+    description: Why each part is the way it is.
+    href: https://github.com/FilipeFantini/lagom/blob/main/docs/adr/README.md
+  - title: Runbook
+    description: How to operate and recover each part.
+    href: https://github.com/FilipeFantini/lagom/blob/main/docs/runbook.md
+  - title: ofantini.com
+    description: The site, with the articles about Lagom.
+    href: https://ofantini.com/projects/lagom/

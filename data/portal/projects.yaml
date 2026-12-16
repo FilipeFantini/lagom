@@ -1,0 +1,19 @@
+# The portal's projects (ADR-0063, decision 4). One entry per project: CI fails
+# when a folder under data/warehouse/models/marts/ or a job's `lagom/project`
+# tag has no entry here, so a project cannot exist without its page.
+projects:
+  - id: seismic
+    title: Earthquakes
+    question: Where, how deep and how strong were the earthquakes of the last 30 days?
+    marts: seismic
+    job_tag: usgs
+  - id: endurance
+    title: Outdoor Endurance Monitor
+    question: When and where are conditions favourable for running and cycling outdoors?
+    marts: endurance
+    job_tag: endurance
+  - id: platform
+    title: Platform
+    question: Is the lake kept small and fresh?
+    marts: null
+    job_tag: platform

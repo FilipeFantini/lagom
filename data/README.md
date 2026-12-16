@@ -10,6 +10,7 @@ The [platform](../infra/README.md) deploys and runs them.
 | [warehouse/](warehouse/README.md) | Shared dbt models, contracts, tests and profiles |
 | [orchestration/](orchestration/README.md) | Dagster jobs, schedules, sensors and orchestration image |
 | [dashboards/](dashboards/README.md) | dbt Charts boards, render validation and reconciliation |
+| [portal/](portal/fonts/README.md) | The portal's registries of projects and tools, and its fonts ([ADR-0063](../docs/adr/0063-the-portal-every-project-and-tool-one-click-away.md)) |
 
 The shared dbt project keeps source models under `models/staging/<source>/`
 and modelled outputs under `models/marts/<domain>/`. Each source's position

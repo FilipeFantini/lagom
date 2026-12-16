@@ -50,6 +50,8 @@ COPY data/warehouse/tests/ data/warehouse/tests/
 COPY data/dashboards/dbt_charts.yml data/dashboards/profiles.yml data/dashboards/check_boards.py data/dashboards/
 COPY data/dashboards/charts/ data/dashboards/charts/
 COPY data/dashboards/partials/ data/dashboards/partials/
+# The portal's registries and fonts (the `dashboards` job's last step, ADR-0063).
+COPY data/portal/ data/portal/
 # The root filesystem is read-only at run time; every writer goes to /tmp
 # (an emptyDir): dlt's working files, dbt's logs and target, DuckDB's
 # extensions (installed per run, under HOME).

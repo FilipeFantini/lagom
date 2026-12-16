@@ -39,7 +39,7 @@ from data.sources.open_meteo.assets import (
 from data.sources.usgs.assets import usgs_events
 
 from lagom_orchestration.alarm import JobLike, build_alarm_sensors
-from lagom_orchestration.dashboards import build_render_trigger, run_docs, run_reports
+from lagom_orchestration.dashboards import build_render_trigger, run_docs, run_portal, run_reports
 from lagom_orchestration.environment import open_meteo_policy
 from lagom_orchestration.freshness import check_source_freshness
 from lagom_orchestration.lake import attach_lake, grant_reader_access, retain_and_compact
@@ -51,6 +51,7 @@ from lagom_orchestration.observability import (
     off_step_checks,
     warehouse_events,
 )
+from lagom_orchestration.portal.publish import build_portal, job_health, read_manifest
 from lagom_orchestration.verdicts import store_issue_verdicts
 
 REPO = Path(__file__).resolve().parents[3]
@@ -323,6 +324,23 @@ def pages(context: AssetExecutionContext) -> None:
 def docs(context: AssetExecutionContext) -> None:
     """dbt's documentation, generated against the lake, checked, and published as one page."""
     context.log.info(f"published {run_docs(REPO)}")
+    log_memory_peak(context)
+
+
+# Last, after the documentation it links to (ADR-0063): the index of every
+# project, report, table and tool. JOBS, defined below, is read when it runs.
+@asset(key_prefix="dashboards", group_name="dashboards", deps=[docs], tags={STAGE_TAG: "publish"})
+def portal(context: AssetExecutionContext) -> None:
+    """The portal, built from the manifest and the jobs' runs, and published under `portal/`."""
+    objects = build_portal(
+        REPO,
+        read_manifest(warehouse_project.manifest_path),
+        {job.name: (job.tags or {})[PROJECT_TAG] for job in JOBS},
+        job_health(context.instance, [job.name for job in JOBS]),
+        datetime.now(UTC),
+    )
+    published = run_portal(objects)
+    context.log.info(f"published {len(published)} portal object(s)")
     log_memory_peak(context)
 
 
