@@ -5,6 +5,8 @@
 # values.yaml reads them; Grafana rereads them every 60 seconds and refuses
 # edits in the UI. Grafana lays panels out one under another on a phone, in
 # the order of their position here, so the most urgent come first.
+# Ops is the home page: links to every operator tool, so none has to be
+# remembered.
 #
 # The alert rules link to panels here by the dashboard's `uid` and the
 # panel's `id` (alerting.yaml, `__dashboardUid__` and `__panelId__`): keep
@@ -14,6 +16,27 @@ kind: ConfigMap
 metadata:
   name: grafana-dashboards
 data:
+  ops.json: |
+    {
+      "uid": "lagom-ops",
+      "title": "Ops",
+      "tags": ["lagom"],
+      "editable": false,
+      "schemaVersion": 41,
+      "timezone": "utc",
+      "panels": [
+        {
+          "id": 1,
+          "type": "text",
+          "title": "Operator tools",
+          "gridPos": {"x": 0, "y": 0, "w": 24, "h": 14},
+          "options": {
+            "mode": "markdown",
+            "content": "**Pipelines**\n\n- [Dagster](/dagster/): runs, schedules, asset checks\n\n**Monitoring**\n\n- [Overview](/grafana/d/lagom-overview): firing alerts and the node's headline figures\n- [Node](/grafana/d/lagom-node): the node's history\n- [Healthchecks.io](https://healthchecks.io/): the dead-man's switch, outside the node\n\n**Published**\n\n- [Dashboards](https://lagom.ofantini.com/): the public reports\n- [Site](https://ofantini.com/)\n\n**Code and plans**\n\n- [Repository](https://github.com/FilipeFantini/lagom)\n- [Project board](https://github.com/users/FilipeFantini/projects/2)\n\n**Access and network**\n\n- [Cloudflare Zero Trust](https://one.dash.cloudflare.com/): who can log in to these tools"
+          }
+        }
+      ]
+    }
   node.json: |
     {
       "uid": "lagom-node",
