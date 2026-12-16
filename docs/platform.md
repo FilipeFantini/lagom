@@ -183,7 +183,7 @@ the namespace `observability`, one Application each, from pinned charts:
 | **VictoriaMetrics** single-node | the time-series database. It scrapes every target itself each 30 s and keeps 30 days on a local-path volume |
 | **node-exporter** | the node's CPU, memory, disk and kernel counters, read from the host's `/proc`, `/sys` and root filesystem |
 | **kube-state-metrics** | the state of Pods, Deployments, StatefulSets and DaemonSets: restarts, why a container stopped, replicas wanted and available |
-| **Grafana** | the panel at `ops.ofantini.com/grafana`, and the alert engine |
+| **Grafana** | the panel at `ops.ofantini.com/grafana`, whose home page, *Ops*, links every operator tool; and the alert engine |
 
 **Scraping.** VictoriaMetrics pulls `/metrics` from node-exporter,
 kube-state-metrics, the kubelet and cAdvisor (each container's CPU, memory
