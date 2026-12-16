@@ -60,7 +60,10 @@ def python_schemas() -> Iterator[tuple[tuple[str, str], str]]:
     roots = [REPO / "data" / "orchestration" / "lagom_orchestration", REPO / "data" / "sources"]
     for root in roots:
         for path in sorted(root.rglob("*.py")):
-            if "tests" in path.parts:
+            # Our code only: not the tests, and not a virtual environment (`.venv`), which CI
+            # creates inside each source's folder and whose libraries name their own schemas.
+            inside = path.relative_to(root).parts
+            if "tests" in inside or any(part.startswith(".") for part in inside):
                 continue
             for node in ast.walk(ast.parse(path.read_text())):
                 if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.Constant):
