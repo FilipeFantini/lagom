@@ -20,11 +20,12 @@ from lagom_orchestration import alarm
 # A placeholder: the ".invalid" TLD never resolves, and a real ping URL is a
 # secret that must not be committed.
 SECRET = "00000000-0000-0000-0000-000000000000"
-URL = f"https://hc-ping.invalid/{SECRET}"
-FAIL_URL = f"{URL}/fail"
+BASE = f"https://hc-ping.invalid/{SECRET}"
+URL = f"{BASE}/lagom-prod-usgs"
 
-# What definitions.py passes: an asset job named "usgs".
+# What definitions.py passes: asset jobs named "usgs" and "open_meteo_live".
 USGS = define_asset_job("usgs", selection="*")
+OTHER = define_asset_job("open_meteo_live", selection="*")
 
 
 @op
@@ -34,6 +35,11 @@ def fine() -> None:
 
 @job(name="usgs")
 def succeeds() -> None:
+    fine()
+
+
+@job(name="open_meteo_live")
+def succeeds_live() -> None:
     fine()
 
 
@@ -73,8 +79,9 @@ def no_sleep(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 @pytest.fixture
 def sensors():  # type: ignore[no-untyped-def]
     with pytest.MonkeyPatch.context() as patch:
-        patch.setenv(alarm.HEARTBEAT_URL_VAR, URL)
-        return {s.name: s for s in alarm.build_alarm_sensors(USGS)}
+        patch.setenv(alarm.PING_URL_VAR, BASE)
+        patch.setenv("LAGOM_ENVIRONMENT", "prod")
+        return {s.name: s for s in alarm.build_alarm_sensors([USGS, OTHER])}
 
 
 def failed_context(failing_job=explodes) -> RunFailureSensorContext:  # type: ignore[no-untyped-def]
@@ -93,7 +100,7 @@ def failed_context(failing_job=explodes) -> RunFailureSensorContext:  # type: ig
 def test_both_sensors_run_by_default(sensors) -> None:  # type: ignore[no-untyped-def]
     """A sensor that is off sends nothing, and the failure sensor's silence is
     caught by nothing else (ADR-0033, Risks)."""
-    assert set(sensors) == {"usgs_success_heartbeat", "run_failure_alarm"}
+    assert set(sensors) == {"run_success_ping", "run_failure_alarm"}
     for sensor in sensors.values():
         assert sensor.default_status == DefaultSensorStatus.RUNNING
 
@@ -101,19 +108,25 @@ def test_both_sensors_run_by_default(sensors) -> None:  # type: ignore[no-untype
 def test_the_code_location_does_not_load_without_the_url(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.delenv(alarm.HEARTBEAT_URL_VAR, raising=False)
-    with pytest.raises(RuntimeError, match=alarm.HEARTBEAT_URL_VAR):
-        alarm.build_alarm_sensors(USGS)
-    monkeypatch.setenv(alarm.HEARTBEAT_URL_VAR, "")
-    with pytest.raises(RuntimeError, match=alarm.HEARTBEAT_URL_VAR):
-        alarm.build_alarm_sensors(USGS)
+    monkeypatch.delenv(alarm.PING_URL_VAR, raising=False)
+    with pytest.raises(RuntimeError, match=alarm.PING_URL_VAR):
+        alarm.build_alarm_sensors([USGS])
+    monkeypatch.setenv(alarm.PING_URL_VAR, "")
+    with pytest.raises(RuntimeError, match=alarm.PING_URL_VAR):
+        alarm.build_alarm_sensors([USGS])
+    # The environment name is read too: without LAGOM_ENVIRONMENT, the sensor
+    # cannot build the per-job check slugs and the location does not load.
+    monkeypatch.setenv(alarm.PING_URL_VAR, BASE)
+    monkeypatch.delenv("LAGOM_ENVIRONMENT", raising=False)
+    with pytest.raises(RuntimeError, match="LAGOM_ENVIRONMENT"):
+        alarm.build_alarm_sensors([USGS])
 
 
-def test_the_success_sensor_watches_only_the_usgs_job(sensors) -> None:  # type: ignore[no-untyped-def]
+def test_the_success_sensor_watches_every_job_given(sensors) -> None:  # type: ignore[no-untyped-def]
     # Dagster applies this filter when it evaluates the sensor; a direct call
     # skips it, so the declaration itself is checked.
-    monitored = sensors["usgs_success_heartbeat"]._monitored_jobs
-    assert [monitored_job.name for monitored_job in monitored] == ["usgs"]
+    monitored = sensors["run_success_ping"]._monitored_jobs
+    assert [monitored_job.name for monitored_job in monitored] == ["usgs", "open_meteo_live"]
 
 
 def test_the_failure_sensor_watches_every_job_in_this_location(sensors) -> None:  # type: ignore[no-untyped-def]
@@ -128,28 +141,49 @@ def test_success_pings_the_check(sensors) -> None:  # type: ignore[no-untyped-de
     result = succeeds.execute_in_process(instance=instance)
     assert result.success
     context = build_run_status_sensor_context(
-        sensor_name="usgs_success_heartbeat",
+        sensor_name="run_success_ping",
         dagster_instance=instance,
         dagster_run=result.dagster_run,
         dagster_event=result.get_run_success_event(),
     )
     with requests_mock.Mocker() as mock:
         mock.post(URL, text="OK")
-        sensors["usgs_success_heartbeat"](context)
+        sensors["run_success_ping"](context)
     assert mock.call_count == 1
     assert mock.last_request.url == URL
     assert "job: usgs" in mock.last_request.text
     assert result.dagster_run.run_id in mock.last_request.text
 
 
+def test_success_pings_the_jobs_own_check(sensors) -> None:  # type: ignore[no-untyped-def]
+    instance = DagsterInstance.ephemeral()
+    result = succeeds_live.execute_in_process(instance=instance)
+    assert result.success
+    context = build_run_status_sensor_context(
+        sensor_name="run_success_ping",
+        dagster_instance=instance,
+        dagster_run=result.dagster_run,
+        dagster_event=result.get_run_success_event(),
+    )
+    live_url = f"{BASE}/lagom-prod-open_meteo_live"
+    with requests_mock.Mocker() as mock:
+        mock.post(live_url, text="OK")
+        sensors["run_success_ping"](context)
+    assert mock.call_count == 1
+    assert mock.last_request.url == live_url
+    assert "job: open_meteo_live" in mock.last_request.text
+    assert result.dagster_run.run_id in mock.last_request.text
+
+
 def test_failure_calls_fail_with_the_job_the_run_and_the_error(sensors) -> None:  # type: ignore[no-untyped-def]
     context = failed_context()
+    fail_url = alarm.check_url(BASE, "prod", "explodes", failed=True)
     with requests_mock.Mocker() as mock:
-        mock.post(FAIL_URL, text="OK")
+        mock.post(fail_url, text="OK")
         sensors["run_failure_alarm"](context)
     assert mock.call_count == 1
     request = mock.last_request
-    assert request.url == FAIL_URL
+    assert request.url == fail_url
     assert request.headers["Content-Type"].startswith("text/plain")
     assert "job: explodes" in request.text
     assert f"run: {context.dagster_run.run_id}" in request.text
@@ -159,19 +193,21 @@ def test_failure_calls_fail_with_the_job_the_run_and_the_error(sensors) -> None:
 def test_a_failed_dashboards_run_raises_the_alarm_like_a_failed_pipeline(sensors) -> None:  # type: ignore[no-untyped-def]
     """The failure sensor has no job filter, so the render needs no sensor of its own."""
     context = failed_context(render_explodes)
+    fail_url = alarm.check_url(BASE, "prod", "dashboards", failed=True)
     with requests_mock.Mocker() as mock:
-        mock.post(FAIL_URL, text="OK")
+        mock.post(fail_url, text="OK")
         sensors["run_failure_alarm"](context)
     assert mock.call_count == 1
     assert "job: dashboards" in mock.last_request.text
-    # And a dashboards success never pings the pipeline's heartbeat: that sensor
-    # is declared for `usgs` alone (test_the_success_sensor_watches_only_the_usgs_job).
+    # And a dashboards success pings the dashboards check (its own,
+    # lagom-prod-dashboards), not the usgs one.
 
 
 def test_a_huge_failure_reaches_the_check_within_the_limit(sensors) -> None:  # type: ignore[no-untyped-def]
     context = failed_context(explodes_long)
+    fail_url = alarm.check_url(BASE, "prod", "explodes_long", failed=True)
     with requests_mock.Mocker() as mock:
-        mock.post(FAIL_URL, text="OK")
+        mock.post(fail_url, text="OK")
         sensors["run_failure_alarm"](context)
     body = mock.last_request.body
     assert len(body) <= alarm.MAX_BODY_BYTES
@@ -224,8 +260,9 @@ def test_an_http_error_status_fails_the_tick_without_the_url() -> None:
 
 def test_a_sensor_tick_fails_when_the_check_is_unreachable(sensors) -> None:  # type: ignore[no-untyped-def]
     context = failed_context()
+    fail_url = alarm.check_url(BASE, "prod", "explodes", failed=True)
     with requests_mock.Mocker() as mock:
-        mock.post(FAIL_URL, status_code=500)
+        mock.post(fail_url, status_code=500)
         with pytest.raises(RuntimeError, match="HTTP 500") as raised:
             sensors["run_failure_alarm"](context)
     assert mock.call_count == 3
@@ -233,13 +270,13 @@ def test_a_sensor_tick_fails_when_the_check_is_unreachable(sensors) -> None:  # 
 
 
 def test_the_url_must_be_https_and_the_message_hides_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(alarm.HEARTBEAT_URL_VAR, "http://hc-ping.invalid/x")
+    monkeypatch.setenv(alarm.PING_URL_VAR, "http://hc-ping.invalid/x")
     with pytest.raises(RuntimeError, match="https") as raised:
-        alarm.heartbeat_url()
+        alarm.ping_base_url()
     assert "hc-ping" not in str(raised.value)
-    monkeypatch.setenv(alarm.HEARTBEAT_URL_VAR, "https://user:secret@hc-ping.invalid/x")
+    monkeypatch.setenv(alarm.PING_URL_VAR, "https://user:secret@hc-ping.invalid/x")
     with pytest.raises(RuntimeError, match="userinfo") as raised:
-        alarm.heartbeat_url()
+        alarm.ping_base_url()
     assert "secret" not in str(raised.value)
 
 
@@ -265,8 +302,9 @@ def test_the_failure_body_drops_a_catalog_password(sensors) -> None:  # type: ig
         boom_secret()
 
     context = failed_context(explodes_secret)
+    fail_url = alarm.check_url(BASE, "prod", "explodes_secret", failed=True)
     with requests_mock.Mocker() as mock:
-        mock.post(FAIL_URL, text="OK")
+        mock.post(fail_url, text="OK")
         sensors["run_failure_alarm"](context)
     text = mock.last_request.text
     assert "s3cret-password" not in text
@@ -286,9 +324,9 @@ def test_redact_secrets_leaves_an_ordinary_error_alone() -> None:
 
 
 def test_the_missing_variable_message_shows_no_value(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(alarm.HEARTBEAT_URL_VAR, "")
+    monkeypatch.setenv(alarm.PING_URL_VAR, "")
     with pytest.raises(RuntimeError) as raised:
-        alarm.heartbeat_url()
+        alarm.ping_base_url()
     assert "https://" not in str(raised.value)
 
 

@@ -35,17 +35,17 @@ def test_an_unknown_value_fails_naming_the_variable_and_the_value(value: str) ->
         open_meteo_policy({ENVIRONMENT_VAR: value})
 
 
-def test_the_code_location_loads_without_the_variable(tmp_path) -> None:  # type: ignore[no-untyped-def]
-    """USGS must keep loading and running while the variable is being rolled out.
+def test_the_code_location_does_not_load_without_the_variable(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """The alarm names each job's check by environment, so the name is read when the module loads.
 
-    Importing the module reads no environment variable of this name: it is read by the
-    Open-Meteo asset and the maintenance step, when they run.
+    It was optional while it was rolled out; prod's values set it, and a code location that
+    cannot name its checks must not load and run silently.
     """
     env = {
         "PATH": os.environ["PATH"],
         "HOME": str(tmp_path),
         "PYTHONPATH": os.pathsep.join(sys.path),
-        "HEARTBEAT_URL": "https://hc-ping.invalid/test",
+        "HEALTHCHECKS_PING_URL": "https://hc-ping.invalid/test",
     }
     assert ENVIRONMENT_VAR not in env
     done = subprocess.run(
@@ -54,4 +54,5 @@ def test_the_code_location_loads_without_the_variable(tmp_path) -> None:  # type
         capture_output=True,
         text=True,
     )
-    assert done.returncode == 0, done.stderr
+    assert done.returncode != 0
+    assert f"environment variable {ENVIRONMENT_VAR} is not set" in done.stderr

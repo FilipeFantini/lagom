@@ -1,14 +1,16 @@
 """Dagster raises the alarm through Healthchecks.io (ADR-0033, ADR-0018).
 
-Two sensors, both running in the code server:
+Two sensors, both running in the code server. There is one check per job,
+`lagom-<environment>-<job>`, at the project's ping-key URL from
+`HEALTHCHECKS_PING_URL`:
 
-- after each successful `usgs` run, a ping to the environment's check: a
-  missing ping is the alarm for "nothing runs";
-- after any failed run in this code location, a call to the check's `/fail`
-  with the job, the run ID and the error, so the e-mail says why.
+- after each successful run of a monitored job, a ping to that job's check:
+  a missing ping is the alarm for "nothing runs";
+- after any failed run in this code location, a call to that job's check's
+  `/fail` with the job, the run ID and the error, so the e-mail says why.
 
 The ping URL is a secret: whoever has it can silence the alarm. It is read
-from `HEARTBEAT_URL` when the code location loads, and nothing here prints it,
+from `HEALTHCHECKS_PING_URL` when the code location loads, and nothing here prints it,
 logs it, or puts it in an exception message. It must be https. A redirect is
 not followed: the check answers directly, and following one would send the
 body to whatever host answered.
@@ -20,12 +22,14 @@ attach; that text would otherwise be stored by Healthchecks.io and e-mailed.
 
 import os
 import time
+from collections.abc import Sequence
 from urllib.parse import urlparse
 
 import requests
 from dagster import (
     DagsterRunStatus,
     DefaultSensorStatus,
+    JobDefinition,
     RunFailureSensorContext,
     RunStatusSensorContext,
     SensorDefinition,
@@ -36,9 +40,12 @@ from dagster import (
 # define_asset_job returns this type; dagster does not export it at the top level.
 from dagster._core.definitions.unresolved_asset_job_definition import UnresolvedAssetJobDefinition
 
+from lagom_orchestration.environment import environment_name
 from lagom_orchestration.redact import redact_secrets
 
-HEARTBEAT_URL_VAR = "HEARTBEAT_URL"
+# Any job a sensor can watch: an asset job before resolution, a job definition after.
+JobLike = UnresolvedAssetJobDefinition | JobDefinition
+
 # The project's ping-key URL, https://hc-ping.com/<ping-key>; a secret.
 PING_URL_VAR = "HEALTHCHECKS_PING_URL"
 
@@ -74,11 +81,6 @@ def _secret_https_url(var: str) -> str:
             "with a host and no userinfo; the value is not shown"
         )
     return url
-
-
-def heartbeat_url() -> str:
-    """The check's ping URL, or an error that does not name its value."""
-    return _secret_https_url(HEARTBEAT_URL_VAR)
 
 
 def ping_base_url() -> str:
@@ -164,25 +166,28 @@ def failure_report(context: RunFailureSensorContext) -> str:
     return truncate(redact_secrets("\n".join(lines)))
 
 
-def build_alarm_sensors(usgs_job: UnresolvedAssetJobDefinition) -> list[SensorDefinition]:
-    """The two sensors, reading `HEARTBEAT_URL` now: a code location without it does not load."""
-    url = heartbeat_url()
+def build_alarm_sensors(jobs: Sequence[JobLike]) -> list[SensorDefinition]:
+    """The two sensors. They read HEALTHCHECKS_PING_URL and LAGOM_ENVIRONMENT
+    now: a code location without either does not load."""
+    base = ping_base_url()
+    environment = environment_name()
 
     @run_status_sensor(
-        name="usgs_success_heartbeat",
+        name="run_success_ping",
         run_status=DagsterRunStatus.SUCCESS,
-        monitored_jobs=[usgs_job],
+        monitored_jobs=list(jobs),
         default_status=DefaultSensorStatus.RUNNING,
     )
-    def usgs_success_heartbeat(context: RunStatusSensorContext) -> None:
+    def run_success_ping(context: RunStatusSensorContext) -> None:
         run = context.dagster_run
-        send(url, f"job: {run.job_name}\nrun: {run.run_id}\nsucceeded")
+        send(
+            check_url(base, environment, run.job_name),
+            f"job: {run.job_name}\nrun: {run.run_id}\nsucceeded",
+        )
 
-    @run_failure_sensor(
-        name="run_failure_alarm",
-        default_status=DefaultSensorStatus.RUNNING,
-    )
+    @run_failure_sensor(name="run_failure_alarm", default_status=DefaultSensorStatus.RUNNING)
     def run_failure_alarm(context: RunFailureSensorContext) -> None:
-        send(f"{url.rstrip('/')}/fail", failure_report(context))
+        run = context.dagster_run
+        send(check_url(base, environment, run.job_name, failed=True), failure_report(context))
 
-    return [usgs_success_heartbeat, run_failure_alarm]
+    return [run_success_ping, run_failure_alarm]
