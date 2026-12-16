@@ -97,7 +97,7 @@ def test_freshness_thresholds_and_alarm(
             WAREHOUSE / "models/marts/endurance/_endurance__sources.yml",
             project / "models/_endurance__sources.yml",
         )
-        message = "endurance.verdict_hourly: dbt returned no freshness result"
+        message = "endurance.endurance_verdict_by_issue: dbt returned no freshness result"
 
     dbt = DbtCliResource(project_dir=project, profiles_dir=project, target="lake_read_only")
     with DagsterInstance.ephemeral() as instance:

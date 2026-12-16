@@ -331,11 +331,11 @@ def test_the_verdict_retention_has_the_forecasts_cut_off_on_the_verdicts_table()
     count, delete = verdict_retention_statements(7, NOW)
 
     assert count == (
-        'SELECT count(*) FROM "lake"."endurance"."verdict_hourly" '
+        'SELECT count(*) FROM "lake"."gold"."endurance_verdict_by_issue" '
         "WHERE \"issued_at\" < '2026-11-21T12:00:00+00:00'::TIMESTAMPTZ"
     )
-    assert delete.startswith('DELETE FROM "lake"."endurance"."verdict_hourly" WHERE ')
-    assert "verdict_kept" not in count + delete
+    assert delete.startswith('DELETE FROM "lake"."gold"."endurance_verdict_by_issue" WHERE ')
+    assert "endurance_verdict_kept" not in count + delete
     assert [s.split(" WHERE ")[1] for s in forecast_retention_statements(7, NOW)] == [
         s.split(" WHERE ")[1] for s in (count, delete)
     ]
@@ -407,10 +407,10 @@ def test_the_forecast_table_is_found_only_when_it_exists(local_lake) -> None:  #
 def test_the_verdict_table_is_found_only_when_it_exists(local_lake) -> None:  # type: ignore[no-untyped-def]
     connection = attach_lake()
     assert not verdict_table_exists(connection)
-    connection.execute("CREATE SCHEMA lake.endurance")
-    connection.execute("CREATE TABLE lake.endurance.verdict_kept (issued_at TIMESTAMPTZ)")
+    connection.execute("CREATE SCHEMA lake.gold")
+    connection.execute("CREATE TABLE lake.gold.endurance_verdict_kept (issued_at TIMESTAMPTZ)")
     assert not verdict_table_exists(connection)  # its sibling is not the table
-    connection.execute("CREATE TABLE lake.endurance.verdict_hourly (issued_at TIMESTAMPTZ)")
+    connection.execute("CREATE TABLE lake.gold.endurance_verdict_by_issue (issued_at TIMESTAMPTZ)")
     assert verdict_table_exists(connection)
     connection.close()
 

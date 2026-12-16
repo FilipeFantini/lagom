@@ -2,11 +2,11 @@
 
 Each `open_meteo_live` run ends here: it reads every city's newest issue from
 `gold.fct_forecast_hourly`, judges its hours with the endurance rule engine for models A
-and B, and writes two tables of the schema `endurance`:
+and B, and writes two tables of gold (ADR-0064):
 
-- `verdict_hourly`, one row for each (city, issue, hour, model, sport): every issue's
+- `endurance_verdict_by_issue`, one row for each (city, issue, hour, model, sport): every issue's
   verdicts, deleted by `lake_maintenance` after the forecasts' own retention.
-- `verdict_kept`, one row for each (city, hour, model, sport, horizon), for ever: the
+- `endurance_verdict_kept`, one row for each (city, hour, model, sport, horizon), for ever: the
   hour's `final` verdict (from the newest issue at or before the hour) and its `day_before`
   verdict (from the newest issue at or before 24 hours earlier).
 
@@ -25,7 +25,7 @@ stored. Their weather is null: the engine does not need it to judge them, and th
 are thrown away.
 
 **One transaction, so a rerun is a no-op.** The issue's rows go to a temporary table first;
-then one DuckLake transaction deletes and re-inserts the issue in `verdict_hourly` and
+then one DuckLake transaction deletes and re-inserts the issue in `endurance_verdict_by_issue` and
 replaces the kept rows. The same issue twice gives the same rows (`computed_at` apart), and a
 failure in the middle leaves the tables as they were.
 """
@@ -56,6 +56,8 @@ from lagom_orchestration.lake import (
     _execute,
     _identifier,
     attach_lake,
+    table_exists,
+    table_has_rows,
 )
 from lagom_orchestration.memory import log_memory_peak
 
@@ -64,7 +66,7 @@ from lagom_orchestration.memory import log_memory_peak
 # either way (2.3 s at prod's size, with one thread or ten; 45 MiB less resident with one).
 DUCKDB_THREADS = 1
 
-VERDICT_KEPT_TABLE = "verdict_kept"
+VERDICT_KEPT_TABLE = "endurance_verdict_kept"
 HORIZONS = ("final", "day_before")
 # The hours of an hour's day-before horizon: the newest issue at or before this long earlier.
 DAY_BEFORE_HOURS = 24
@@ -84,7 +86,8 @@ VARIABLE_COLUMNS = (
     "wind_speed_kmh",
     "wind_gusts_kmh",
 )
-# The columns of `verdict_hourly`, in order, with DuckDB's types. `verdict_kept` adds `horizon`.
+# The columns of `endurance_verdict_by_issue`, in order, with DuckDB's types. The kept table adds
+# `horizon`.
 HOURLY_COLUMNS: tuple[tuple[str, str], ...] = (
     ("city_id", "VARCHAR"),
     ("issued_at", "TIMESTAMPTZ"),
@@ -141,9 +144,11 @@ class Issue:
 class Written:
     """What one run stored, for the log."""
 
+    # The rows moved from the schema `endurance` by table, or None (`move_legacy_tables`).
+    moved: dict[str, int] | None
     cities: int
     hours: int
-    # Rows of `verdict_hourly` by model and level ("not judged" for a null level).
+    # Rows of `endurance_verdict_by_issue` by model and level ("not judged" for a null level).
     by_model_level: dict[tuple[str, str], int]
     wbgt_not_converged: int
     latest_issue: datetime
@@ -162,6 +167,68 @@ def table_statements(alias: str = "lake") -> list[str]:
         create(VERDICT_HOURLY_TABLE, HOURLY_COLUMNS),
         create(VERDICT_KEPT_TABLE, KEPT_COLUMNS),
     ]
+
+
+# Until ADR-0064 the two tables lived in a schema of their own, `endurance`, outside the layers.
+# The first run after the change moves them into gold; the move goes once prod has run it.
+LEGACY_VERDICT_SCHEMA = "endurance"
+LEGACY_TABLES = (
+    ("verdict_hourly", VERDICT_HOURLY_TABLE, HOURLY_COLUMNS),
+    ("verdict_kept", VERDICT_KEPT_TABLE, KEPT_COLUMNS),
+)
+
+
+def move_legacy_tables(
+    connection: duckdb.DuckDBPyConnection, alias: str = "lake"
+) -> dict[str, int] | None:
+    """Move the verdicts from the schema `endurance` into gold; return the rows moved by table.
+
+    None when there is nothing to move. The gold tables must exist and be empty: rows in both
+    places mean something else wrote them, and the step stops instead of choosing. One
+    transaction copies both tables, compares the counts and drops the old schema, so a failure
+    leaves everything where it was and the next run tries again.
+    """
+    legacy = [
+        table_exists(connection, LEGACY_VERDICT_SCHEMA, old, alias) for old, _, _ in LEGACY_TABLES
+    ]
+    if not any(legacy):
+        return None
+    if not all(legacy):
+        raise VerdictError(
+            f"the schema {LEGACY_VERDICT_SCHEMA} holds only some of "
+            f"{[old for old, _, _ in LEGACY_TABLES]}: move them by hand"
+        )
+    for _, new, _ in LEGACY_TABLES:
+        if table_has_rows(connection, VERDICT_SCHEMA, new, alias):
+            raise VerdictError(
+                f"{VERDICT_SCHEMA}.{new} already has rows and {LEGACY_VERDICT_SCHEMA} still "
+                "exists: the move would mix them"
+            )
+    lake = _identifier(alias)
+    old_schema = f"{lake}.{_identifier(LEGACY_VERDICT_SCHEMA)}"
+    new_schema = f"{lake}.{_identifier(VERDICT_SCHEMA)}"
+    moved: dict[str, int] = {}
+    connection.execute("BEGIN TRANSACTION")
+    try:
+        for old, new, columns in LEGACY_TABLES:
+            names = ", ".join(_identifier(name) for name, _ in columns)
+            source = f"{old_schema}.{_identifier(old)}"
+            target = f"{new_schema}.{_identifier(new)}"
+            _execute(connection, f"INSERT INTO {target} ({names}) SELECT {names} FROM {source}")
+            counts = [
+                _execute(connection, f"SELECT count(*) FROM {name}").fetchone()
+                for name in (source, target)
+            ]
+            if counts[0] is None or counts[0] != counts[1]:
+                raise VerdictError(f"moving {source} to {target} gave the counts {counts}")
+            moved[new] = int(counts[0][0])
+            _execute(connection, f"DROP TABLE {source}")
+        _execute(connection, f"DROP SCHEMA {old_schema}")
+    except BaseException:
+        connection.execute("ROLLBACK")
+        raise
+    connection.execute("COMMIT")
+    return moved
 
 
 def _issue_query(alias: str) -> str:
@@ -335,11 +402,11 @@ def _key_match(left: str, right: str) -> str:
 def store_statements(alias: str = "lake") -> list[str]:
     """The SQL of the transaction that stores what `_stage` holds, in order.
 
-    The `verdict_hourly` rows of the staged (city, issue) pairs are replaced. For each horizon
-    the kept rows of the staged hours are deleted if their issue is not newer than the staged
-    one, and the staged rows are inserted where no kept row is left: the newest issue wins,
-    whatever the order of the writes. `day_before` takes only the hours at or after the issue
-    plus 24 hours.
+    The `endurance_verdict_by_issue` rows of the staged (city, issue) pairs are replaced. For
+    each horizon the kept rows of the staged hours are deleted if their issue is not newer than
+    the staged one, and the staged rows are inserted where no kept row is left: the newest issue
+    wins, whatever the order of the writes. `day_before` takes only the hours at or after the
+    issue plus 24 hours.
     """
     base = f"{_identifier(alias)}.{_identifier(VERDICT_SCHEMA)}"
     hourly = f"{base}.{_identifier(VERDICT_HOURLY_TABLE)}"
@@ -391,6 +458,7 @@ def compute_and_store(
         raise ValueError(f"now must be timezone-aware (UTC); got naive {now.isoformat()}")
     for statement in table_statements(alias):
         _execute(connection, statement)
+    moved = move_legacy_tables(connection, alias)
     issue = read_issue(connection, alias)
     rows = judge_issue(issue, ruleset)
     _stage(connection, rows, now)
@@ -403,6 +471,7 @@ def compute_and_store(
         )
     )
     return Written(
+        moved=moved,
         cities=issue.cities,
         hours=issue.hours,
         by_model_level=dict(sorted(counts.items())),
@@ -429,6 +498,9 @@ def store_issue_verdicts(context: AssetExecutionContext) -> None:
         written = compute_and_store(connection, load_rules(), datetime.now(UTC))
     finally:
         connection.close()
+    if written.moved is not None:
+        for table, count in written.moved.items():
+            context.log.info(f"moved {count} rows from {LEGACY_VERDICT_SCHEMA} into gold.{table}")
     total = sum(written.by_model_level.values())
     context.add_output_metadata(
         {"rows": total, "watermark": MetadataValue.timestamp(written.latest_issue)}

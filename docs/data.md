@@ -15,7 +15,7 @@ flowchart LR
     silver --> gold["Gold · earthquakes and daily counts; city conditions and forecasts"]
     gold --> verdicts["Endurance verdicts · the rule engine on each forecast issue"]
     silver --> verdicts
-    verdicts --> lakeTables["DuckLake tables, schema endurance"]
+    verdicts --> lakeTables["Gold · two DuckLake tables written in Python"]
     gold --> charts["dbt Charts"]
     charts --> pages["Static pages in R2"]
 ```
@@ -74,7 +74,11 @@ dbt runs SQL models in dependency order and checks their output. Dagster
 runs `dbt build` on the `lake` target after ingestion. Bronze is the
 typed source record, silver selects and standardizes the current revision,
 and gold publishes the interface consumers read. Gold has enforced
-contracts, which specify column names and types. USGS publishes
+contracts, which specify column names and types. The lake has no other
+schema: bronze, silver, gold, and `seeds` for dbt's reference tables. A
+Python asset that writes a table puts it in the layer its data belongs to,
+and `test_lake_schemas.py` fails on any other name
+([ADR-0064](adr/0064-every-lake-schema-is-a-layer.md)). USGS publishes
 `fct_earthquakes` and `agg_earthquakes_daily_region`. See the
 [warehouse decisions and tests](../data/warehouse/README.md#what-the-models-decide).
 
@@ -94,17 +98,20 @@ The last step of an `open_meteo_live` run, the Dagster asset `endurance/verdicts
 the dbt step and applies the endurance rule engine
 ([ADR-0058](adr/0058-the-endurance-rule-set.md)) to each city's newest forecast issue, the rows
 of `fct_forecast_hourly`. It judges every hour for models A and B and for running and cycling,
-and writes the result to two DuckLake tables in the schema `endurance`. They are written by
-Python, not dbt, so they are not gold models: the gold models below read them as a dbt source
-(`_endurance__sources.yml`), and the Atlas board reads those gold models, not the tables.
+and writes the result to two DuckLake tables in gold
+([ADR-0064](adr/0064-every-lake-schema-is-a-layer.md)). They are the engine's output, so they
+belong to gold, but Python writes them, not dbt, so they are not models: the gold models below
+read them as a dbt source (`_endurance__sources.yml`), and the Atlas board reads those models,
+not the tables. A table written by Python in gold is named for its project, with no `dim_` or
+`fct_` prefix, which is kept for dbt's models.
 
-- `verdict_hourly`: one row for each city, issue, hour, model and sport, 4 verdicts for each
+- `endurance_verdict_by_issue`: one row for each city, issue, hour, model and sport, 4 verdicts for each
   city and hour. The columns are the key (`city_id`, `issued_at`, `valid_at`, `model`,
   `sport`), the `level` (`favourable`, `caution`, `unfavourable`, or null when not judged), the
   `deciding_rules` and `unjudged_rules` that explain it, the `rule_version`, one double column
   for each variable of the rule seed (WBGT, US AQI, wind chill, rain, UV, wind and gusts, null
   where the model's rules do not use it or an input is missing) and `computed_at`.
-- `verdict_kept`: the same columns and a `horizon`, one row for each city, hour, model, sport and
+- `endurance_verdict_kept`: the same columns and a `horizon`, one row for each city, hour, model, sport and
   horizon. It is permanent, and holds each hour's `final` verdict (from the newest issue at or
   before the hour) and `day_before` verdict (from the newest issue at or before 24 hours
   earlier): what phase 3 and the pages compare with what was observed.
@@ -130,9 +137,9 @@ store. A run fails if `fct_forecast_hourly` is empty, or a city has no heat regi
 storing nothing. The step logs the verdicts by model and level, the hours whose WBGT did not
 converge, and the run's memory peak.
 
-**Retention.** `lake_maintenance` deletes the `verdict_hourly` rows of the issues older than the
+**Retention.** `lake_maintenance` deletes the `endurance_verdict_by_issue` rows of the issues older than the
 forecasts' retention (30 days in prod, 7 in a local run), by the same cut-off, and never touches
-`verdict_kept`. At 203 cities one issue is 203 cities by 168 hours by 4 verdicts, 136,416 rows,
+`endurance_verdict_kept`. At 203 cities one issue is 203 cities by 168 hours by 4 verdicts, 136,416 rows,
 and a run makes 12 a day. On a Mac, against a synthetic lake on disk at that size
 (2026-12-05), the step took 2.3 seconds and about 260 MiB of resident memory over the
 process's imports; the Pod's peak and the tables' growth in R2 are not measured yet. The
@@ -415,7 +422,7 @@ reviewer looks for it.
 | 1 | Agree the question, the source, its terms (licence, quota, replay limits), the data contract and the freshness target with the operator. A lasting choice gets a decision record. | `docs/adr/` | review |
 | 2 | Ingest with dlt: cursor, key, write disposition, the credentials it needs, quota pacing and bounded retries. | `data/sources/<source>/` | the source's tests |
 | 3 | Declare bronze as a dbt source, with freshness thresholds that follow the job's cadence. | `data/warehouse/models/staging/<source>/` | `source_freshness` hourly, then a Telegram message |
-| 4 | Build silver and gold under `models/marts/<project>/`. Every gold model has a description, an enforced contract and `meta.owner`. Add reconciliation and boundary tests, and fixtures with malformed and edge rows. | `data/warehouse/` | the metadata contract (CI, `dashboards (render)`), `dbt build` in CI |
+| 4 | Build silver and gold under `models/marts/<project>/`. Every gold model has a description, an enforced contract and `meta.owner`. Add reconciliation and boundary tests, and fixtures with malformed and edge rows. A table a Python asset writes goes in the layer it belongs to, never a schema of its own. | `data/warehouse/` | the metadata contract (CI, `dashboards (render)`), `dbt build` in CI, `test_lake_schemas.py` |
 | 5 | A report is a dbt Charts board and an exposure of the same name, with a url, an owner and exactly the models the board reads. | `data/dashboards/charts/`, `models/marts/<project>/_<project>__exposures.yml` | the metadata contract, `check_boards.py` |
 | 6 | Register the assets: each with a `lagom/stage` tag, and the ingest and gold ones reporting `rows` and `watermark` ([Observability contract](#observability-contract)). | `data/orchestration/` | `test_jobs_and_schedules` (tags) |
 | 7 | Define the job with its `lagom/project` tag and a run tag for the queue. Add it to `JOBS`, with its schedule and its resources (request, limit, deadline). | `lagom_orchestration/definitions.py` | `test_definitions.py` (resources, queue, schedules) |

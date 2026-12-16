@@ -11,8 +11,8 @@ older than it are deleted first, so that the expiry and the cleanup that follow
 can release their files.
 
 The endurance verdicts of each forecast issue (ADR-0058, decision 9) follow the forecasts: the
-rows of `endurance.verdict_hourly` issued before the same cut-off are deleted in the same step.
-`endurance.verdict_kept`, the permanent verdicts, is never touched.
+rows of `gold.endurance_verdict_by_issue` issued before the same cut-off are deleted in the same
+step. `gold.endurance_verdict_kept`, the permanent verdicts, is never touched.
 
 The same module gives the read-only catalog role its privileges (ADR-0044), as
 the catalog's owner, because the owner is the one who creates the tables.
@@ -39,9 +39,11 @@ FORECAST_TABLE = "open_meteo_forecast"
 FORECAST_ISSUED_COLUMN = "issued_at"
 
 # The verdict of each hour of each forecast issue (lagom_orchestration/verdicts.py), and the
-# column that dates the issue it came from. Its sibling `verdict_kept` has no retention.
-VERDICT_SCHEMA = "endurance"
-VERDICT_HOURLY_TABLE = "verdict_hourly"
+# column that dates the issue it came from. They are the rule engine's output, so they live in
+# gold, beside the dbt models that read them (ADR-0064). Their sibling `endurance_verdict_kept`
+# has no retention.
+VERDICT_SCHEMA = "gold"
+VERDICT_HOURLY_TABLE = "endurance_verdict_by_issue"
 VERDICT_ISSUED_COLUMN = "issued_at"
 
 # The catalog's read-only login (ADR-0044). CloudNativePG creates it from

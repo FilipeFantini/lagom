@@ -223,7 +223,9 @@ def test_the_summary_waits_for_its_hour(sensors, monkeypatch) -> None:  # type: 
 def test_the_summary_is_sent_once_a_day_with_each_jobs_runs(sensors, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     instance = DagsterInstance.ephemeral()
     assert succeeds.execute_in_process(instance=instance).success
-    late = datetime.now(UTC).replace(microsecond=0)
+    # Not cut to the second: after the summary's hour `late` is the clock itself, and the run
+    # above ended within the current second, so a cut `late` could fall before its end.
+    late = datetime.now(UTC)
     if late.hour < alarm.SUMMARY_HOUR:
         late = late.replace(hour=alarm.SUMMARY_HOUR)
     with requests_mock.Mocker() as mock:

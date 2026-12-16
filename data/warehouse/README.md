@@ -115,8 +115,8 @@ selected by what it reads (`+model`). The `usgs` job never builds them, nor they
   facts, which two jobs build apart (dbt selects a test when any of its parents is built, so
   such a test would run in a job that has built only one fact, and fail).
 - **The verdicts are a source, and three models read them.** The rule engine
-  (`data/orchestration/lagom_orchestration/verdicts.py`) writes `endurance.verdict_hourly` and
-  `endurance.verdict_kept` in Python, as the last step but one of the live job, so they are
+  (`data/orchestration/lagom_orchestration/verdicts.py`) writes `gold.endurance_verdict_by_issue` and
+  `gold.endurance_verdict_kept` in Python, as the last step but one of the live job, so they are
   declared as a dbt `source` (`_endurance__sources.yml`) whose `meta.dagster.asset_key` is
   the asset `endurance/verdicts`: Dagster orders the models that read them after it. A build
   of the whole project in one go needs the tables to exist, so CI builds the forecast's gold,

@@ -772,11 +772,13 @@ Each of the three redirects prints `302 https://<host>/docs/index.html`, and eac
 report `200`.
 
 **The portal moves the entry (ADR-0063).** Once the first `dashboards` run
-after the portal's merge has published `portal/index.html`, the operator edits
-that rule once: rename it `lagom: entry to the portal`, filter on `/` alone
-(`http.request.uri.path in {"/"}`), and set the expression to
-`concat("https://", http.host, "/portal/index.html")`. `/docs` and `/docs/`
-need no rule any more: every link to the documentation is
+after the portal's merge has published `portal/index.html`, the zone has one
+rule for the host, which replaces the documentation's (delete that one, do not
+leave it disabled): `lagom: entry to the portal`, *Hostname equals
+`lagom.ofantini.com`* and *URI Path equals `/`*, a **Static** redirect to
+`https://lagom.ofantini.com/portal/index.html` with `302`, query string not
+kept. With no rule, `/` answers `404`: R2 serves no index document. `/docs`
+and `/docs/` need no rule any more: every link to the documentation is
 `/docs/index.html`, from the portal. Then `/` prints
 `302 https://<host>/portal/index.html`, and
 `curl -fsS https://lagom.ofantini.com/portal/index.html | grep -c 'Every project'`
@@ -1339,8 +1341,9 @@ it compacts, and logs `deleted N Open-Meteo forecast rows issued more than 7 day
 files release when the snapshots that still see the rows expire, 7 days later, so R2 shrinks
 a week after the rows go. A second run deletes nothing. `no Open-Meteo forecast table yet`
 is the log before the first live run, and is not an error. The same step deletes the hourly
-endurance verdicts of those issues from `endurance.verdict_hourly` and logs `deleted N endurance
-verdict rows issued more than 7 days ago (the kept verdicts stay)`: `verdict_kept` is
+endurance verdicts of those issues from `gold.endurance_verdict_by_issue` and logs `deleted N
+endurance verdict rows issued more than 7 days ago (the kept verdicts stay)`:
+`gold.endurance_verdict_kept` is
 permanent and the step never touches it. `no endurance verdict table yet` is the log before
 the first live run that stores verdicts, and is not an error. The compaction, expiry and
 cleanup each log `running: CALL ducklake_...` before they start, so after a failure the last
