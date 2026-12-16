@@ -36,6 +36,10 @@ env:
   GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION: "true"
   # Go runtime: return memory before the container limit is reached.
   GOMEMLIMIT: 360MiB
+  # The home page: the Ops dashboard (provisioning/dashboards.yaml), the list of
+  # every operator tool. A change here restarts the Pod; the dashboard itself is
+  # reread every 60 seconds.
+  GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/lagom/ops.json
 
 # The Telegram bot's token and the chat to post to, from the SealedSecret
 # infra/observability/grafana-telegram-sealed.yaml. The contact point reads

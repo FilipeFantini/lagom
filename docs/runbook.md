@@ -897,6 +897,32 @@ The metrics stack and Grafana's alerts to Telegram
 Access login as Dagster. Every user is a Viewer. *Overview* lists firing
 alerts and the node's headline figures; *Node* has the history.
 
+### The home page and the root address
+
+Grafana opens on *Ops*, a dashboard of links to every operator tool
+(`infra/grafana/provisioning/dashboards.yaml`, set as home by
+`GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH` in `infra/grafana/values.yaml`).
+A new tool gets its link there in the change that adds it.
+
+`https://ops.ofantini.com/` alone answers 404 from the tunnel, which routes
+only `/dagster` and `/grafana`. A Cloudflare redirect rule sends that exact
+path to Grafana, so the bare address opens the list. The operator creates it
+once, in the Cloudflare dashboard:
+
+1. Select the zone `ofantini.com`, then *Rules → Overview → Create rule →
+   Redirect Rule*.
+2. Name it `ops root to Grafana`. Under *If incoming requests match…*,
+   choose *Custom filter expression*: field *Hostname* equals
+   `ops.ofantini.com`, **And** field *URI Path* equals `/`.
+3. Under *Then…*: type *Static*, URL `https://ops.ofantini.com/grafana/`,
+   status code `302`, *Preserve query string* off. Deploy.
+4. Verify: `curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' https://ops.ofantini.com/`
+   prints `302 https://ops.ofantini.com/grafana/` or Access's login
+   redirect; after the login, the browser lands on *Ops*.
+
+The rule only moves a visitor from one protected path to another: Access
+covers the whole hostname, so it opens nothing. To undo it, delete the rule.
+
 ### First deploy
 
 1. **The bot (the operator, once).** Create it with BotFather, add it to the
