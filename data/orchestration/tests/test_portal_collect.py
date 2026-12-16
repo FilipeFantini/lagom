@@ -7,6 +7,8 @@ the job-tag grouping and the registry order.
 
 from typing import Any
 
+import pytest
+
 from lagom_orchestration.portal.collect import collect
 from lagom_orchestration.portal.registry import Project, Registry
 
@@ -119,3 +121,30 @@ def test_staging_model_is_never_a_table() -> None:
 def test_view_order_follows_the_registry() -> None:
     views = collect(_registry(), _manifest(), {"j1": "ta", "j0": "ta", "j2": "tb", "j3": "other"})
     assert [view.project.id for view in views] == ["a", "b"]
+
+
+def test_a_report_without_a_url_fails() -> None:
+    project = Project(id="a", title="A", question="Q?", marts="alpha", job_tag="ta")
+    registry = Registry(projects=(project,), tools=(), documentation=())
+    manifest = {
+        "nodes": {
+            "model.lagom.m": {
+                "resource_type": "model",
+                "unique_id": "model.lagom.m",
+                "name": "m",
+                "description": "d",
+                "fqn": ["lagom", "marts", "alpha", "m"],
+            }
+        },
+        "exposures": {
+            "exposure.lagom.e": {
+                "name": "e",
+                "label": "E",
+                "description": "d",
+                "url": None,
+                "depends_on": {"nodes": ["model.lagom.m"]},
+            }
+        },
+    }
+    with pytest.raises(ValueError, match="'e' has no url"):
+        collect(registry, manifest, {})

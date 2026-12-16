@@ -60,11 +60,11 @@ def _table(node: Mapping[str, Any]) -> Table:
 def _report(exposure: Mapping[str, Any]) -> Report:
     label = exposure.get("label")
     title = label if isinstance(label, str) and label.strip() else exposure["name"]
-    return Report(
-        title=title,
-        description=_description(exposure),
-        href=exposure.get("url") or "",
-    )
+    url = exposure.get("url")
+    if not isinstance(url, str) or not url.strip():
+        # The metadata contract requires a url; a link to nowhere must not ship.
+        raise ValueError(f"exposure {exposure['name']!r} has no url")
+    return Report(title=title, description=_description(exposure), href=url)
 
 
 def _is_gold_model(node: Mapping[str, Any]) -> bool:
