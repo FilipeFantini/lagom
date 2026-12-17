@@ -56,8 +56,6 @@ from lagom_orchestration.lake import (
     _execute,
     _identifier,
     attach_lake,
-    table_exists,
-    table_has_rows,
 )
 from lagom_orchestration.memory import log_memory_peak
 
@@ -144,8 +142,6 @@ class Issue:
 class Written:
     """What one run stored, for the log."""
 
-    # The rows moved from the schema `endurance` by table, or None (`move_legacy_tables`).
-    moved: dict[str, int] | None
     cities: int
     hours: int
     # Rows of `endurance_verdict_by_issue` by model and level ("not judged" for a null level).
@@ -167,68 +163,6 @@ def table_statements(alias: str = "lake") -> list[str]:
         create(VERDICT_HOURLY_TABLE, HOURLY_COLUMNS),
         create(VERDICT_KEPT_TABLE, KEPT_COLUMNS),
     ]
-
-
-# Until ADR-0064 the two tables lived in a schema of their own, `endurance`, outside the layers.
-# The first run after the change moves them into gold; the move goes once prod has run it.
-LEGACY_VERDICT_SCHEMA = "endurance"
-LEGACY_TABLES = (
-    ("verdict_hourly", VERDICT_HOURLY_TABLE, HOURLY_COLUMNS),
-    ("verdict_kept", VERDICT_KEPT_TABLE, KEPT_COLUMNS),
-)
-
-
-def move_legacy_tables(
-    connection: duckdb.DuckDBPyConnection, alias: str = "lake"
-) -> dict[str, int] | None:
-    """Move the verdicts from the schema `endurance` into gold; return the rows moved by table.
-
-    None when there is nothing to move. The gold tables must exist and be empty: rows in both
-    places mean something else wrote them, and the step stops instead of choosing. One
-    transaction copies both tables, compares the counts and drops the old schema, so a failure
-    leaves everything where it was and the next run tries again.
-    """
-    legacy = [
-        table_exists(connection, LEGACY_VERDICT_SCHEMA, old, alias) for old, _, _ in LEGACY_TABLES
-    ]
-    if not any(legacy):
-        return None
-    if not all(legacy):
-        raise VerdictError(
-            f"the schema {LEGACY_VERDICT_SCHEMA} holds only some of "
-            f"{[old for old, _, _ in LEGACY_TABLES]}: move them by hand"
-        )
-    for _, new, _ in LEGACY_TABLES:
-        if table_has_rows(connection, VERDICT_SCHEMA, new, alias):
-            raise VerdictError(
-                f"{VERDICT_SCHEMA}.{new} already has rows and {LEGACY_VERDICT_SCHEMA} still "
-                "exists: the move would mix them"
-            )
-    lake = _identifier(alias)
-    old_schema = f"{lake}.{_identifier(LEGACY_VERDICT_SCHEMA)}"
-    new_schema = f"{lake}.{_identifier(VERDICT_SCHEMA)}"
-    moved: dict[str, int] = {}
-    connection.execute("BEGIN TRANSACTION")
-    try:
-        for old, new, columns in LEGACY_TABLES:
-            names = ", ".join(_identifier(name) for name, _ in columns)
-            source = f"{old_schema}.{_identifier(old)}"
-            target = f"{new_schema}.{_identifier(new)}"
-            _execute(connection, f"INSERT INTO {target} ({names}) SELECT {names} FROM {source}")
-            counts = [
-                _execute(connection, f"SELECT count(*) FROM {name}").fetchone()
-                for name in (source, target)
-            ]
-            if counts[0] is None or counts[0] != counts[1]:
-                raise VerdictError(f"moving {source} to {target} gave the counts {counts}")
-            moved[new] = int(counts[0][0])
-            _execute(connection, f"DROP TABLE {source}")
-        _execute(connection, f"DROP SCHEMA {old_schema}")
-    except BaseException:
-        connection.execute("ROLLBACK")
-        raise
-    connection.execute("COMMIT")
-    return moved
 
 
 def _issue_query(alias: str) -> str:
@@ -458,7 +392,6 @@ def compute_and_store(
         raise ValueError(f"now must be timezone-aware (UTC); got naive {now.isoformat()}")
     for statement in table_statements(alias):
         _execute(connection, statement)
-    moved = move_legacy_tables(connection, alias)
     issue = read_issue(connection, alias)
     rows = judge_issue(issue, ruleset)
     _stage(connection, rows, now)
@@ -471,7 +404,6 @@ def compute_and_store(
         )
     )
     return Written(
-        moved=moved,
         cities=issue.cities,
         hours=issue.hours,
         by_model_level=dict(sorted(counts.items())),
@@ -498,9 +430,6 @@ def store_issue_verdicts(context: AssetExecutionContext) -> None:
         written = compute_and_store(connection, load_rules(), datetime.now(UTC))
     finally:
         connection.close()
-    if written.moved is not None:
-        for table, count in written.moved.items():
-            context.log.info(f"moved {count} rows from {LEGACY_VERDICT_SCHEMA} into gold.{table}")
     total = sum(written.by_model_level.values())
     context.add_output_metadata(
         {"rows": total, "watermark": MetadataValue.timestamp(written.latest_issue)}
