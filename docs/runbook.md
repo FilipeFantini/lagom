@@ -456,8 +456,8 @@ Object lifecycle rules*, add a rule that deletes objects 1 day after upload,
 on the whole bucket. Once the bucket lists no object (the rule runs within a
 day), delete the bucket. Before deleting `lagom-staging-dashboards`, remove
 its custom domain `lagom-staging.ofantini.com` under *Settings → Custom
-Domains*, which also removes its DNS record, and drop that host from the
-redirect rule `lagom: entry to the documentation`
+Domains*, which also removes its DNS record. The host's redirect rule
+matches `lagom.ofantini.com` only
 ([publishing path](#the-dashboards-publishing-path)). Check that *R2* lists
 no `lagom-staging-*` bucket and that
 `curl -sS -o /dev/null -w '%{http_code}\n' https://lagom-staging.ofantini.com/`
