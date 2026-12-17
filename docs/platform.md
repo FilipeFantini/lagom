@@ -33,7 +33,7 @@ This is the part of the project the agents lead. See the [agent rules](../AGENTS
 | Resource | What it is |
 |---|---|
 | Hetzner CAX21, `lagom-shared-02` in `fsn1` | the one server: 4 ARM vCPU, 8 GB, Debian 13, no swap. It is the Kubernetes control plane and runs the one environment, prod ([ADR-0002](adr/0002-single-node-k3s-hetzner.md), [ADR-0020](adr/0020-move-to-the-8-gb-node.md), [ADR-0060](adr/0060-one-environment-merge-to-prod.md)). Its price is the one the Hetzner Console shows |
-| `ofantini.com`, registered and served by Cloudflare | the public entry: the site at the apex, the dashboards at `lagom.ofantini.com`, the operator's tools at `ops.ofantini.com` ([ADR-0030](adr/0030-operator-uis-behind-cloudflare-access.md)) |
+| `ofantini.com`, registered and served by Cloudflare | the public entry: the site at the apex, the portal with the reports and dbt's documentation at `lagom.ofantini.com` ([ADR-0063](adr/0063-the-portal-every-project-and-tool-one-click-away.md)), the operator's tools at `ops.ofantini.com` ([ADR-0030](adr/0030-operator-uis-behind-cloudflare-access.md)) |
 | Cloudflare R2 | object storage: the lake's files, the dashboards' pages, prod's Postgres backups. One bucket per purpose |
 
 **Outside the cluster, principle 2 does not hold yet.** The server, its
@@ -303,7 +303,7 @@ them, not by opening a port.
 
 | Channel | Who | What it grants |
 |---|---|---|
-| **Public site and dashboards** (`ofantini.com`, `lagom.ofantini.com`) | anyone | static pages of public data; no path to the cluster |
+| **Public site, portal and reports** (`ofantini.com`, `lagom.ofantini.com`) | anyone | static pages of public data; no path to the cluster |
 | **Cloudflare Access** (`ops.ofantini.com/<tool>`) | the operator; later partners | a web UI behind a login, nothing to install: Dagster at `/dagster`, Grafana at `/grafana` |
 | **Tailscale** | operators | the Kubernetes API and SSH to the node |
 

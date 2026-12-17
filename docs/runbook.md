@@ -331,6 +331,32 @@ it before the operator deletes any remaining approved object. Verify
 Never delete a namespace as a shortcut unless its entire contents and data
 are approved for removal.
 
+Seven Applications set `prune: false`: `argocd`, `barman-cloud`,
+`cert-manager`, `cloudnative-pg`, `local-path`, `postgres-prod` and
+`sealed-secrets` (`grep -l 'prune: false' infra/apps/*.yaml`). In their
+directories, deleting a file from Git leaves its object running: Argo CD marks
+it as needing a prune and does nothing more, so the Application stays
+`OutOfSync` and Grafana's `ArgoCDAppNotSyncedHealthy` fires until the object
+is deleted. For `postgres-prod` that is the point: a removed file must never
+take a database with it. After such a merge and its sync, list what is left
+behind:
+
+```bash
+kubectl --context <node-name> -n argocd get applications -o json | python3 -c '
+import sys, json
+for a in json.load(sys.stdin)["items"]:
+    for r in a["status"].get("resources", []):
+        if r.get("requiresPruning"):
+            print(a["metadata"]["name"], r["kind"], r.get("namespace"), r["name"])'
+```
+
+Each line is an object Git no longer holds. The operator deletes the ones
+the pull request named, with `kubectl delete`, after the checks above; agents
+do not delete cluster objects. Three lines are expected and stay:
+`argocd`'s ServiceAccount, Role and RoleBinding `argocd-redis-secret-init`,
+Helm hooks the chart recreates before each upgrade; a hook leaves the
+Application `Synced`.
+
 ### Retire staging (once)
 
 The staging environment was retired by
@@ -430,8 +456,8 @@ Object lifecycle rules*, add a rule that deletes objects 1 day after upload,
 on the whole bucket. Once the bucket lists no object (the rule runs within a
 day), delete the bucket. Before deleting `lagom-staging-dashboards`, remove
 its custom domain `lagom-staging.ofantini.com` under *Settings → Custom
-Domains*, which also removes its DNS record, and drop that host from the
-redirect rule `lagom: entry to the documentation`
+Domains*, which also removes its DNS record. The host's redirect rule
+matches `lagom.ofantini.com` only
 ([publishing path](#the-dashboards-publishing-path)). Check that *R2* lists
 no `lagom-staging-*` bucket and that
 `curl -sS -o /dev/null -w '%{http_code}\n' https://lagom-staging.ofantini.com/`
@@ -736,53 +762,40 @@ the same run, check:
    not `favicons/favicon.ico`, and its overview starts with *Lagom* and links
    to `ofantini.com`. Open it and confirm the tab shows the site's icon.
 
-R2's custom domain serves no index document: `/` and `/docs/` answer 404. One
-redirect rule in the `ofantini.com` zone sends the host's `/`, `/docs` and
-`/docs/` to the documentation page. In the Cloudflare dashboard, under
-**Rules → Redirect Rules**, create a single redirect:
+R2's custom domain serves no index document: `/` answers 404. One redirect
+rule in the `ofantini.com` zone sends the host's `/` to the portal
+([ADR-0063](adr/0063-the-portal-every-project-and-tool-one-click-away.md)).
+In the Cloudflare dashboard, under **Rules → Redirect Rules**, it is a single
+redirect:
 
 | Field | Value |
 |---|---|
-| Rule name | `lagom: entry to the documentation` |
-| Custom filter expression | `(http.host in {"lagom.ofantini.com"} and http.request.uri.path in {"/" "/docs" "/docs/"})` |
-| Type | Dynamic |
-| Expression | `concat("https://", http.host, "/docs/index.html")` |
+| Rule name | `lagom: entry to the portal` |
+| When incoming requests match | *Hostname* equals `lagom.ofantini.com` **and** *URI Path* equals `/` |
+| Type | Static |
+| URL | `https://lagom.ofantini.com/portal/index.html` |
 | Status code | 302 |
 | Preserve query string | off |
 
-The status is 302, temporary, on purpose: a browser keeps a 301 indefinitely,
-and `/` is meant for the console's index when it exists
-([ADR-0056](adr/0056-the-data-console.md)), so that stage changes the
-expression and no visitor stays on the old target. The rule matches only those
-three paths, so every report and `docs/index.html` itself are served as before.
-Check the host:
+The status is 302, temporary, so that no browser keeps the target if the
+entry changes again. The rule matches only `/`: every report, the portal and
+`docs/index.html` are served as before. It replaced the rule
+`lagom: entry to the documentation`, which sent `/`, `/docs` and `/docs/` to
+dbt's documentation before the portal existed
+([ADR-0056](adr/0056-the-data-console.md)); every link to the documentation
+is now `/docs/index.html`, from the portal. Check the host:
 
 ```bash
-for h in lagom.ofantini.com; do
-  for p in / /docs /docs/; do
-    curl -sS -o /dev/null -w "$h$p %{http_code} %{redirect_url}\n" "https://$h$p"
-  done
-  for page in earthquakes endurance_atlas; do
-    curl -fsS -o /dev/null -w "$h/$page.html %{http_code}\n" "https://$h/$page.html"
-  done
+h=lagom.ofantini.com
+curl -sS -o /dev/null -w "$h/ %{http_code} %{redirect_url}\n" "https://$h/"
+for page in portal/index.html docs/index.html earthquakes.html endurance_atlas.html; do
+  curl -fsS -o /dev/null -w "$h/$page %{http_code}\n" "https://$h/$page"
 done
+curl -fsS "https://$h/portal/index.html" | grep -c 'Every project'
 ```
 
-Each of the three redirects prints `302 https://<host>/docs/index.html`, and each
-report `200`.
-
-**The portal moves the entry (ADR-0063).** Once the first `dashboards` run
-after the portal's merge has published `portal/index.html`, the zone has one
-rule for the host, which replaces the documentation's (delete that one, do not
-leave it disabled): `lagom: entry to the portal`, *Hostname equals
-`lagom.ofantini.com`* and *URI Path equals `/`*, a **Static** redirect to
-`https://lagom.ofantini.com/portal/index.html` with `302`, query string not
-kept. With no rule, `/` answers `404`: R2 serves no index document. `/docs`
-and `/docs/` need no rule any more: every link to the documentation is
-`/docs/index.html`, from the portal. Then `/` prints
-`302 https://<host>/portal/index.html`, and
-`curl -fsS https://lagom.ofantini.com/portal/index.html | grep -c 'Every project'`
-prints `1`.
+`/` prints `302 https://lagom.ofantini.com/portal/index.html`, each page `200`,
+and the last line `1`.
 
 **A new project, tool or job.** The portal lists what the registries name:
 `data/portal/projects.yaml` (a folder under `models/marts/` and a job tag per

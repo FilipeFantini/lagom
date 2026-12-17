@@ -2,12 +2,27 @@
 
 Lagom is an open-source batch data platform for running real analytics on a
 single small server. Jobs ingest public data, build and reconcile warehouse
-models, and publish static reports. The first project follows earthquakes
-reported by the United States Geological Survey.
+models, and publish static reports. Two projects run on it today:
 
-The shared platform handles deployment, scheduling and recovery. Each data
-project adds its own source, models and outputs. The [public portfolio](https://ofantini.com)
-presents the projects and the infrastructure behind them.
+- **Earthquakes:** where, how deep and how strong the earthquakes of the last
+  30 days were, from the United States Geological Survey.
+- **Outdoor Endurance Monitor:** when and where conditions favour running and
+  cycling outdoors, from Open-Meteo's forecasts and air quality for 203 cities.
+
+The shared platform handles deployment, scheduling, alerts and recovery. Each
+data project adds its own source, models and outputs.
+
+## Where to see it
+
+| Where | What | Access |
+|---|---|---|
+| [lagom.ofantini.com](https://lagom.ofantini.com/) | The portal: each project with its question, reports, tables, lineage and jobs, and a link to every tool below ([ADR-0063](docs/adr/0063-the-portal-every-project-and-tool-one-click-away.md)) | public |
+| [ops.ofantini.com](https://ops.ofantini.com/) | The operator's tools: Dagster (runs, schedules, asset lineage) and Grafana (the node, the alerts, a page of links) ([ADR-0030](docs/adr/0030-operator-uis-behind-cloudflare-access.md)) | Cloudflare Access login |
+| Telegram | A failed run at once, a daily summary of every job's runs, and the infrastructure alerts ([ADR-0062](docs/adr/0062-healthchecks-watches-the-platform-and-pipelines-report-to-telegram.md)) | the operator |
+| [ofantini.com](https://ofantini.com/projects/lagom/) | The public portfolio: the projects and the articles about the infrastructure behind them | public |
+
+Healthchecks.io, outside the server, e-mails the operator only when the whole
+platform goes silent.
 
 ## Repository layout
 

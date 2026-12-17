@@ -141,7 +141,7 @@ selected by what it reads (`+model`). The `usgs` job never builds them, nor they
   UTC); the value is kept as published, and over 100 is a warning.
 - **Retention reaches silver.** `lake_maintenance` deletes the forecast issues older than
   the environment's retention ([runbook](../../docs/runbook.md#the-open-meteo-jobs)), so
-  `stg_open_meteo__forecast` holds the issues of the last 7 days in staging and 30 in prod.
+  `stg_open_meteo__forecast` holds the issues of the last 30 days in prod and 7 in a local `dev` lake.
 - **Memory.** `profiles.yml` gives DuckDB `memory_limit` (256MB, or what
   `LAGOM_DUCKDB_MEMORY_LIMIT` says) and a temporary directory, `/tmp/duckdb`, through
   `config_options` (not `settings`: dbt-duckdb runs those on every cursor, and DuckDB refuses
