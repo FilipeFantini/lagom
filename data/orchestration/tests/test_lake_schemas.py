@@ -19,9 +19,6 @@ import yaml
 REPO = Path(__file__).resolve().parents[3]
 WAREHOUSE = REPO / "data" / "warehouse"
 LAYERS = {"bronze", "silver", "gold", "seeds"}
-# The one name outside the layers, and why: the schema the verdicts are moved out of, read only
-# by the move (lagom_orchestration/verdicts.py). It goes with the move.
-LEGACY = {("lagom_orchestration/verdicts.py", "LEGACY_VERDICT_SCHEMA"): "endurance"}
 SQL_SCHEMA = re.compile(r"""\bschema\s*=\s*['"]([^'"]+)['"]""")
 
 
@@ -89,5 +86,4 @@ def test_every_dlt_dataset_is_bronze() -> None:
 def test_every_schema_constant_in_python_is_a_layer() -> None:
     found = dict(python_schemas())
     assert found, "no *_SCHEMA constant found: the scan no longer matches the code"
-    outside = {key: schema for key, schema in found.items() if schema not in LAYERS}
-    assert outside == LEGACY
+    assert {key: schema for key, schema in found.items() if schema not in LAYERS} == {}

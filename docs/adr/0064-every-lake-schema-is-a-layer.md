@@ -70,3 +70,12 @@ business output: gold.
 - **Cost:** none in money. The copy rewrites a few MB of Parquet once; the old
   files go with the snapshots that reference them, after 7 days.
 - **Reversal:** a new decision and the same move in the other direction.
+
+## Notes after acceptance
+
+- **2026-12-16 — moved.** The live run of 22:20 UTC moved 16,054,864 rows
+  into `gold.endurance_verdict_by_issue` and 630,112 into
+  `gold.endurance_verdict_kept`, and dropped the schema `endurance`; every
+  later run found nothing to move. The move's code, its tests and the
+  exception in `test_lake_schemas.py` were removed on 2026-12-17, so no
+  schema outside the layers is named anywhere.
