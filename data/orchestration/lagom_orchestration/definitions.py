@@ -239,11 +239,14 @@ HISTORY_DEADLINE_SECONDS = 3600
 # Prod's runs of 2026-12-14 and 12-15 failed there with DuckDB out of memory at 256MB, after
 # loading 600,000 rows or more. The request stays the one every run declares, so the budget
 # check is unchanged; the limit above it is a burst the node must have room for (it had about
-# 3 GiB free on 2026-12-15, `kubectl top node`). DuckDB gets 512MB: 710 MiB for the run's
-# process, 512 MiB for DuckDB and about 150 MiB for dbt's Python stay under 1.5 GiB.
+# 3 GiB free on 2026-12-15, `kubectl top node`). DuckDB gets 512MB. At 1.5 GiB the container
+# peaked at 1,403 MiB on 2026-12-16, a run that loaded two failed days at once (dbt's process
+# 937 MiB), and at 1,191 MiB on 12-17: DuckDB's limit does not bound dbt's whole process. The
+# limit is 2 GiB, so a catch-up after more failed days still has room; the node had about
+# 3.4 GiB free on 2026-12-17.
 HISTORY_RUN_RESOURCES = {
     "requests": RUN_RESOURCES["requests"],
-    "limits": {"memory": "1536Mi"},
+    "limits": {"memory": "2Gi"},
 }
 HISTORY_DUCKDB_MEMORY_LIMIT = "512MB"
 # Once a day: the past days, within the daily budget of weighted calls, and the models only
