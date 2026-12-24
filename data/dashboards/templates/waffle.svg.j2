@@ -1,15 +1,18 @@
 {#---
 description: A hundred squares split in three, for one row of three whole numbers that add to 100.
 channels:
-  value: {description: "The good, the caution and the bad part, in that order.", multiple: true}
+  value: {description: "The three parts, in the order they are drawn.", multiple: true}
+options:
+  kinds: {type: string, description: "The class that colours each part, separated by commas."}
+  words: {type: string, description: "What each part is, separated by commas."}
 ---#}
+{% set kinds = options.kinds | split(',') | list %}{% set words = options.words | split(',') | list %}
 {% set r = rows[0] %}{% set step = width / 20 %}
-{% set good = r[channels.value[0]] %}{% set caution = r[channels.value[1]] %}{% set bad = r[channels.value[2]] %}
-{% for i in range(100) %}{% set kind = 'good' if i < good else 'caution' if i < good + caution else 'bad' %}
-<rect class="level-{{ kind }}" x="{{ (i % 20) * step }}" y="{{ (i // 20) * step }}" width="{{ step - 3 }}" height="{{ step - 3 }}"/>
+{% set first = r[channels.value[0]] %}{% set second = first + r[channels.value[1]] %}
+{% for i in range(100) %}{% set part = 0 if i < first else 1 if i < second else 2 %}
+<rect class="{{ kinds[part] }}" x="{{ (i % 20) * step }}" y="{{ (i // 20) * step }}" width="{{ step - 3 }}" height="{{ step - 3 }}"/>
 {% endfor %}
-{% for kind, number, words in [('good', good, 'good to go'), ('caution', caution, 'with caution'), ('bad', bad, 'better not')] %}
-{% set x = loop.index0 * width / 3 %}
-<rect class="level-{{ kind }}" x="{{ x }}" y="{{ 5 * step + 9 }}" width="12" height="12"/>
-<text class="mono" x="{{ x + 19 }}" y="{{ 5 * step + 20 }}" font-size="15">{{ number }} {{ words }}</text>
+{% for column in channels.value %}{% set x = loop.index0 * width / 3 %}
+<rect class="{{ kinds[loop.index0] }}" x="{{ x }}" y="{{ 5 * step + 9 }}" width="12" height="12"/>
+<text class="mono" x="{{ x + 19 }}" y="{{ 5 * step + 20 }}" font-size="15">{{ r[column] }} {{ words[loop.index0] }}</text>
 {% endfor %}

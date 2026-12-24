@@ -13,7 +13,7 @@
 {% call window('is it working?', 'w12', 'pine') %}
 {% set failing = jobs | selectattr('failed') | list %}
 <h2>{% if failing %}{{ failing | map(attribute='title') | words }} <em>failed the last time {{ 'it' if failing | length == 1 else 'they' }} ran.</em>{% else %}No job failed the last time it ran.{% endif %}</h2>
-<p>{% if checks.total %}{{ '{:,}'.format(checks.passed) }} of {{ '{:,}'.format(checks.total) }} automatic checks passed when they last ran.{% endif %} A failure sends a message to the operator's phone at once.</p>
+<p>{% if checks.total %}{{ '{:,}'.format(checks.passed) }} of {{ '{:,}'.format(checks.total) }} automatic checks passed when they last ran.{% if checks.warned %} {{ '{:,}'.format(checks.warned) }} gave a warning, which marks a rare value and does not stop the data.{% endif %}{% endif %} A failure sends a message to the operator's phone at once.</p>
 <div class="scroll"><table><thead><tr><th>What it does</th><th>When</th><th>Last runs, newest right</th><th>Last success</th><th class="n">Took</th></tr></thead><tbody>
 {% for job in jobs %}<tr><td><b class="state {{ job.state }}">{{ job.title }}</b><small>{{ job.description }}</small></td><td>{{ job.schedule }}</td><td><span class="runs" role="img" aria-label="{{ job.recent | select('equalto', 'SUCCESS') | list | length }} of the last {{ job.recent | length }} runs worked">{% for run in job.recent %}<i class="{{ 'worked' if run == 'SUCCESS' else 'failed' }}"></i>{% endfor %}</span></td><td class="t">{{ job.last_success | when }}</td><td class="n t">{{ job.seconds | duration }}</td></tr>
 {% endfor %}</tbody></table></div>

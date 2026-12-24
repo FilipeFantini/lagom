@@ -1,0 +1,17 @@
+{#---
+description: One bar a row with its number at the end. The name is beside the bar, or above it when left is 0.
+channels:
+  y: {description: The row's name.}
+  x: {description: The number.}
+options:
+  left: {type: number, description: "Where the bars start. 0 puts each name above its bar."}
+  what: {type: string, default: ''}
+---#}
+{% macro number(v) %}{% if v >= 1000 %}{{ v // 1000 }},{{ ('00' ~ v % 1000)[-3:] }}{% else %}{{ v }}{% endif %}{% endmacro %}
+{% set top = rows | map(attribute=channels.x) | max %}{% set left = options.left %}{% set above = left == 0 %}
+{% set line = [height / rows | length, 46 if above else 34] | min %}{% set room = width - left - (120 if options.what else 64) %}
+{% for r in rows %}{% set y = loop.index0 * line %}{% set v = r[channels.x] %}{% set bar = y + (18 if above else 4) %}{% set long = [room * v / top, 2] | max %}
+<text x="{{ 0 if above else left - 10 }}" y="{{ y + 13 if above else bar + (line - 8) / 2 + 4.5 }}" font-size="13.5" text-anchor="{{ 'start' if above else 'end' }}">{{ r[channels.y] }}</text>
+<rect class="bar-main" x="{{ left }}" y="{{ bar }}" width="{{ long }}" height="{{ line - (26 if above else 8) }}"/>
+<text class="mono" x="{{ left + long + 8 }}" y="{{ bar + (line - (26 if above else 8)) / 2 + 4.5 }}" font-size="12.5">{{ number(v) }}{{ ' ' ~ options.what if options.what }}</text>
+{% endfor %}

@@ -9,8 +9,18 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from dagster import AssetCheckKey, AssetKey, DagsterInstance, DagsterRunStatus, RunsFilter
-from dagster._core.storage.asset_check_execution_record import AssetCheckExecutionRecordStatus
+from dagster import (
+    AssetCheckKey,
+    AssetCheckSeverity,
+    AssetKey,
+    DagsterInstance,
+    DagsterRunStatus,
+    RunsFilter,
+)
+from dagster._core.storage.asset_check_execution_record import (
+    AssetCheckExecutionRecord,
+    AssetCheckExecutionRecordStatus,
+)
 
 RECENT_RUNS = 14
 FINISHED = [DagsterRunStatus.SUCCESS, DagsterRunStatus.FAILURE, DagsterRunStatus.CANCELED]
@@ -35,10 +45,11 @@ class TableState:
 
 @dataclass(frozen=True)
 class Checks:
-    """The automatic checks that have run, and how many passed the last time."""
+    """The automatic checks that have run, and how many passed or only warned the last time."""
 
     total: int = 0
     passed: int = 0
+    warned: int = 0
 
 
 @dataclass(frozen=True)
@@ -87,16 +98,21 @@ def table_states(instance: DagsterInstance, tables: Iterable[str]) -> dict[str, 
     return states
 
 
+def _only_warned(record: AssetCheckExecutionRecord) -> bool:
+    evaluation = record.event.asset_check_evaluation if record.event else None
+    return evaluation is not None and evaluation.severity is AssetCheckSeverity.WARN
+
+
 def check_counts(instance: DagsterInstance, keys: Iterable[AssetCheckKey]) -> Checks:
-    """How many checks have a result, and how many of those passed. A warning did not pass."""
-    latest = instance.event_log_storage.get_latest_asset_check_execution_by_key(list(keys))
-    done = [
-        record.status
-        for record in latest.values()
-        if record.status
-        in (AssetCheckExecutionRecordStatus.SUCCEEDED, AssetCheckExecutionRecordStatus.FAILED)
-    ]
-    return Checks(len(done), done.count(AssetCheckExecutionRecordStatus.SUCCEEDED))
+    """How many checks have a result, how many of those passed, and how many only warned."""
+    latest = instance.event_log_storage.get_latest_asset_check_execution_by_key(list(keys)).values()
+    passed = [r for r in latest if r.status is AssetCheckExecutionRecordStatus.SUCCEEDED]
+    failed = [r for r in latest if r.status is AssetCheckExecutionRecordStatus.FAILED]
+    return Checks(
+        total=len(passed) + len(failed),
+        passed=len(passed),
+        warned=sum(_only_warned(record) for record in failed),
+    )
 
 
 def cron_words(cron: str) -> str:

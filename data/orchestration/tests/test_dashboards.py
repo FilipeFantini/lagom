@@ -360,7 +360,7 @@ def test_the_boards_print_the_text_the_step_looks_for() -> None:
     the step's own pattern must then accept the result.
     """
     portal = portal_boards(REPO)
-    assert [board.stem for board in portal] == ["endurance", "index"]
+    assert [board.stem for board in portal] == ["endurance", "index", "seismic"]
     boards = [b for b in board_files(REPO / "data" / "dashboards" / "charts") if b not in portal]
     assert boards
     for board in boards:

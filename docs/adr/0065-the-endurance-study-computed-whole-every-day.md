@@ -61,7 +61,9 @@ failed run leaves yesterday's tables.
 
 - The same year is judged again every day, mostly to the same result. It holds the run slot for
   minutes; the job's stop is an hour. At production size (199 synthetic cities, 1.74 million
-  hours, 2026-12-24) it took 90 seconds and 662 MiB on a Mac; the node is not measured yet.
+  hours, 2026-12-24) it took 90 seconds and 662 MiB on a Mac. The
+  first run in prod (203 cities, 1.78 million hours, 2026-12-24) took 5 minutes and 33 seconds
+  and peaked at 986 MiB.
 - The three test months stand for the year. A result that depends on another month is not seen.
 - The history is the weather model's own value for each hour, not a station's observation.
   Agreement with model B is not proof of safety (ADR-0057).

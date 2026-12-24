@@ -1,0 +1,54 @@
+{% extends '_desk.html.j2' %}{% from '_desk.html.j2' import window, plot with context %}
+{% block windows %}
+{% set head = rows('seismic.headline')[0] %}{% set deepest = rows('seismic.deepest')[0] %}{% set felt = rows('seismic.most_felt') %}
+{% set heard = rows('seismic.heard_in') %}{% set after = rows('seismic.after') %}
+{% call window('earthquakes / the question') %}
+<div class="halves"><div><h1>One earthquake released <em>{{ head.one }}% of the month's energy.</em></h1></div>
+<div><p>Magnitude hides how different earthquakes are: one whole step up releases about 32 times more energy. Of every 100 parts of the energy of {{ '{:,}'.format(head.events) }} earthquakes:</p>
+{{ chart('seismic.shares', head.one ~ ' parts came from the strongest, ' ~ head.nine ~ ' from the next nine and ' ~ head.others ~ ' from all the others') }}
+<p class="small">The strongest: {{ head.largest }}, {{ head.largest_place }}, {{ head.largest_at }} UTC. From {{ head.first_day }} to {{ head.last_day }}.</p></div></div>
+{% endcall %}
+{% call window('1 / from above', 'w12', 'night') %}
+<h2>Nobody drew this map. <em>The earthquakes did.</em></h2>
+<div class="key"><span><i class="depth-shallow"></i>shallow</span><span><i class="depth-intermediate"></i>70 to 300 km deep</span><span><i class="depth-deep"></i>deeper</span></div>
+{{ chart('seismic.plates', 'Earthquakes of magnitude 2.5 or more as dots, centred on the Pacific') }}
+<p class="small">Each dot is an earthquake of magnitude 2.5 or more, larger when stronger. They line up where the plates that carry the continents and the oceans meet. The Pacific is in the middle.</p>
+{% endcall %}
+{% call window('2 / from the side', 'w7', 'night') %}
+<h2>The deepest started {{ deepest.depth_km }} km down. <em>That is a plate sinking.</em></h2>
+{{ plot('seismic.from_the_side', 'The same earthquakes by depth, with the surface at the top') }}
+<p class="small">The same map seen from the side. Where one plate slides under another, the earthquakes follow it down. {% if head.deep %}{{ '{:,}'.format(head.deep) }} started more than 300 km down.{% else %}None started more than 300 km down.{% endif %} The deepest: {{ deepest.place }}.</p>
+{% endcall %}
+{% call window('3 / who felt it', 'w5') %}
+<h2>{% if felt[0].is_strongest %}The strongest was also the most felt.{% else %}The most felt was a {{ '%.1f' | format(felt[0].magnitude) }}, not the {{ '%.1f' | format(head.largest) }}.{% endif %}</h2>
+{{ plot('seismic.felt', 'The earthquakes with the most reports from people') }}
+<p class="small">Reports people sent to the US Geological Survey (USGS), most of them from the United States. A modest earthquake under a city is felt by more people than a large one far out at sea.</p>
+{% endcall %}
+{% call window('4 / the days after', 'w7') %}
+<h2>{% if after | length > 1 %}The strongest left {{ '{:,}'.format(after[0].events) }} more nearby in one day. On day {{ after[-1].day }}: {{ '{:,}'.format(after[-1].events) }}.{% else %}The strongest has just happened. {{ '{:,}'.format(after[0].events) }} more nearby so far.{% endif %}</h2>
+{{ plot('seismic.days_after', 'Earthquakes near the strongest, day by day after it') }}
+<p class="small">Earthquakes within 200 km of the strongest, by days since it. The ground settles in steps: most come at once, and fewer each day, but a large one can start the count again.</p>
+{% endcall %}
+{% call window('5 / how many of each size', 'w5') %}
+<h2>{{ '{:,}'.format(head.four_or_more) }} reached magnitude 4. {{ 'Only {:,}'.format(head.six_or_more) if head.six_or_more else 'None' }} reached magnitude 6.</h2>
+{{ plot('seismic.by_size', 'How many earthquakes of each magnitude') }}
+<p class="small">The small ones are many more than this. The list has only those that instruments near them caught.</p>
+{% endcall %}
+{% call window('6 / where we listen', 'w5', 'pine') %}
+{% set two = heard[:2] %}
+<h2>{{ (100 * (two | sum(attribute='share'))) | round | int }}% of the small ones are in {{ two | map(attribute='region') | words }}.</h2>
+{{ plot('seismic.heard', 'Where the earthquakes under magnitude 2.5 were recorded') }}
+<p class="small">Earthquakes under magnitude 2.5. This is a map of instruments, not of danger: USGS records the small ones where its partner networks are dense, almost all in the United States. Elsewhere the list starts at about magnitude 4.</p>
+{% endcall %}
+{% call window('the strongest', 'w7') %}
+<h2>The {{ rows('seismic.largest') | length }} strongest</h2>
+<div class="tall"><table><thead><tr><th>When, UTC</th><th class="n">Magnitude</th><th>Where</th><th class="n">Depth</th></tr></thead><tbody>
+{% for quake in rows('seismic.largest') %}<tr><td class="t">{{ quake.happened }}</td><td class="n">{{ '%.1f' | format(quake.magnitude) }}</td><td><a href="{{ quake.url }}">{{ quake.place }}</a></td><td class="n t">{{ quake.depth_km }} km</td></tr>
+{% endfor %}</tbody></table></div>
+{% endcall %}
+{% call window('how to read this') %}
+<div class="halves top-aligned"><div><p><b>What the data is.</b> Every earthquake in the <a href="https://earthquake.usgs.gov/earthquakes/feed/">USGS public feed</a>, in the last 30 days up to the newest one. USGS corrects magnitudes and places for weeks, and this page follows. Explosions and quarry blasts are left out.</p></div>
+<div><p><b>Energy.</b> The usual rule: energy grows 10 to the power of 1.5 for each step of magnitude. It is an estimate, good enough to compare.</p>
+<p><b>The reports behind this page.</b> {% for report in view.reports %}<a href="{{ report.href }}">{{ report.title }}</a>{{ ', ' if not loop.last }}{% endfor %}.</p></div></div>
+{% endcall %}
+{% endblock %}

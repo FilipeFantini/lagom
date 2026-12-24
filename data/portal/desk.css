@@ -67,6 +67,8 @@ td.t { white-space: nowrap; } td small.in { display: inline; }
 .chart .on-heat, .chart .on-air, .chart .on-wind, .chart .on-rain, .chart .on-cold { fill: #fff; }
 .chart .curve-1, .chart .curve-2 { fill: none; stroke-width: 2.5; stroke-linejoin: round; } .chart .curve-1 { stroke: var(--air); } .chart .curve-2 { stroke: var(--heat); } .chart .dot-1 { fill: var(--air); } .chart .dot-2 { fill: var(--heat); } .chart .baseline { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 6 4; }
 .depth-shallow { fill: var(--mustard); background: var(--mustard); fill-opacity: .72; } .depth-intermediate { fill: #e07a4a; background: #e07a4a; fill-opacity: .8; } .depth-deep { fill: var(--birch); background: var(--birch); fill-opacity: .85; }
+.part-one { fill: var(--falu); background: var(--falu); } .part-nine { fill: var(--mustard); background: var(--mustard); } .part-others { fill: #c9bf9f; background: #c9bf9f; } .chart .bar-main { fill: var(--falu); }
+.night .chart text { fill: var(--birch); } .night .chart .axis { fill: #b9c8bf; } .night .chart .grid { stroke: #35524a; } .night .chart .tip:hover circle { stroke: #fff; stroke-width: 1.5; }
 @media (max-width: 860px) {
   .desk { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 18px 14px 30px; } .icons { grid-auto-flow: column; justify-content: start; gap: 14px; overflow-x: auto; padding-bottom: 6px; }
   .windows > .window { grid-column: 1 / -1; box-shadow: 5px 5px var(--pine); } .body { padding: 18px 16px 22px; } .plot { overflow-x: auto; } .plot .wide { min-width: 560px; }

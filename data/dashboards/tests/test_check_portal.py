@@ -78,7 +78,7 @@ def test_an_empty_query_and_one_the_check_does_not_know_fail() -> None:
 
 def test_the_checks_never_read_the_boards_own_sql() -> None:
     """A second opinion that is a copy proves nothing."""
-    assert set(PORTAL_CHECKS) == {"index", "endurance"}
+    assert set(PORTAL_CHECKS) == {"index", "endurance", "seismic"}
     assert all("queries." not in sql for board in PORTAL_CHECKS.values() for sql in board.values())
 
 
@@ -179,25 +179,35 @@ def _gold(seed: int) -> duckdb.DuckDBPyConnection:
     _fill(connection, "fct_endurance_verdict_hourly", verdicts)
     connection.execute(
         "CREATE TABLE lake.gold.fct_earthquakes (event_id VARCHAR, event_time TIMESTAMPTZ, "
-        "magnitude DOUBLE, place VARCHAR, latitude DOUBLE, longitude DOUBLE, depth_class VARCHAR)"
+        "magnitude DOUBLE, place VARCHAR, region VARCHAR, latitude DOUBLE, longitude DOUBLE, "
+        "depth_km DOUBLE, depth_class VARCHAR, felt_reports BIGINT, url VARCHAR)"
     )
     newest = datetime(2026, 11, 10, 12, tzinfo=UTC)
-    _fill(
-        connection,
-        "fct_earthquakes",
-        [
+    quakes: list[list[Any]] = []
+    for n in range(120):
+        depth = pick.choice([-1.5, 10.0, 70.0, 300.0, 300.4, 612.0])
+        kind = "shallow" if depth < 70 else "intermediate" if depth <= 300 else "deep"
+        region = pick.choice(["CA", "California", "Alaska", None])
+        # Half of them near one place, a degree or three apart: inside and outside the 200 km.
+        near = n % 2 == 0
+        quakes.append(
             [
                 f"q{n}",
-                newest - timedelta(hours=pick.randint(0, 40 * 24)),
-                pick.choice([1.0, 2.4, 2.5, 5.0, 5.0]),
-                f"place {n}",
-                pick.choice([-70.0, -66.0, 0.04, 74.0, 74.1]),
-                pick.uniform(-180, 180),
-                "shallow",
+                newest - timedelta(minutes=pick.randint(0, 40 * 24 * 60)),
+                pick.choice([-0.3, 1.0, 2.4, 2.5, 3.9, 4.0, 6.0, 7.1, 7.1]),
+                f"place {n}, {region}" if region else None,
+                region,
+                pick.choice([51.0, 52.0, 54.0])
+                if near
+                else pick.choice([-70.0, -66.0, 0.04, 74.1]),
+                pick.choice([179.5, -179.5]) if near else pick.uniform(-180, 180),
+                depth,
+                kind,
+                pick.choice([None, 0, 3, 3, 500]),
+                f"https://example.test/q{n}",
             ]
-            for n in range(80)
-        ],
-    )
+        )
+    _fill(connection, "fct_earthquakes", quakes)
     return connection
 
 
@@ -245,6 +255,16 @@ def test_the_boards_sql_and_the_checks_agree_whatever_the_ties(board: str, seed:
         ("endurance", ("order by hours desc, cause)", "order by hours, cause)"), "cities"),
         ("endurance", ("limit 18", "limit 2"), "hardest"),
         ("endurance", ("else 'unknown' end", "else 'good' end"), "next_hours"),
+        ("seismic", ("1.5 * magnitude", "1.4 * magnitude"), "headline"),
+        ("seismic", ("<= 200", "<= 300"), "after"),
+        ("seismic", ("/ 86400) as integer) + 1", "/ 86400) as integer) + 2"), "after"),
+        ("seismic", ("if(region = 'CA', 'California', region)", "region"), "heard_in"),
+        (
+            "seismic",
+            ("felt_reports desc, event_id", "felt_reports desc, event_id desc"),
+            "most_felt",
+        ),
+        ("seismic", ("place_in_size <= 30", "place_in_size <= 29"), "largest"),
         ("index", ("- 29 as first_day", "- 30 as first_day"), "earthquakes"),
         ("index", ("magnitude >= 2.5", "magnitude > 2.5"), "dots"),
     ],
@@ -264,6 +284,12 @@ def test_the_made_up_gold_has_the_cases_it_claims() -> None:
     assert cities["London"]["main_cause"] is None
     assert "Oslo" in cities and all(row["city_name"] != "Oslo" for row in rows["promise"])
     assert "unknown" in {row["level"] for row in rows["next_hours"]}
+    with _gold(0) as connection:
+        quakes = _board_rows(connection, "seismic")
+    assert {row["region"] for row in quakes["heard_in"]} == {
+        "Alaska", "California", "Place not given"
+    }  # fmt: skip
+    assert sum(row["events"] for row in quakes["after"]) > 0
     london = [row["step"] for row in rows["next_hours"] if row["city_name"] == "London"]
     assert london == list(range(48))
     assert rows["reduction_at_95"][0]["components"] == 3

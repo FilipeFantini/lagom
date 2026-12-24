@@ -1,0 +1,202 @@
+# The Earthquakes page's charts and figures (ADR-0066). Its words and layout are
+# data/portal/pages/seismic.html.j2. The reports earthquakes and earthquakes_short stay as they are.
+#
+# Gold only, through ref(), over the last 30 UTC days up to the newest earthquake. check_boards.py
+# compares every query drawn or read with gold after every render.
+id: seismic
+title: Earthquakes
+source: lake
+style:
+  frame: {max_width: 620, margin: 0, card_padding: 0, card_gap: 0}
+  footer: {visible: false}
+
+queries:
+  # The energy an earthquake radiates grows 10^1.5 times (about 32) with each whole magnitude. Only
+  # shares are used, so the constant of the formula drops out.
+  recent:
+    sql: |
+      with bounds as (
+          select cast(max(event_time at time zone 'UTC') as date) - 29 as first_day
+          from {{ ref('fct_earthquakes') }}
+      )
+      select
+          event_id, event_time, magnitude, place, if(region = 'CA', 'California', region) as region,
+          latitude, longitude, depth_km, depth_class, felt_reports, url,
+          power(10, 1.5 * magnitude) as energy,
+          row_number() over (order by magnitude desc, event_id) as place_in_size
+      from {{ ref('fct_earthquakes') }}, bounds
+      where cast(event_time at time zone 'UTC' as date) >= bounds.first_day
+  strongest:
+    sql: |
+      select event_id, event_time, magnitude, place, latitude, longitude
+      from {{ queries.recent }}
+      where place_in_size = 1
+
+  # Of every hundred parts of the energy, those of the strongest, of the next nine and of the rest.
+  headline:
+    sql: |
+      select
+          events, one, nine, 100 - one - nine as others, largest, largest_place, largest_at,
+          four_or_more, six_or_more, small, deep, first_day, last_day
+      from (
+          select
+              count(*) as events,
+              round(100 * sum(energy) filter (where place_in_size = 1) / sum(energy))::integer
+                  as one,
+              round(100 * coalesce(sum(energy) filter (where place_in_size between 2 and 10), 0)
+                  / sum(energy))::integer as nine,
+              max(magnitude) as largest,
+              max(place) filter (where place_in_size = 1) as largest_place,
+              strftime(max(event_time) filter (where place_in_size = 1) at time zone 'UTC',
+                       '%-d %B, %H:%M') as largest_at,
+              count(*) filter (where magnitude >= 4) as four_or_more,
+              count(*) filter (where magnitude >= 6) as six_or_more,
+              count(*) filter (where magnitude < 2.5) as small,
+              count(*) filter (where depth_class = 'deep') as deep,
+              strftime(min(event_time) at time zone 'UTC', '%-d %B') as first_day,
+              strftime(max(event_time) at time zone 'UTC', '%-d %B %Y') as last_day
+          from {{ queries.recent }}
+      ) as counted
+  deepest:
+    sql: |
+      select round(depth_km)::integer as depth_km, place, magnitude
+      from {{ queries.recent }}
+      order by recent.depth_km desc, event_id
+      limit 1
+
+  # The map and its side view. Largest first, so the small dots are drawn over the large ones.
+  dots:
+    sql: |
+      select
+          round(longitude, 1) as longitude, round(latitude, 1) as latitude,
+          greatest(round(depth_km), 0)::integer as depth_km, magnitude, depth_class,
+          coalesce(place, 'Place not given') as place,
+          strftime(event_time at time zone 'UTC', '%-d %b, %H:%M UTC') as happened
+      from {{ queries.recent }}
+      where magnitude >= 2.5 and latitude between -66 and 74
+      order by magnitude desc, event_id
+
+  sizes:
+    sql: |
+      select
+          case when step = 0 then 'under 1' when step = 7 then '7 or more'
+               else step || ' to ' || (step + 1) end as size,
+          count(*) as events
+      from (
+          select least(greatest(floor(magnitude), 0), 7)::integer as step from {{ queries.recent }}
+      ) as stepped
+      group by step
+      order by step desc
+  most_felt:
+    sql: |
+      select magnitude, coalesce(place, 'Place not given') as place, felt_reports,
+             place_in_size = 1 as is_strongest,
+             'Magnitude ' || printf('%.1f', magnitude) || ', ' || coalesce(place, 'place not given')
+                 as label
+      from {{ queries.recent }}
+      where felt_reports > 0
+      order by felt_reports desc, event_id
+      limit 8
+  heard_in:
+    sql: |
+      select coalesce(region, 'Place not given') as region, count(*) as events,
+             count(*) * 1.0 / sum(count(*)) over () as share
+      from {{ queries.recent }}
+      where magnitude < 2.5
+      group by all
+      order by events desc, region
+      limit 12
+
+  # The days after the strongest: earthquakes within 200 km of it (great circle, on a sphere of
+  # 6,371 km), one row for each whole day there has been, up to 14. Day 1 is its first 24 hours, and
+  # is there even when it is not over.
+  newest:
+    sql: |
+      select max(event_time) as newest_at from {{ queries.recent }}
+  nearby:
+    sql: |
+      select cast(floor(epoch(recent.event_time - strongest.event_time) / 86400) as integer) + 1
+                 as day
+      from {{ queries.recent }}
+      inner join {{ queries.strongest }}
+          on recent.event_time >= strongest.event_time and recent.event_id <> strongest.event_id
+      where 2 * 6371 * asin(least(1, sqrt(
+              power(sin(radians(recent.latitude - strongest.latitude) / 2), 2)
+              + cos(radians(strongest.latitude)) * cos(radians(recent.latitude))
+                  * power(sin(radians(recent.longitude - strongest.longitude) / 2), 2)))) <= 200
+  after:
+    sql: |
+      select days.day, count(nearby.day) as events
+      from (
+          select unnest(generate_series(1, greatest(1, least(14,
+              cast(floor(epoch(newest.newest_at - strongest.event_time) / 86400) as integer)
+          )))) as day
+          from {{ queries.newest }}, {{ queries.strongest }}
+      ) as days
+      left join {{ queries.nearby }} on days.day = nearby.day
+      group by days.day
+      order by days.day
+
+  largest:
+    sql: |
+      select strftime(event_time at time zone 'UTC', '%-d %b, %H:%M') as happened, magnitude,
+             coalesce(place, 'Place not given') as place, round(depth_km)::integer as depth_km,
+             coalesce(felt_reports, 0) as felt_reports, url
+      from {{ queries.recent }}
+      where place_in_size <= 30
+      order by place_in_size
+
+charts:
+  shares:
+    type: custom
+    query: headline
+    template: waffle
+    value: [one, nine, others]
+    options:
+      kinds: "part-one,part-nine,part-others"
+      words: "the strongest,the next nine,all the others"
+    style: {aspect_ratio: 3.4}
+  plates:
+    type: custom
+    query: dots
+    template: dots
+    x: longitude
+    y: latitude
+    size: magnitude
+    color: depth_class
+    options: {smallest: 2.5, tips: 4.5}
+    style: {aspect_ratio: 2, max_height: 600}
+  from_the_side:
+    type: custom
+    query: dots
+    template: section
+    x: longitude
+    y: depth_km
+    size: magnitude
+    color: depth_class
+    options: {smallest: 2.5, tips: 4.5}
+    style: {aspect_ratio: 1.75}
+  days_after:
+    type: custom
+    query: after
+    template: days
+    x: day
+    y: events
+    style: {aspect_ratio: 1.9}
+  by_size: {type: custom, query: sizes, template: bars, y: size, x: events, options: {left: 84}, style: {aspect_ratio: 1.75}}
+  felt: {type: custom, query: most_felt, template: bars, y: label, x: felt_reports, options: {left: 0, what: reports}, style: {aspect_ratio: 1.3}}
+  heard: {type: custom, query: heard_in, template: bars, y: region, x: events, options: {left: 128}, style: {aspect_ratio: 1.08, max_height: 600}}
+  # Not drawn on the page: it reads their rows for the sentences and the table.
+  deepest_one: {type: table, query: deepest, warnings_ignore: [WARN-TABLE-HEADER-EXTRA-WRAP]}
+  thirty: {type: table, query: largest, warnings_ignore: [WARN-TABLE-HEADER-EXTRA-WRAP]}
+rows:
+  - shares
+  - from_the_side
+  - days_after
+  # As wide as the windows that show them, so the type keeps its size.
+  - {width: 440px, rows: [by_size]}
+  - {width: 440px, rows: [felt]}
+  - {width: 440px, rows: [heard]}
+  - deepest_one
+  - thirty
+  - plates

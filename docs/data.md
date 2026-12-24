@@ -265,13 +265,13 @@ The portal is the job's last step and the host's entry
 the operator's tools and the documentation as icons and the projects in a bar:
 
 - the **first page** has one finding for each project and whether the jobs are working;
-- a **project's page** answers its question. Endurance has its own; a project without one gets its
-  question, its reports and its gold tables;
+- a **project's page** answers its question. Endurance and Earthquakes have their own; a project
+  without one gets its question, its reports and its gold tables;
 - the **platform page** shows how a number gets to a page: the jobs in plain words with their last
   runs, the checks, and each gold table's rows and newest data, each linked to dbt's documentation.
 
 The pages are templates in [`data/portal/pages/`](../data/portal/pages/_desk.html.j2). Their charts and
-figures come from the boards of the same name, `index` and `endurance`, which the step draws as SVG
+figures come from the boards of the same name, `index`, `endurance` and `seismic`, which the step draws as SVG
 and compares with gold as it does the reports. The jobs' state, the checks and the tables' sizes come
 from Dagster's records, as counts and times only. Every sentence with a number or a finding is
 computed from those when the page is built. The registries in `data/portal/`, which CI holds complete,
@@ -291,6 +291,18 @@ the inputs are reduced (model C). How to read it:
 - the levels are for a healthy, recreational adult who is not acclimatized. The wind limits are
   Lagom's own mapping of the Beaufort scale, and NowCast, defined for observed series, is applied to
   a forecast by assumption. An hour not judged is never counted as good.
+
+The **Earthquakes page** reads `fct_earthquakes`, over the last 30 UTC days up to the newest
+earthquake. It shows the share of the month's energy the strongest released, the plates from above
+and from the side, what people reported, the days after the strongest, and where the small ones are
+recorded. How to read it:
+
+- energy grows 10^1.5 times for each whole magnitude. The page uses it for shares only;
+- "nearby" is within 200 km of the strongest, on a great circle. It does not say which are
+  aftershocks. A day counts 24 hours from the strongest, and only whole days are drawn;
+- under magnitude 4 the count shows where the instruments are: USGS records small earthquakes mostly
+  in the United States;
+- USGS writes the same region as `CA` and as `California`. The page adds them; gold keeps both.
 
 dbt's documentation is the job's second step: `dbt docs generate --static`
 writes one page, with the manifest and the catalog (each table's columns, read
@@ -372,8 +384,9 @@ configured sources passed, including the hourly Endurance verdicts.
 The budget counts one Dagster run at a time. Requests and limits
 are recorded under [Resource budget](platform.md#resource-budget). The
 dashboards render peaked at 804 MiB in staging against real data
-([ADR-0046](adr/0046-memory-for-streaming-staging-on-demand-and-one-run-slot.md)).
-The [publishing procedure](runbook.md#the-dashboards-publishing-path)
+([ADR-0046](adr/0046-memory-for-streaming-staging-on-demand-and-one-run-slot.md)), and at 737 MiB
+in prod on 2026-12-24, with the portal's boards. The first `endurance_study` run peaked at 986 MiB the
+same day, in 5 minutes and 33 seconds. The [publishing procedure](runbook.md#the-dashboards-publishing-path)
 shows how to read the process group's peak from the run log. The run logs the
 container's peak (`memory peak of the run's container: N MiB`) after each
 dashboards step, after each Open-Meteo load, after the dbt step that ends

@@ -16,7 +16,7 @@
 <p class="small">Forecast of {{ issue.newest }} UTC. Point at an hour to see the local time and the reason.</p>
 {% endcall %}
 {% call window('1 / where the promise breaks', 'w5') %}
-<h2>Fewest good hours: {{ (drawn | reverse | list)[:3] | map(attribute='city_name') | words }}.</h2>
+<h2>Of these {{ drawn | length }}, {{ (drawn | reverse | list)[:3] | map(attribute='city_name') | words }} have the fewest good hours.</h2>
 <div class="key"><span><i class="ring"></i>ordinary forecast</span><span><i class="round level-good"></i>every rule</span></div>
 {{ plot('endurance.promise_kept', 'Good hours a day by city: the ordinary forecast against every rule') }}
 <p class="small">Good hours in an average day of the year.</p>
@@ -40,7 +40,8 @@
 <p class="small">Share of days when the hour is "better not", in the cities with the fewest good hours. The limits are for a healthy adult who is not used to the heat; people who live there tolerate more.</p>
 {% endcall %}
 {% call window('5 / what month to go', 'w5') %}
-{% set swing = cities | sort(attribute='swing', reverse=true) | first %}
+{# The widest swing of the cities drawn: a title must be seen in its chart. #}
+{% set swing = cities | selectattr('city_name', 'in', drawn | map(attribute='city_name') | list) | sort(attribute='swing', reverse=true) | first %}
 <h2>{{ swing.city_name }}: {{ swing.best_month_hours | round | int }} good hours a day in {{ swing.best_month | month }}, {{ swing.worst_month_hours | round | int }} in {{ swing.worst_month | month }}.</h2>
 {{ plot('endurance.by_month', 'Good hours a day by city and month') }}
 <p class="small">Good hours in an average day of each month. Night hours count.</p>
