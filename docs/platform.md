@@ -379,7 +379,7 @@ them (requests in MiB; how each was set from measurement is in the ADR named):
 | Dagster prod: webserver 160, daemon 320, code server 320 | 800 | [ADR-0026](adr/0026-dagster-one-instance-per-environment.md); the daemon grows with uptime and is watched |
 | `cloudflared` | 48 | limit 128, `GOMEMLIMIT` 100MiB ([ADR-0030](adr/0030-operator-uis-behind-cloudflare-access.md)) |
 | Observability: VictoriaMetrics 320, Grafana 432, kube-state-metrics 32, node-exporter 24 | 808 | peaks of 305, 425, 24 and 17 MiB on the node, 2026-12-16 to 12-24; each with `GOMEMLIMIT` and a limit (384, 576, 96, 64) ([Observability](#observability)) |
-| Ephemeral: one Dagster run (768), the Argo CD chart's hook Job (32) | 800 | a run's limit is 1 GiB, 2 GiB for `open_meteo_history` (a burst over the same request); its peak on real data is in [data.md](data.md#memory-of-a-run) |
+| Ephemeral: one Dagster run (768), the Argo CD chart's hook Job (32) | 800 | a run's limit is 1.5 GiB, 2 GiB for `open_meteo_history` (a burst over the same request); its peak on real data is in [data.md](data.md#memory-of-a-run) |
 | **Total** | **3,834** | of 5,632 |
 
 Retiring staging freed 1,708 MiB of requests (Postgres 300, Dagster 640, its

@@ -641,7 +641,7 @@ one, in the same change.
    exist, so dlt fails before writing anything:
 
    ```json
-   {"container_config": {"resources": {"requests": {"cpu": "50m", "memory": "768Mi"}, "limits": {"memory": "1Gi"}}, "env": [{"name": "DESTINATION__DUCKLAKE__CREDENTIALS__CATALOG", "value": "postgresql://alarm-test.invalid/none"}]}}
+   {"container_config": {"resources": {"requests": {"cpu": "50m", "memory": "768Mi"}, "limits": {"memory": "1536Mi"}}, "env": [{"name": "DESTINATION__DUCKLAKE__CREDENTIALS__CATALOG", "value": "postgresql://alarm-test.invalid/none"}]}}
    ```
 
    The chat receives *Lagom: a run failed* with the job, the run ID and the
@@ -1221,7 +1221,7 @@ published by then; only the documentation page stays stale. Launch
 **Rebuild `fct_conditions_hourly` whole (`--full-refresh`).** The table is incremental: a
 normal run touches only the keys loaded since the last build. A change to its columns (the
 contract fails the build loudly) or to its logic needs it rebuilt whole, and that is the one
-operation that does not fit a run's 1 GiB: at prod size it took about 1.6 to 1.8 GiB of
+operation that does not fit a run's 1.5 GiB: at prod size it took about 1.6 to 1.8 GiB of
 anonymous memory (measured on synthetic data, so allow more). **Never in the normal run
 Pod.** In prod, check the node has room first (`kubectl top node`): the larger limit is a
 burst the budget does not count. Then, on the `open_meteo_history` job page, select the

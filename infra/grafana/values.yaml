@@ -57,6 +57,7 @@ envValueFrom:
 # Measured on the node, 2026-12-16 to 12-24: a peak working set of 425 MiB
 # (VictoriaMetrics, `container_memory_working_set_bytes`; ADR-0059, decision 6).
 # That was 95 % of the first limit, 448 MiB, so the limit rises too.
+# GOMEMLIMIT stays: it bounds Go's heap, and the peak also counts the mapped binary.
 resources:
   requests: {cpu: 50m, memory: 432Mi}
   limits: {memory: 576Mi}
