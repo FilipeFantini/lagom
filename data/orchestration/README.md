@@ -11,7 +11,7 @@ One image, `lagom-orchestration`, runs both the code server and every run Pod.
 | `lagom_orchestration/freshness.py` | The hourly read-only `dbt source freshness` run and its operator-facing failure message |
 | `lagom_orchestration/observability.py` | The stage and project tags and the gold table measurements emitted by dbt assets |
 | `lagom_orchestration/dashboards.py` | The `dashboards` job's step (render, check, watermark, upload to R2) and the sensor that starts it after each `usgs` run ([ADR-0044](../../docs/adr/0044-per-job-credentials-and-the-dashboards-publishing-path.md)) |
-| `lagom_orchestration/portal/` | The `dashboards` job's last step: the portal, every project, report, table and tool one click away, published under `portal/` ([ADR-0063](../../docs/adr/0063-the-portal-every-project-and-tool-one-click-away.md)) |
+| `lagom_orchestration/portal/` | The `dashboards` job's last step: the portal, a page for each project and one for the platform, published under `portal/` ([ADR-0063](../../docs/adr/0063-the-portal-every-project-and-tool-one-click-away.md), [ADR-0066](../../docs/adr/0066-each-project-a-page-with-its-finding.md)) |
 | `lagom_orchestration/dbt_docs.py` | The `dashboards` job's second step: dbt's documentation as one checked page, published as `docs/index.html` ([ADR-0056](../../docs/adr/0056-the-data-console.md)) |
 | `lagom_orchestration/metadata_contract.py` | CI's check that every gold model and every board declares what the documentation needs; it runs in CI, not in a job |
 | `lagom_orchestration/endurance/` | The endurance rule engine ([ADR-0058](../../docs/adr/0058-the-endurance-rule-set.md)): pure functions over arrays, with no Dagster and no lake. `indices.py` (WBGT by `thermofeel`, the sun's angle, wind chill), `aqi.py` (the US AQI from concentrations) and `rules.py` (loads and checks the warehouse's `endurance_rules` seed, judges hours by model A or B). The `open_meteo_live` job's last step calls it through `verdicts.py` |
@@ -102,11 +102,13 @@ One image, `lagom-orchestration`, runs both the code server and every run Pod.
   CI's browser check is the full one), and publishes it as `docs/index.html`; the
   reports keep the bucket's root, and each upload deletes only under its own
   prefix. Last, the asset `dashboards/portal` (`deps` on `docs`) builds the
-  portal ([ADR-0063](../../docs/adr/0063-the-portal-every-project-and-tool-one-click-away.md)):
-  `lagom_orchestration/portal/` reads `data/portal/` (the registries and the
-  fonts), the image's dbt manifest and each job's runs in the instance, renders
-  static pages with no script and nothing from another host, and publishes
-  them under `portal/`, each object with the type of its extension. A failed
+  portal ([ADR-0066](../../docs/adr/0066-each-project-a-page-with-its-finding.md)):
+  `lagom_orchestration/portal/` reads `data/portal/` (the registries, the page
+  templates, the look and the fonts), the image's dbt manifest, and from the
+  instance each job's runs, each check's last result and each gold table's rows
+  and newest data. It draws the portal's boards with `dct` as SVG, checks them
+  against gold, renders static pages that load nothing from another host, and
+  publishes them under `portal/`, each object with the type of its extension. A failed
   run is covered by `run_failure_alarm`.
 - `source_freshness`, hourly at :50 UTC: check dbt sources with declared
   freshness thresholds, through the `lake_read_only` target with the catalog

@@ -586,7 +586,7 @@ models:
       sport, a maximal run of consecutive hours whose level is favourable. `window_end` is the
       end of the last hour, so a window is the interval from `window_start` up to, but not
       including, `window_end`. A caution, unfavourable or unjudged hour ends a window, as does
-      a missing one. A window can run past the 48 hours the Atlas shows. Built from
+      a missing one. A window can run past the 48 hours the Endurance page draws. Built from
       `fct_endurance_verdict_hourly` by gaps and islands, with no clock.
     config:
       contract: {enforced: true}

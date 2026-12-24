@@ -211,7 +211,7 @@ insert into bronze.open_meteo_forecast values
     ('delhi', '2026-11-28 14:00:00+00', '2026-11-28 12:00:00+00', 26.0, 58.0, 17.0, 1013.0, 0.0, 25.0, 10.0, 180.0, 17.0, 200.0, 120.0, 80.0, 1.0, 1.0, 21.0, 0.8, 2400.0);
 
 -- The rest of the newest issue (2026-11-28 12:00), up to 2026-11-30 12:00: 49 hours in all, so
--- the Atlas's 24-hour and 48-hour windows differ and the 49th hour is outside both. Plain
+-- the 49th hour is outside the 48 the Endurance page draws. Plain
 -- arithmetic, no sin(): a result must not depend on the platform's libm.
 --   madrid  mild (8 to 16 C), favourable, but: wind 45 km/h with gusts of 62 on 2026-11-29
 --           06:00 to 09:00 (unfavourable for both sports), wind 25 at 12:00 (caution), gusts of

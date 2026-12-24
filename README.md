@@ -16,7 +16,7 @@ data project adds its own source, models and outputs.
 
 | Where | What | Access |
 |---|---|---|
-| [lagom.ofantini.com](https://lagom.ofantini.com/) | The portal: each project with its question, reports, tables, lineage and jobs, and a link to every tool below ([ADR-0063](docs/adr/0063-the-portal-every-project-and-tool-one-click-away.md)) | public |
+| [lagom.ofantini.com](https://lagom.ofantini.com/) | The portal: each project's finding and charts, how the platform is running, and a link to every tool below ([ADR-0063](docs/adr/0063-the-portal-every-project-and-tool-one-click-away.md), [ADR-0066](docs/adr/0066-each-project-a-page-with-its-finding.md)) | public |
 | [ops.ofantini.com](https://ops.ofantini.com/) | The operator's tools: Dagster (runs, schedules, asset lineage) and Grafana (the node, the alerts, a page of links) ([ADR-0030](docs/adr/0030-operator-uis-behind-cloudflare-access.md)) | Cloudflare Access login |
 | Telegram | A failed run at once, a daily summary of every job's runs, and the infrastructure alerts ([ADR-0062](docs/adr/0062-healthchecks-watches-the-platform-and-pipelines-report-to-telegram.md)) | the operator |
 | [ofantini.com](https://ofantini.com/projects/lagom/) | The public portfolio: the projects and the articles about the infrastructure behind them | public |

@@ -252,8 +252,8 @@ the edge of the dashboards' 30-day window
 ([`data/dashboards/`](../dashboards/README.md)). The Open-Meteo rows are chosen the same
 way: Madrid, in Europe, with pollen, and Delhi, outside it, with every pollen column null;
 two issues of each city's forecast, the older with an hour before its own issue, and the
-newer reaching 49 hours past its start (so the Atlas's 24-hour and 48-hour counts differ and
-the 49th hour is outside both); air quality for the 12 hours before the newer issue (the
+newer reaching 49 hours past its start (so the 49th hour is outside the 48 the Endurance
+page draws); air quality for the 12 hours before the newer issue (the
 US AQI's NowCast looks back that far) and up to 6 hours short of the last forecast hour; a lead-1 row beside each lead-0 hour; and
 an hour at the hard limits (humidity and cloud cover at 100, precipitation, wind and PM at
 0), which must pass. The newer issue is arithmetic, with no `sin()` (a result must not depend on a
