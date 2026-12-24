@@ -312,8 +312,10 @@ jobs:
           $u python data/dashboards/check_boards.py "$out"/*.data
           # The portal's pages, through the job's own code: its boards drawn as SVG and checked
           # again, then its templates. A chart that no page shows, a mark that is cut, a name
-          # that does not exist or a load from another host fails here (ADR-0066).
-          $u python -m lagom_orchestration.portal.publish . "$out/portal"
+          # that does not exist or a load from another host fails here (ADR-0066). It runs the
+          # check from a directory of its own, so the path to the code is absolute, as in the image.
+          PYTHONPATH="$PWD/data/orchestration" \
+            $u python -m lagom_orchestration.portal.publish . "$out/portal"
       # The published page is one file that loads nothing from outside: no
       # script, stylesheet, image or frame by address, no CSS @import, and no
       # url() to another host. A link a reader clicks (<a href>) is not a load,
