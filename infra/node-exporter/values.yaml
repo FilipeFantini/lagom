@@ -31,8 +31,8 @@ env:
   # Go runtime: return memory before the container limit is reached.
   GOMEMLIMIT: 50MiB
 
-# Not measured yet: ADR-0059's starting request, replaced from `kubectl top`
-# after 24 hours (decision 6).
+# Measured on the node, 2026-12-16 to 12-24: a peak working set of 17 MiB
+# (VictoriaMetrics, `container_memory_working_set_bytes`; ADR-0059, decision 6).
 resources:
-  requests: {cpu: 20m, memory: 32Mi}
+  requests: {cpu: 20m, memory: 24Mi}
   limits: {memory: 64Mi}

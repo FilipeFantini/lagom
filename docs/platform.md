@@ -231,9 +231,8 @@ pipeline's pushes); the two exporters admit VictoriaMetrics. Two policies
 open one port each to VictoriaMetrics: `cloudflared`'s metrics and prod
 Postgres' metrics ([`networkpolicy.yaml`](../infra/observability/networkpolicy.yaml)).
 
-**Memory.** 400 MiB of requests: ADR-0059's estimates, with Grafana's raised
-from 128 to 192 MiB by a local measurement, all replaced by measurement on
-the node after 24 hours (decision 6); see [Resource budget](#resource-budget).
+**Memory.** 808 MiB of requests, set from the peaks measured on the node over
+eight days (ADR-0059, decision 6); see [Resource budget](#resource-budget).
 
 ## Environments
 
@@ -366,7 +365,7 @@ CPU limits are not set: CPU is compressible, so a container over its request
 runs slower rather than being killed
 ([engineering protocol §16.5](engineering-protocol.md#165-resource-budget-as-a-quality-gate)).
 
-**Today: 3,426 MiB, 2,206 under the ceiling.** By component, as the check counts
+**Today: 3,834 MiB, 1,798 under the ceiling.** By component, as the check counts
 them (requests in MiB; how each was set from measurement is in the ADR named):
 
 | Component | Request | Basis |
@@ -379,16 +378,16 @@ them (requests in MiB; how each was set from measurement is in the ADR named):
 | Postgres prod: 300 + backup sidecar 64 | 364 | limit 512; `shared_buffers` 96MB, `max_connections` 25, instance manager `GOMEMLIMIT` 96MiB ([`cluster.yaml`](../infra/postgres-prod/cluster.yaml)) |
 | Dagster prod: webserver 160, daemon 320, code server 320 | 800 | [ADR-0026](adr/0026-dagster-one-instance-per-environment.md); the daemon grows with uptime and is watched |
 | `cloudflared` | 48 | limit 128, `GOMEMLIMIT` 100MiB ([ADR-0030](adr/0030-operator-uis-behind-cloudflare-access.md)) |
-| Observability: VictoriaMetrics 128, Grafana 192, kube-state-metrics 48, node-exporter 32 | 400 | ADR-0059's starting requests, Grafana's raised from a local measurement (in its [values](../infra/grafana/values.yaml)); not measured on the node yet; each with `GOMEMLIMIT` and a limit (384, 448, 96, 64) ([Observability](#observability)) |
+| Observability: VictoriaMetrics 320, Grafana 432, kube-state-metrics 32, node-exporter 24 | 808 | peaks of 305, 425, 24 and 17 MiB on the node, 2026-12-16 to 12-24; each with `GOMEMLIMIT` and a limit (384, 576, 96, 64) ([Observability](#observability)) |
 | Ephemeral: one Dagster run (768), the Argo CD chart's hook Job (32) | 800 | a run's limit is 1.5 GiB, 2 GiB for `open_meteo_history` (a burst over the same request); its peak on real data is in [data.md](data.md#memory-of-a-run) |
-| **Total** | **3,426** | of 5,632 |
+| **Total** | **3,834** | of 5,632 |
 
 Retiring staging freed 1,708 MiB of requests (Postgres 300, Dagster 640, its
 run 768; [ADR-0060](adr/0060-one-environment-merge-to-prod.md)). The room under
 the ceiling is the margin the node allows, not a budget to fill (principle 3).
-The observability stack took 400 MiB of it
-([ADR-0059](adr/0059-observability-every-stage-and-the-node.md)), estimated
-until its components are measured over 24 hours (decision 6). A new batch job
+The observability stack takes 808 MiB of it
+([ADR-0059](adr/0059-observability-every-stage-and-the-node.md)); its first
+estimate was 400. A new batch job
 takes turns in the one run slot, so it adds no request.
 
 ## Accepted risks
