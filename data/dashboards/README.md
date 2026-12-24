@@ -144,9 +144,10 @@ docker run --rm --name lagom-dbtcharts-render -v "$PWD:/repo" -w /repo \
     $u python data/warehouse/ci/load_fixture.py
     # The order of an open_meteo_live run: the forecast gold, the verdicts, then every model.
     $u dbt build --target lake --no-partial-parse --indirect-selection cautious \
-      --select "+fct_forecast_hourly +dim_endurance_city" \
+      --select "+fct_forecast_hourly +dim_endurance_city +fct_conditions_hourly" \
       --project-dir data/warehouse --profiles-dir data/warehouse
     $u python data/warehouse/ci/store_verdicts.py
+    $u python data/warehouse/ci/store_study.py
     $u dbt build --target lake --no-partial-parse \
       --project-dir data/warehouse --profiles-dir data/warehouse
     $u python - <<PY

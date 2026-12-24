@@ -178,9 +178,10 @@ jobs:
           # with the forecast. The first build is the live job's own selection, and
           # `cautious` keeps out of it the tests that also read a model it does not build.
           $u dbt build --target lake --no-partial-parse --indirect-selection cautious \
-            --select "+fct_forecast_hourly +dim_endurance_city" \
+            --select "+fct_forecast_hourly +dim_endurance_city +fct_conditions_hourly" \
             --project-dir data/warehouse --profiles-dir data/warehouse
           $u python data/warehouse/ci/store_verdicts.py
+          $u python data/warehouse/ci/store_study.py
           $u dbt build --target lake --no-partial-parse \
             --project-dir data/warehouse --profiles-dir data/warehouse
         env:
@@ -258,9 +259,10 @@ jobs:
           # models over the verdicts).
           $u python data/warehouse/ci/load_fixture.py
           $u dbt build --target lake --no-partial-parse --indirect-selection cautious \
-            --select "+fct_forecast_hourly +dim_endurance_city" \
+            --select "+fct_forecast_hourly +dim_endurance_city +fct_conditions_hourly" \
             --project-dir data/warehouse --profiles-dir data/warehouse
           $u python data/warehouse/ci/store_verdicts.py
+          $u python data/warehouse/ci/store_study.py
           $u dbt build --target lake --no-partial-parse \
             --project-dir data/warehouse --profiles-dir data/warehouse
           # DuckLake keeps a table of up to 10 rows in its catalog and writes no

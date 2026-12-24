@@ -52,20 +52,22 @@ dbt() { u dbt "$@" --target dev --project-dir data/warehouse --profiles-dir data
 ```
 
 **Build everything on the fixtures** (`data/warehouse/ci/`), in the order of an
-`open_meteo_live` run: the forecast's gold, the verdicts the rule engine stores
-from it, then every model. The verdict step attaches the lake through the code
-location, which requires the R2 variables; they are placeholders and nothing
-reads a bucket:
+`open_meteo_live` run and an `endurance_study` run: gold from the forecast and the
+history, the verdicts and the study the rule engine stores from it, then every
+model. Those two steps attach the lake through the code location, which requires
+the R2 variables; they are placeholders and nothing reads a bucket:
 
 ```sh
 u python data/warehouse/ci/load_fixture.py
-dbt build --indirect-selection cautious --select "+fct_forecast_hourly +dim_endurance_city"
-LAGOM_R2_ACCESS_KEY_ID=unused LAGOM_R2_SECRET_ACCESS_KEY=unused LAGOM_R2_ENDPOINT=https://unused.invalid \
-  PYTHONPATH=data/orchestration u python data/warehouse/ci/store_verdicts.py
+dbt build --indirect-selection cautious --select "+fct_forecast_hourly +dim_endurance_city +fct_conditions_hourly"
+for step in store_verdicts store_study; do
+  LAGOM_R2_ACCESS_KEY_ID=unused LAGOM_R2_SECRET_ACCESS_KEY=unused LAGOM_R2_ENDPOINT=https://unused.invalid \
+    PYTHONPATH=data/orchestration u python "data/warehouse/ci/$step.py"
+done
 dbt build
 ```
 
-On 2026-12-13 the two builds ended `PASS=60` and `PASS=185 WARN=1 ERROR=0`; the
+On 2026-12-24 the two builds ended `PASS=85` and `PASS=225 WARN=1 ERROR=0`; the
 warning is `warn_silver_earthquakes_without_magnitude`, which the fixture
 triggers on purpose.
 

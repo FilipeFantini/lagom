@@ -53,6 +53,10 @@ One image, `lagom-orchestration`, runs both the code server and every run Pod.
   stable, and each logs the run's memory peak.
   Dagster attaches the reconciliation check to the verdict model. The earlier
   dbt step excludes it so it cannot read the verdict table before it is built.
+- `endurance_study`, daily at 05:05 UTC: the assets `endurance/study_profile` and
+  `endurance/study_reduction`
+  ([`endurance/study.py`](lagom_orchestration/endurance/study.py)) judge the last year and store
+  its counts, then dbt builds the two models over them.
 - `open_meteo_history`, daily at 03:40 UTC: the asset `open_meteo_history_bronze` loads
   past days of previous runs, air quality and ERA5, in that order (ERA5 last), within
   3,000 weighted calls (`--max-weighted-calls`); then `dbt build` of the history models

@@ -1,8 +1,8 @@
 """Load the bronze fixtures in ci/ into the DuckLake the CI build uses.
 
-One file per source: bronze_usgs_events.sql and bronze_open_meteo.sql. Reads the
-same LAGOM_LAKE_* variables as the dbt `lake` target, so the fixture lands in the
-catalog dbt will attach. The catalog is a local file here; nothing reaches R2.
+bronze_usgs_events.sql, then bronze_open_meteo.sql and the year of history it needs for the
+endurance study. Reads the same LAGOM_LAKE_* variables as the dbt `lake` target, so the
+fixture lands in the catalog dbt will attach. The catalog is a local file here; nothing reaches R2.
 Safe to run twice: the tables are replaced, not appended to.
 """
 
@@ -23,6 +23,8 @@ FIXTURES = {
         "open_meteo_previous_runs",
         "open_meteo_era5",
     ),
+    # Adds rows to two tables the file above creates, so it comes after it.
+    "bronze_open_meteo_year.sql": ("open_meteo_air_quality", "open_meteo_previous_runs"),
 }
 
 

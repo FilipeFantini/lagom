@@ -635,6 +635,164 @@ models:
           - not_null
           - value_at_least: {arguments: {min_value: 1}}
 
+  - name: fct_endurance_study_profile
+    description: >
+      Gold. The last 365 days of hours of each city, judged by the rule engine and counted by
+      sport, local month and local hour: what each model approved, what model B restricted and
+      why. Computed whole every day by the asset `endurance/study` (ADR-0065).
+    config:
+      contract: {enforced: true}
+      meta: {owner: FilipeFantini, watermark_column: window_to}
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [city_id, sport, local_month, local_hour]
+    columns:
+      - name: city_id
+        data_type: text
+        description: City id, as in dim_endurance_city. Part of the key.
+        data_tests: [not_null]
+      - name: sport
+        data_type: text
+        description: "`running` or `cycling`. Part of the key."
+        data_tests: [not_null]
+      - name: local_month
+        data_type: integer
+        description: The month in the city's own time zone, 1 to 12. Part of the key.
+        data_tests:
+          - not_null
+          - value_between:
+              arguments: {min_value: 1, max_value: 12}
+      - name: local_hour
+        data_type: integer
+        description: The hour in the city's own time zone, 0 to 23. Part of the key.
+        data_tests:
+          - not_null
+          - value_between:
+              arguments: {min_value: 0, max_value: 23}
+      - name: hours
+        data_type: bigint
+        description: Hours of the year that both models judged.
+        data_tests: [not_null]
+      - name: unjudged_hours
+        data_type: bigint
+        description: Hours a model could not judge because an input was missing. In no other count.
+        data_tests: [not_null]
+      - name: a_favourable
+        data_type: bigint
+        description: Hours model A (temperature, rain and wind only) approved.
+        data_tests: [not_null]
+      - name: b_favourable
+        data_type: bigint
+        description: Hours model B (every rule) approved.
+        data_tests: [not_null]
+      - name: b_caution
+        data_type: bigint
+        description: Hours model B gave caution.
+        data_tests: [not_null]
+      - name: b_unfavourable
+        data_type: bigint
+        description: Hours model B gave unfavourable.
+        data_tests: [not_null]
+      - name: a_favourable_b_caution
+        data_type: bigint
+        description: Hours A approved and B gave caution.
+        data_tests: [not_null]
+      - name: a_favourable_b_unfavourable
+        data_type: bigint
+        description: Hours A approved and B gave unfavourable.
+        data_tests: [not_null]
+      - name: heat_hours
+        data_type: bigint
+        description: Hours whose level B set by heat stress (WBGT). An hour can have more than one cause.
+        data_tests: [not_null]
+      - name: air_hours
+        data_type: bigint
+        description: Hours whose level B set by air quality (US AQI). An hour can have more than one cause.
+        data_tests: [not_null]
+      - name: sun_hours
+        data_type: bigint
+        description: Hours whose level B set by the UV index. An hour can have more than one cause.
+        data_tests: [not_null]
+      - name: wind_hours
+        data_type: bigint
+        description: Hours whose level B set by wind or gusts. An hour can have more than one cause.
+        data_tests: [not_null]
+      - name: rain_hours
+        data_type: bigint
+        description: Hours whose level B set by rain. An hour can have more than one cause.
+        data_tests: [not_null]
+      - name: cold_hours
+        data_type: bigint
+        description: Hours whose level B set by wind chill. An hour can have more than one cause.
+        data_tests: [not_null]
+      - name: window_from
+        data_type: timestamp with time zone
+        description: The first hour of the year studied, UTC, over all cities.
+        data_tests: [not_null]
+      - name: window_to
+        data_type: timestamp with time zone
+        description: The last hour of the year studied, UTC, over all cities.
+        data_tests: [not_null]
+      - name: rule_version
+        data_type: text
+        description: The version of the rule set that judged the hours (ADR-0058).
+        data_tests: [not_null]
+
+  - name: fct_endurance_study_reduction
+    description: >
+      Gold. How often model C, the variables rebuilt from a number of principal components and
+      judged by every rule, gives model B's own level for running, by city, over the test months
+      (March, July and November). The components are fitted on the other months. Computed whole
+      every day by the asset `endurance/study` (ADR-0065).
+    config:
+      contract: {enforced: true}
+      meta: {owner: FilipeFantini, watermark_column: window_to}
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: [city_id, components]
+    columns:
+      - name: city_id
+        data_type: text
+        description: City id, as in dim_endurance_city. Part of the key.
+        data_tests: [not_null]
+      - name: components
+        data_type: integer
+        description: Principal components kept, 1 to 15. 0 is model A. Part of the key.
+        data_tests: [not_null]
+      - name: variance_kept
+        data_type: double
+        description: The share of the variance those components hold, 0 to 1. Null for model A.
+      - name: hours
+        data_type: bigint
+        description: Test hours that both models judged.
+        data_tests: [not_null]
+      - name: same_level
+        data_type: bigint
+        description: Hours with model B's own level.
+        data_tests: [not_null]
+      - name: approved
+        data_type: bigint
+        description: Hours this model approved.
+        data_tests: [not_null]
+      - name: approved_b_restricted
+        data_type: bigint
+        description: Hours this model approved and B gave caution or unfavourable.
+        data_tests: [not_null]
+      - name: window_from
+        data_type: timestamp with time zone
+        description: The first hour of the year studied, UTC, over all cities.
+        data_tests: [not_null]
+      - name: window_to
+        data_type: timestamp with time zone
+        description: The last hour of the year studied, UTC, over all cities.
+        data_tests: [not_null]
+      - name: rule_version
+        data_type: text
+        description: The version of the rule set that judged the hours (ADR-0058).
+        data_tests: [not_null]
+
 unit_tests:
   - name: dim_endurance_city_gives_each_city_its_heat_region_by_koppen_class
     description: >

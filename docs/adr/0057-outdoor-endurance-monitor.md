@@ -18,6 +18,10 @@
   (rejected: no in-page filters), for this project's interactive pages only.
   The rejection stands for the earthquakes boards.
 
+**2026-12-24 amendment.** [ADR-0065](0065-the-endurance-study-computed-whole-every-day.md)
+replaces decision 6's frozen fit, gate and drift metric: the study of A, B and C is computed
+whole every day.
+
 **2026-12-13 amendment: the scope is cut, and the history is twelve months.** Decided by
 the operator in conversation on 2026-12-13. Prod's history backfill, started from
 2024-02-01, had reached 2024-10 and needed about 40 more days. The
