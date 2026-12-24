@@ -20,14 +20,17 @@ from dagster import (
     AssetExecutionContext,
     AssetKey,
     AssetSelection,
+    AssetSpec,
     DefaultScheduleStatus,
     Definitions,
+    MaterializeResult,
     OpExecutionContext,
     ScheduleDefinition,
     asset,
     define_asset_job,
     in_process_executor,
     job,
+    multi_asset,
     op,
 )
 from dagster_dbt import DbtCliResource, DbtProject, build_dbt_asset_selection, dbt_assets
@@ -40,6 +43,7 @@ from data.sources.usgs.assets import usgs_events
 
 from lagom_orchestration.alarm import JobLike, build_alarm_sensors
 from lagom_orchestration.dashboards import build_render_trigger, run_docs, run_portal, run_reports
+from lagom_orchestration.endurance.study import STUDY_ASSETS, store_study
 from lagom_orchestration.environment import open_meteo_policy
 from lagom_orchestration.freshness import check_source_freshness
 from lagom_orchestration.lake import attach_lake, grant_reader_access, retain_and_compact
@@ -273,6 +277,48 @@ open_meteo_history_job = define_asset_job(
     },
 )
 
+# The endurance study (ADR-0065): the last year's hours judged and counted, then the models over
+# the counts. The asset reads the whole year each time, so it follows the history but does not
+# wait for it: a day with nothing new to load gives the same tables again.
+ENDURANCE_STUDY_MODELS = build_dbt_asset_selection(
+    [warehouse], dbt_select="fct_endurance_study_profile fct_endurance_study_reduction"
+)
+
+
+@multi_asset(
+    name="study",
+    specs=[
+        AssetSpec(
+            key,
+            group_name="endurance",
+            tags={STAGE_TAG: "verdict"},
+            deps=[
+                AssetKey(["gold", "fct_conditions_hourly"]),
+                AssetKey(["gold", "dim_endurance_city"]),
+            ],
+        )
+        for key in STUDY_ASSETS
+    ],
+)
+def study(context: AssetExecutionContext) -> Iterator[MaterializeResult[None]]:
+    """Judge the last year of every city, and how much of the advice PCA keeps."""
+    yield from store_study(context)
+
+
+# The history's stop, an hour: at production size it took 90 seconds on a Mac (2026-12-24), and
+# the node is several times slower.
+endurance_study_job = define_asset_job(
+    "endurance_study",
+    selection=AssetSelection.assets(study) | ENDURANCE_STUDY_MODELS,
+    tags={
+        **OPEN_METEO_TAGS,
+        "dagster-k8s/config": {
+            "container_config": {"resources": RUN_RESOURCES, "env": WRITER_ENV},
+            "job_spec_config": {"activeDeadlineSeconds": HISTORY_DEADLINE_SECONDS},
+        },
+    },
+)
+
 # What the dashboards' render holds (ADR-0044, decisions 7 to 9): read-only
 # credentials for the lake, and a write token for the dashboards bucket alone.
 # No owner's connection string, no write token for the lake, nothing from
@@ -416,6 +462,7 @@ JOBS: list[JobLike] = [
     usgs_job,
     open_meteo_live_job,
     open_meteo_history_job,
+    endurance_study_job,
     lake_maintenance,
     dashboards_job,
     source_freshness,
@@ -428,6 +475,7 @@ defs = Definitions(
         open_meteo_history_bronze,
         warehouse,
         verdicts,
+        study,
         pages,
         docs,
         portal,
@@ -472,6 +520,13 @@ defs = Definitions(
         ScheduleDefinition(
             job=open_meteo_history_job,
             cron_schedule="40 3 * * *",
+            execution_timezone="UTC",
+            default_status=DefaultScheduleStatus.RUNNING,
+        ),
+        # Once a day, after the history run and before the 06:00 usgs run, whose dashboards show it.
+        ScheduleDefinition(
+            job=endurance_study_job,
+            cron_schedule="5 5 * * *",
             execution_timezone="UTC",
             default_status=DefaultScheduleStatus.RUNNING,
         ),

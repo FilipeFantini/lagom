@@ -233,12 +233,15 @@ bronze tables, [`ci/bronze_usgs_events.sql`](ci/bronze_usgs_events.sql) (15 rows
 newest forecast: 2, 108, 116, 6 and 6 rows), no real data, in a DuckLake on the runner's disk,
 loaded by [`ci/load_fixture.py`](ci/load_fixture.py). No credential, no R2, no Postgres.
 The order is that of an `open_meteo_live` run: `dbt build` of the forecast's gold
-(`+fct_forecast_hourly +dim_endurance_city`, with `--indirect-selection cautious` so that the
+(`+fct_forecast_hourly +dim_endurance_city +fct_conditions_hourly`, with `--indirect-selection cautious` so that the
 tests that also read a model it does not build wait), then
 [`ci/store_verdicts.py`](ci/store_verdicts.py), which runs the rule engine's own verdict step
-over that gold with a fixed clock (392 verdicts of the newest issue), then `dbt build` of the
+over that gold with a fixed clock (392 verdicts of the newest issue), and
+[`ci/store_study.py`](ci/store_study.py), the endurance study over a year of history
+([`ci/bronze_open_meteo_year.sql`](ci/bronze_open_meteo_year.sql): three days of each month,
+from formulas), then `dbt build` of the
 whole project. It runs the models, the contracts, the unit tests, the data tests and the
-reconciliations (`PASS=186 WARN=1` on 2026-12-05), with the same dbt and DuckDB
+reconciliations (`PASS=225 WARN=1` on 2026-12-24), with the same dbt and DuckDB
 versions as the image, since dbt-duckdb is locked in
 [`data/orchestration/`](../orchestration/pyproject.toml). The rows are
 chosen to reach each rule: two revisions of one event, every magnitude and

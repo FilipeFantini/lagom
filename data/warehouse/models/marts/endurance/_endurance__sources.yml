@@ -38,3 +38,23 @@ sources:
           meta:
             dagster:
               asset_key: [endurance, verdicts]
+
+      # No freshness here: the job that writes these two fails loudly, and the daily summary
+      # names a job with no success (ADR-0062).
+      - name: endurance_study_profile
+        description: >
+          The last year's hours counted by city, sport, local month and local hour, written by
+          the `endurance/study` asset, which replaces the table every day (ADR-0065).
+        config:
+          meta:
+            dagster:
+              asset_key: [endurance, study_profile]
+
+      - name: endurance_study_reduction
+        description: >
+          How often the reduced model C gives model B's level, by city and number of
+          components, written by the `endurance/study` asset with the table above.
+        config:
+          meta:
+            dagster:
+              asset_key: [endurance, study_reduction]

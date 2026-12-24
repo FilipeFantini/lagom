@@ -11,7 +11,13 @@ from dagster import AssetKey, DagsterRun, DefaultScheduleStatus, DefaultSensorSt
 
 WAREHOUSE = Path(__file__).resolve().parents[2] / "warehouse"
 # The jobs that write the lake, with the credentials of `WRITER_ENV`.
-PIPELINE_JOBS = {"usgs", "open_meteo_live", "open_meteo_history", "lake_maintenance"}
+PIPELINE_JOBS = {
+    "usgs",
+    "open_meteo_live",
+    "open_meteo_history",
+    "endurance_study",
+    "lake_maintenance",
+}
 # `dbt parse` reads the profile but opens no connection: placeholders suffice.
 PARSE_ENV = {
     "LAGOM_LAKE_CATALOG": "ducklake:parse.ducklake",
@@ -64,6 +70,7 @@ def test_jobs_and_schedules(defs) -> None:  # type: ignore[no-untyped-def]
         "usgs",
         "open_meteo_live",
         "open_meteo_history",
+        "endurance_study",
         "lake_maintenance",
         "dashboards",
         "source_freshness",
@@ -74,6 +81,7 @@ def test_jobs_and_schedules(defs) -> None:  # type: ignore[no-untyped-def]
         "lake_maintenance": "15 4 * * *",
         "open_meteo_live": "20 */2 * * *",
         "open_meteo_history": "40 3 * * *",
+        "endurance_study": "5 5 * * *",
         "source_freshness": "50 * * * *",
     }
     # Every schedule is on from the start: a schedule that is off runs nothing.
@@ -176,7 +184,7 @@ def test_run_resources_override_the_code_servers(defs) -> None:  # type: ignore[
         if job.name == "source_freshness":
             assert "lagom/pipeline" not in job.tags
         else:
-            expected = "open_meteo" if job.name.startswith("open_meteo") else "usgs"
+            expected = "open_meteo" if job.name.startswith(("open_meteo", "endurance")) else "usgs"
             assert job.tags["lagom/pipeline"] == expected, job.name
         run = code_location.merge(
             K8sContainerContext(run_k8s_config=get_user_defined_k8s_config(job.tags))
@@ -707,6 +715,15 @@ def test_a_live_run_calls_dbt_before_and_after_the_verdicts(defs, monkeypatch) -
     assert built_before == LIVE_MODELS - VERDICT_MODELS
 
 
+def test_the_study_job_builds_its_two_models_and_nothing_else(defs) -> None:  # type: ignore[no-untyped-def]
+    job = _job(defs, "endurance_study")
+    assert _models(job) == {"fct_endurance_study_profile", "fct_endurance_study_reduction"}
+    graph = defs.resolve_asset_graph()
+    for table in ("study_profile", "study_reduction"):
+        parents = graph.get(AssetKey(["gold", f"fct_endurance_{table}"])).parent_keys
+        assert AssetKey(["endurance", table]) in parents
+
+
 def test_the_usgs_job_never_builds_the_open_meteo_models(defs) -> None:  # type: ignore[no-untyped-def]
     usgs = _job(defs, "usgs")
     assert _models(usgs) == {"stg_usgs__events", "fct_earthquakes", "agg_earthquakes_daily_region"}
@@ -964,8 +981,9 @@ def _run_job_spec(job):  # type: ignore[no-untyped-def]
     ).spec
 
 
-def test_only_the_history_run_is_stopped_after_an_hour(defs) -> None:  # type: ignore[no-untyped-def]
-    """Prod's first full history run needed more than the 25 minutes every run gets."""
+def test_only_the_history_and_the_study_run_for_up_to_an_hour(defs) -> None:  # type: ignore[no-untyped-def]
+    """Prod's first full history run needed more than the 25 minutes every run gets, and the
+    study judges the test months once for each number of components."""
     from lagom_orchestration.definitions import (
         HISTORY_DEADLINE_SECONDS,
         HISTORY_RUN_RESOURCES,
@@ -976,7 +994,8 @@ def test_only_the_history_run_is_stopped_after_an_hour(defs) -> None:  # type: i
         if job.name not in PIPELINE_JOBS | {"dashboards", "source_freshness"}:
             continue
         spec = _run_job_spec(job)
-        expected = HISTORY_DEADLINE_SECONDS if job.name == "open_meteo_history" else 1500
+        long = job.name in {"open_meteo_history", "endurance_study"}
+        expected = HISTORY_DEADLINE_SECONDS if long else 1500
         assert spec.active_deadline_seconds == expected, job.name
         # The rest of the instance's Job settings stay.
         assert spec.backoff_limit == 0, job.name

@@ -160,6 +160,24 @@ See [warehouse tests](../data/warehouse/README.md#tests) for thresholds and
 exact coverage, and the [engineering protocol](engineering-protocol.md#16-data-platform-engineering)
 for requirements that apply to every source.
 
+### The endurance study
+
+The `endurance_study` job ([ADR-0065](adr/0065-the-endurance-study-computed-whole-every-day.md))
+judges the last 365 days of `fct_conditions_hourly` with the same rule engine and replaces two
+gold tables in one transaction, `endurance_study_profile` and `endurance_study_reduction`. Two
+models give them a contract and tests:
+
+- `fct_endurance_study_profile`: one row for each city, sport, local month and local hour, with
+  counts of hours: approved by A, approved or restricted by B, and restricted by each cause
+  (heat, air, sun, wind, rain, cold). An hour can have more than one cause.
+- `fct_endurance_study_reduction`: one row for each city and number of principal components, over
+  the test months (March, July, November): how often the reduced model C gives B's level. The
+  row with 0 components is model A.
+
+They hold counts, not shares: add them before dividing. `reconcile_study_vs_conditions` fails
+unless every hour of the year is counted once, and `reduction_with_every_component_is_model_b`
+unless C equals B when no component is dropped.
+
 ## Orchestration — Dagster jobs
 
 An asset describes a dataset the platform produces. Dagster uses asset
@@ -175,6 +193,7 @@ warehouse project into one image.
 | `usgs` | At 06:00 and 18:00 | Ingest USGS revisions, then build and test silver and gold |
 | `open_meteo_live` | Every two hours at :20 (`20 */2 * * *`) | Load the newest weather forecasts for the environment's cities, and air quality at 10:20 and 22:20 (and on any run while its table has no rows); then build the cities', the forecast's and the rules' models, then judge the new forecast issue and store its [verdicts](#endurance-verdicts), then build the models over them |
 | `open_meteo_history` | Daily at 03:40 | Load past days within 3,000 weighted calls (a backfill of about nine days from 2025-12-01, then about one request a week per city); then build the history models, only if it loaded something. Stopped after an hour, not the 25 minutes of every other run. A run launched by hand with the tag `lagom/open-meteo-restart` drops the Open-Meteo tables and the progress first, and builds the history models whole |
+| `endurance_study` | Daily at 05:05 | Judge the last 365 days of every city and store the [study](#the-endurance-study), then build and test its two models. Stopped after an hour |
 | `lake_maintenance` | Daily at 04:15 | Delete the Open-Meteo forecast issues and their hourly verdicts past the environment's retention (30 days in prod, 7 in a local run), compact small files, expire snapshots older than seven days, delete unreferenced files and refresh the catalog reader's grants |
 | `dashboards` | After a successful `usgs` run | Render, reconcile and publish reports, then dbt's documentation, then the portal |
 | `source_freshness` | Hourly at :50 | Read the lake and check every dbt source with a freshness threshold, including the verdicts |
@@ -213,6 +232,7 @@ stage on the ops (Dagster's executable steps).
 | Open-Meteo bronze | Rows normalized per table, including zero on a skipped fetch | Forecast issue time, air-quality fetch time, or previous-runs and ERA5 valid time, when the run loaded rows for the table |
 | Gold tables | Exact table count after the dbt step | Earthquake event time, conditions valid time, or forecast and verdict issue time, declared per model |
 | Endurance verdicts | Hourly verdict rows written for the selected issues | Latest issue used in the write |
+| Endurance study | Rows of each of its two tables | Last hour of the year studied |
 
 Cities and rule dimensions have no event timestamp. Silver, seeds, and
 publication report their step and materialization events without row
