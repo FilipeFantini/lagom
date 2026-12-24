@@ -268,7 +268,10 @@ class Moments:
             raise StudyError(f"inputs that never vary cannot be standardised: {constant}")
         values, vectors = np.linalg.eigh(covariance / np.outer(scale, scale))
         order = np.argsort(values)[::-1]
-        return Fit(mean, scale, vectors[:, order], np.cumsum(values[order]) / values.sum())
+        # A variance is never negative. An eigenvalue just below zero is rounding, and would make
+        # the share kept pass 1 and fall back.
+        kept = np.cumsum(np.clip(values[order], 0, None))
+        return Fit(mean, scale, vectors[:, order], kept / kept[-1])
 
 
 def reduction_rows(
@@ -348,8 +351,7 @@ def compute_and_store(
         profile.extend(rows)
         matrix = _to_matrix(frame)
         complete = ~np.isnan(matrix).any(axis=1)
-        months = frame["valid_at"].astype("datetime64[M]").astype(int) % 12 + 1
-        test = complete & np.isin(months, TEST_MONTHS)
+        test = complete & np.isin(frame["local_month"], TEST_MONTHS)
         moments.add(matrix[complete & ~test])
         if test.any():
             kept = {name: values[test] for name, values in frame.items()}

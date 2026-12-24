@@ -203,6 +203,16 @@ def test_the_transform_is_undone_and_an_input_that_never_varies_is_an_error() ->
         moments.fit()
 
 
+def test_the_share_kept_never_passes_one_when_inputs_repeat_each_other() -> None:
+    rng = np.random.default_rng(1)
+    for _ in range(50):
+        moments = Moments()
+        moments.add(rng.normal(size=(200, 3)) @ rng.normal(size=(3, len(INPUTS))))
+        kept = moments.fit().variance_kept
+        assert (np.diff(kept) >= 0).all()
+        assert kept[-1] == 1
+
+
 def test_every_rule_has_a_cause(monkeypatch) -> None:  # type: ignore[no-untyped-def]
     assert set(rule_causes(RULESET)) == {rule.rule_id for rule in RULESET.rules}
     monkeypatch.delitem(CAUSES, "uv_index")
