@@ -1,0 +1,33 @@
+{% extends '_desk.html.j2' %}{% from '_desk.html.j2' import window, plot with context %}
+{% block windows %}
+{% set head = rows('endurance.headline')[0] %}{% set cities = rows('endurance.cities') %}{% set quakes = rows('index.earthquakes')[0] %}
+{% set early = cities | selectattr('has_good_hour') | selectattr('best_hour', 'ge', 3) | selectattr('best_hour', 'le', 7) | list | length %}
+{% call window('endurance / when to train', 'w7') %}
+<h1>The forecast says go. <em>{{ head.left_out }}% of the time it left something out.</em></h1>
+<p>Heat stress, dirty air and strong sun are not in an ordinary forecast. With them, the best hour to run falls between 3 and 8 am in {{ early }} of {{ head.cities }} cities.</p>
+{{ plot('endurance.by_hour_short', 'How often each hour of the day is good for running, in nine cities') }}
+<div class="key"><span>never good<i class="ramp"></i>every day</span><span><i class="round mark-best"></i>best hour</span><span><i class="ring" style="border-color:var(--falu)"></i>no good hour: the least bad</span></div>
+<a class="button" href="endurance.html">Find your city</a>
+{% endcall %}
+{% call window('earthquakes / last 30 days', 'w5', 'night') %}
+<h2>{{ '{:,}'.format(quakes.events) }} earthquakes in 30 days <em>draw the edges of the plates.</em></h2>
+{{ chart('index.plates', 'Earthquakes of the last 30 days as dots, centred on the Pacific') }}
+<div class="key"><span><i class="depth-shallow"></i>shallow</span><span><i class="depth-intermediate"></i>70 to 300 km deep</span><span><i class="depth-deep"></i>deeper</span></div>
+<p class="small">There is no map underneath, only {{ '{:,}'.format(quakes.drawn) }} earthquakes of magnitude 2.5 or more. The strongest: {{ quakes.largest }}, {{ quakes.largest_place }}.</p>
+<a class="button" href="seismic.html">See the earthquakes</a>
+{% endcall %}
+{% call window('platform / is it working?', 'w7', 'pine') %}
+{% set failing = jobs | selectattr('failed') | list %}{% set unknown = jobs | selectattr('last_status', 'none') | list %}
+<h2>{% if failing %}{{ failing | length }} of {{ jobs | length }} jobs <em>failed the last time they ran.</em>{% elif unknown %}{{ (jobs | length) - (unknown | length) }} of {{ jobs | length }} jobs have run.{% else %}All {{ jobs | length }} jobs worked the last time they ran.{% endif %}</h2>
+<table><thead><tr><th>What it does</th><th>When</th><th>Last success</th></tr></thead><tbody>
+{% for job in jobs %}<tr><td><span class="state {{ job.state }}">{{ job.title }}</span></td><td>{{ job.schedule }}</td><td>{{ job.last_success | when }}</td></tr>
+{% endfor %}</tbody></table>
+<a class="button" href="platform.html">See how it runs</a>
+{% endcall %}
+{% call window('how it works', 'w5', 'pine') %}
+<h2>From public data to this page, with no one in between.</h2>
+<p>Programs fetch open data, clean it, test it and draw it, every day. A page is only replaced when every number on it matches the tested tables.</p>
+<p>All of it is open: the code, the decisions and the mistakes.</p>
+<a class="button" href="https://github.com/FilipeFantini/lagom">Read the code</a><a class="button" href="https://ofantini.com/projects/lagom/">Read the story</a>
+{% endcall %}
+{% endblock %}

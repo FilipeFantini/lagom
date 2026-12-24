@@ -1,13 +1,14 @@
-"""The portal's build, its health, its upload and the registry's coverage (ADR-0063)."""
+"""The portal's build, its upload and the registry's coverage (ADR-0063, ADR-0066)."""
 
+import json
 import re
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 import yaml
 from botocore.stub import Stubber
-from dagster import DagsterInstance, job, op
 
 from lagom_orchestration.dashboards import (
     CONTENT_TYPES,
@@ -15,32 +16,17 @@ from lagom_orchestration.dashboards import (
     publish,
     s3_client,
 )
-from lagom_orchestration.portal.publish import PREFIX, build_portal, job_health
-from lagom_orchestration.portal.registry import load_registry, missing_projects, missing_tools
-from lagom_orchestration.portal.render import JobHealth
+from lagom_orchestration.portal.publish import FONTS, PREFIX, STYLES, build_portal
+from lagom_orchestration.portal.registry import (
+    load_registry,
+    missing_jobs,
+    missing_projects,
+    missing_tools,
+)
+from lagom_orchestration.portal.status import Checks, JobHealth, Status, TableState
 
 REPO = Path(__file__).resolve().parents[3]
 BUILT = datetime(2026, 12, 16, 21, 0, tzinfo=UTC)
-MANIFEST = {
-    "nodes": {
-        "model.lagom.fct_earthquakes": {
-            "resource_type": "model",
-            "unique_id": "model.lagom.fct_earthquakes",
-            "name": "fct_earthquakes",
-            "description": "One row per earthquake.",
-            "fqn": ["lagom", "marts", "seismic", "fct_earthquakes"],
-        }
-    },
-    "exposures": {
-        "exposure.lagom.earthquakes": {
-            "name": "earthquakes",
-            "label": "Earthquakes of the last 30 days",
-            "description": "The board.",
-            "url": "/earthquakes.html",
-            "depends_on": {"nodes": ["model.lagom.fct_earthquakes"]},
-        }
-    },
-}
 
 
 # The gate: nothing exists without a link -------------------------------------
@@ -65,10 +51,11 @@ def test_every_project_job_and_tool_has_its_link(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "0")
     from lagom_orchestration.definitions import JOBS, PROJECT_TAG
 
-    registry = load_registry(REPO / "data/portal/projects.yaml", REPO / "data/portal/tools.yaml")
+    registry = load_registry(REPO / "data/portal")
     folders = [p.name for p in (REPO / "data/warehouse/models/marts").iterdir() if p.is_dir()]
     tags = [(job.tags or {})[PROJECT_TAG] for job in JOBS]
     assert missing_projects(registry, folders, tags) == []
+    assert missing_jobs(registry, [job.name for job in JOBS]) == []
     paths = _routed_ops_paths()
     assert paths, "no path routed for ops.ofantini.com"
     assert missing_tools(registry, paths) == []
@@ -77,49 +64,94 @@ def test_every_project_job_and_tool_has_its_link(monkeypatch: pytest.MonkeyPatch
 # The build ---------------------------------------------------------------------
 
 
-def test_the_portal_holds_its_pages_stylesheet_and_fonts() -> None:
-    health = {"usgs": JobHealth(last_success=BUILT, last_status="SUCCESS")}
-    objects = build_portal(REPO, MANIFEST, {"usgs": "usgs"}, health, BUILT)
-    assert {
-        f"{PREFIX}index.html",
-        f"{PREFIX}portal.css",
-        f"{PREFIX}archivo.woff2",
-        f"{PREFIX}plex-mono.woff2",
-    } <= set(objects)
-    index = objects[f"{PREFIX}index.html"].decode()
-    assert "seismic.html" in index and "/earthquakes.html" in index
-    assert "https://ops.ofantini.com/dagster/" in index
-    page = objects[f"{PREFIX}seismic.html"].decode()
-    assert "/docs/index.html#!/model/model.lagom.fct_earthquakes" in page
-    # The same inputs give the same bytes.
-    assert objects == build_portal(REPO, MANIFEST, {"usgs": "usgs"}, health, BUILT)
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    """The repository's registries, look and common pages, with a one-line first page.
+
+    Its own first and Endurance pages need the boards, which need a lake: CI builds those from
+    the fixture lake with `python -m lagom_orchestration.portal.publish`.
+    """
+    portal = tmp_path / "data/portal"
+    shutil.copytree(REPO / "data/portal", portal)
+    (portal / "pages/index.html.j2").write_text(
+        "{% extends '_desk.html.j2' %}{% block windows %}{{ registry.jobs | length }}{% endblock %}"
+    )
+    (portal / "pages/endurance.html.j2").unlink()
+    target = tmp_path / "data/warehouse/target"
+    target.mkdir(parents=True)
+    model = "model.lagom.fct_earthquakes"
+    manifest = {
+        "nodes": {
+            model: {
+                "resource_type": "model",
+                "unique_id": model,
+                "name": "fct_earthquakes",
+                "description": "Gold. One row per earthquake. More.",
+                "fqn": ["lagom", "marts", "seismic", "fct_earthquakes"],
+            }
+        },
+        "exposures": {
+            "exposure.lagom.earthquakes": {
+                "name": "earthquakes",
+                "label": "Earthquakes of the last 30 days",
+                "description": "The board.",
+                "url": "/earthquakes.html",
+                "depends_on": {"nodes": [model]},
+            }
+        },
+    }
+    (target / "manifest.json").write_text(json.dumps(manifest))
+    return tmp_path
 
 
-def test_every_portal_object_has_a_content_type() -> None:
-    objects = build_portal(REPO, MANIFEST, {}, {}, BUILT)
+def _build(repo: Path) -> dict[str, bytes]:
+    schedules = {job.name: "every hour" for job in load_registry(repo / "data/portal").jobs}
+    status = Status(
+        jobs={"usgs": JobHealth(("SUCCESS", "FAILURE"), BUILT, 40.0)},
+        tables={"fct_earthquakes": TableState(12345, BUILT)},
+        checks=Checks(188, 187),
+    )
+    return build_portal(repo, {"usgs": "usgs"}, schedules, status, {}, BUILT)
+
+
+def test_the_portal_holds_its_pages_stylesheet_and_fonts(repo: Path) -> None:
+    objects = _build(repo)
+    names = ("index", "seismic", "endurance", "platform")
+    files = {f"{name}.html" for name in names} | {STYLES, *FONTS}
+    assert set(objects) == {f"{PREFIX}{name}" for name in files}
     assert all(Path(key).suffix in CONTENT_TYPES for key in objects)
+    # Every font and style the pages name is one of the objects.
+    styles = objects[f"{PREFIX}{STYLES}"].decode()
+    assert set(re.findall(r'url\("([^"]+)"\)', styles)) == set(FONTS)
+    assert objects == _build(repo)
 
 
-# The health --------------------------------------------------------------------
+def test_every_page_links_to_every_project_and_every_tool(repo: Path) -> None:
+    objects = _build(repo)
+    registry = load_registry(repo / "data/portal")
+    for name in ("index", "seismic", "platform"):
+        page = objects[f"{PREFIX}{name}.html"].decode()
+        for project in registry.projects:
+            assert f'href="{project.id}.html"' in page
+        for link in registry.tools + registry.documentation:
+            assert f'href="{link.href}"' in page
+    page = objects[f"{PREFIX}seismic.html"].decode()
+    assert 'href="/earthquakes.html"' in page
+    assert "/docs/index.html#!/model/model.lagom.fct_earthquakes" in page
 
 
-@op
-def fine() -> None:
-    pass
+def test_the_platform_page_says_what_failed_and_what_was_measured(repo: Path) -> None:
+    page = _build(repo)[f"{PREFIX}platform.html"].decode()
+    assert "Collect the earthquakes <em>failed the last time it ran.</em>" in page
+    assert "187 of 188 automatic checks passed" in page
+    assert "12,345" in page and "One row per earthquake." in page
 
 
-@job(name="usgs")
-def succeeds() -> None:
-    fine()
-
-
-def test_job_health_reads_the_last_success_and_the_last_status() -> None:
-    instance = DagsterInstance.ephemeral()
-    assert succeeds.execute_in_process(instance=instance).success
-    health = job_health(instance, ["usgs", "never_ran"])
-    assert health["usgs"].last_status == "SUCCESS"
-    assert health["usgs"].last_success is not None
-    assert health["never_ran"] == JobHealth(last_success=None, last_status=None)
+def test_a_page_that_loads_from_another_host_stops_the_build(repo: Path) -> None:
+    page = repo / "data/portal/pages/index.html.j2"
+    page.write_text('<img src="https://example.com/a.png">')
+    with pytest.raises(RuntimeError, match=r"index.html loads from another host"):
+        _build(repo)
 
 
 # The upload --------------------------------------------------------------------
@@ -129,7 +161,7 @@ def test_the_upload_types_each_object_by_its_extension() -> None:
     client = s3_client("bucket.invalid", "key", "secret")
     objects = {
         f"{PREFIX}index.html": b"<html></html>",
-        f"{PREFIX}portal.css": b"body{}",
+        f"{PREFIX}desk.css": b"body{}",
         f"{PREFIX}archivo.woff2": b"wOF2",
     }
     with Stubber(client) as stubber:

@@ -725,8 +725,8 @@ Check both outputs are nonempty SealedSecrets before committing them.
 After merge, verify each SealedSecret is `SYNCED True`, and
 [pin the image](#deploy). Check:
 
-1. The `dashboards` run succeeds and logs `earthquakes.html`,
-   `earthquakes_short.html` and `endurance_atlas.html` as published.
+1. The `dashboards` run succeeds and logs `earthquakes.html`
+   and `earthquakes_short.html` as published.
    Also check the job's configuration in the Launchpad. It names the reader
    and dashboards credentials and has no `PG_URI`.
 2. `curl -fsSI https://lagom.ofantini.com/earthquakes.html` returns
@@ -788,10 +788,10 @@ is now `/docs/index.html`, from the portal. Check the host:
 ```bash
 h=lagom.ofantini.com
 curl -sS -o /dev/null -w "$h/ %{http_code} %{redirect_url}\n" "https://$h/"
-for page in portal/index.html docs/index.html earthquakes.html endurance_atlas.html; do
+for page in portal/index.html portal/endurance.html portal/platform.html docs/index.html earthquakes.html; do
   curl -fsS -o /dev/null -w "$h/$page %{http_code}\n" "https://$h/$page"
 done
-curl -fsS "https://$h/portal/index.html" | grep -c 'Every project'
+curl -fsS "https://$h/portal/index.html" | grep -c 'aria-label="Tools and documentation"'
 ```
 
 `/` prints `302 https://lagom.ofantini.com/portal/index.html`, each page `200`,
@@ -799,8 +799,8 @@ and the last line `1`.
 
 **A new project, tool or job.** The portal lists what the registries name:
 `data/portal/projects.yaml` (a folder under `models/marts/` and a job tag per
-project) and `data/portal/tools.yaml` (each path routed for
-`ops.ofantini.com`). CI's `test_every_project_job_and_tool_has_its_link` fails
+project), `data/portal/jobs.yaml` (each job in plain words) and
+`data/portal/tools.yaml` (each path routed for `ops.ofantini.com`). CI's `test_every_project_job_and_tool_has_its_link` fails
 on anything they miss; add the entry in the same change.
 
 A run that fails after the reports leaves them current and the documentation
@@ -1380,9 +1380,9 @@ The `dbt build` after the verdict step builds the models over the verdicts
 the forecast's issue, not four for each of its hours, or lack one (city, hour, model, sport). A
 failure there means the verdict step stored a different issue than the one gold serves, or a
 hole in it: run the job again, and read the test's rows in the step's log. The first run after
-the deploy that adds these models creates them, and the `dashboards` job, which renders the
-Atlas from them, fails (all boards with it) until they exist: after the deploy, run
-`open_meteo_live` once in the environment before the next `usgs` run.
+the deploy that adds these models creates them, and the `dashboards` job, which draws the
+Endurance page from them and from the study's tables, fails at its portal step until they exist: after
+the deploy, run `open_meteo_live` and `endurance_study` once before the next `usgs` run.
 
 **Check after a deploy.** In the first live run: the weighted calls it logs against the
 formula in the source README (about 345 for 203 cities); each job's duration and

@@ -1,0 +1,19 @@
+{#---
+description: One row a city, one numbered cell a month, darker the more good hours a day.
+channels:
+  x: {description: "The month, 1 to 12."}
+  y: {description: The city.}
+  value: {description: "Good hours a day, 0 to 24."}
+---#}
+{% set left = 118 %}{% set cell = (width - left) / 12 %}{% set cities = rows | map(attribute=channels.y) | unique | list %}
+{% set line = (height - 20) / 24 if cities | length > 12 else 27 %}
+{% set names = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'] %}
+{% for m in names %}<text class="mono axis" x="{{ left + (loop.index0 + 0.5) * cell }}" y="13" font-size="12" text-anchor="middle">{{ m[0] }}</text>{% endfor %}
+{% for city in cities %}{% set top = 20 + loop.index0 * line %}<text x="{{ left - 10 }}" y="{{ top + line * 0.66 }}" font-size="13" text-anchor="end">{{ city }}</text>
+{% for r in rows if r[channels.y] == city %}{% set x = left + (r[channels.x] - 1) * cell %}{% set y = top %}{% set v = r[channels.value] %}
+<g class="tip"><title>{{ r[channels.y] }}, {{ names[r[channels.x] - 1] }}
+{{ v }} good hours a day</title>
+<rect class="tile" x="{{ x + 1 }}" y="{{ y + 1 }}" width="{{ cell - 2 }}" height="{{ line - 2 }}"/>
+<rect class="heat" x="{{ x + 1 }}" y="{{ y + 1 }}" width="{{ cell - 2 }}" height="{{ line - 2 }}" fill-opacity="{{ (v / 24) | round(3) }}"/>
+<text class="mono{{ ' on-dark' if v > 13 }}" x="{{ x + cell / 2 }}" y="{{ y + line * 0.68 }}" font-size="11.5" text-anchor="middle">{{ v | round | int }}</text></g>
+{% endfor %}{% endfor %}

@@ -1,0 +1,11 @@
+{#---
+description: Events as dots on the globe unrolled around the Pacific, with no map underneath.
+channels:
+  x: {description: Longitude.}
+  y: {description: Latitude.}
+  size: {description: Magnitude.}
+  color: {description: "shallow, intermediate or deep."}
+options:
+  smallest: {type: number}
+---#}
+{% for r in rows %}<circle class="depth-{{ r[channels.color] }}" cx="{{ (((r[channels.x] + 520) % 360) / 360 * width) | round(1) }}" cy="{{ ((74 - r[channels.y]) / 140 * height) | round(1) }}" r="{{ (0.8 + ([r[channels.size] - options.smallest, 0] | max) ** 1.6 * 0.8) | round(1) }}"/>{% endfor %}

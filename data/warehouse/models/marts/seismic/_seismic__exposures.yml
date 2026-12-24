@@ -27,3 +27,14 @@ exposures:
       name: FilipeFantini
     depends_on:
       - ref('fct_earthquakes')
+
+  - name: index
+    label: Lagom, the first page
+    type: dashboard
+    maturity: medium
+    description: The portal's first page, with one finding and one chart for each project.
+    url: /portal/index.html
+    owner:
+      name: FilipeFantini
+    depends_on:
+      - ref('fct_earthquakes')

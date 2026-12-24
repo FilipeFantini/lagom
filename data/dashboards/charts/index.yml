@@ -1,0 +1,45 @@
+# The charts of the portal's first page (ADR-0066): one finding for each project. The page is
+# data/portal/pages/index.html.j2, which also reads the figures of the project pages' own boards.
+id: index
+title: Lagom
+source: lake
+style:
+  frame: {max_width: 660, margin: 0, card_padding: 0, card_gap: 0}
+  footer: {visible: false}
+queries:
+  # The last 30 UTC days up to the newest earthquake, as the earthquakes boards.
+  recent:
+    sql: |
+      with bounds as (
+          select cast(max(event_time at time zone 'UTC') as date) - 29 as first_day
+          from {{ ref('fct_earthquakes') }}
+      )
+      select event_id, magnitude, place, latitude, longitude, depth_class
+      from {{ ref('fct_earthquakes') }}, bounds
+      where cast(event_time at time zone 'UTC' as date) >= bounds.first_day
+  # Largest first, so the small dots are drawn over the large ones.
+  dots:
+    sql: |
+      select round(longitude, 1) as longitude, round(latitude, 1) as latitude, magnitude, depth_class
+      from {{ queries.recent }}
+      where magnitude >= 2.5 and latitude between -66 and 74
+      order by magnitude desc, event_id
+  earthquakes:
+    sql: |
+      select count(*) as events, max(magnitude) as largest,
+             first(place order by magnitude desc, event_id) as largest_place,
+             (select count(*) from {{ queries.dots }}) as drawn
+      from {{ queries.recent }}
+charts:
+  plates:
+    type: custom
+    query: dots
+    template: dots
+    x: longitude
+    y: latitude
+    size: magnitude
+    color: depth_class
+    options: {smallest: 2.5}
+    style: {aspect_ratio: 1.5}
+  counted: {type: table, query: earthquakes, warnings_ignore: [WARN-TABLE-HEADER-EXTRA-WRAP]}
+rows: [plates, counted]

@@ -101,7 +101,7 @@ of `fct_forecast_hourly`. It judges every hour for models A and B and for runnin
 and writes the result to two DuckLake tables in gold
 ([ADR-0064](adr/0064-every-lake-schema-is-a-layer.md)). They are the engine's output, so they
 belong to gold, but Python writes them, not dbt, so they are not models: the gold models below
-read them as a dbt source (`_endurance__sources.yml`), and the Atlas board reads those models,
+read them as a dbt source (`_endurance__sources.yml`), and the Endurance page reads those models,
 not the tables. A table written by Python in gold is named for its project, with no `dim_` or
 `fct_` prefix, which is kept for dbt's models.
 
@@ -259,28 +259,38 @@ the self-contained HTML to the environment's bucket. A failed validation
 stops publication, and the build timestamp lets readers see the age of the
 previous page.
 
-The **Global Endurance Atlas** (`endurance_atlas`, [ADR-0057](adr/0057-outdoor-endurance-monitor.md)
-decision 8) is a second project's board in the same job. It reads four gold models
-(`fct_endurance_verdict_hourly`, `fct_endurance_window`, `dim_endurance_city` and
-`dim_endurance_rule`) and shows, for running and for cycling, the next 48 hours of each city's
-own newest forecast issue: a map and a table of the favourable hours under model B (the full
-rule set), the longest favourable window and the rule that most often made an hour
-unfavourable, and how often model A (temperature, precipitation and wind only) agrees with B
-and which of the rules A lacks make B worse. Its first line gives the oldest and newest issue
-time in the data, because the page is built after each `usgs` run, not each Open-Meteo run, and
-so can show an issue up to about 12 hours old. The check compares every query the board draws
-with gold, reading the favourable hours from the windows and not from the hours the board
-counts. The levels are for a healthy, recreational adult who is not acclimatized; the wind
-limits are Lagom's own mapping of the Beaufort scale; NowCast, defined for observed series, is
-applied to a forecast by assumption; an hour not judged is never counted as favourable.
-
 The portal is the job's last step and the host's entry
-([ADR-0063](adr/0063-the-portal-every-project-and-tool-one-click-away.md)): an
-index of every project (its question, reports and jobs' last success), the
-operator's tools behind Access, and the documentation, plus one page per
-project with its gold tables, each linked to its page in dbt's documentation.
-It is generated from the manifest, the jobs' runs and two registries in
-[`data/portal/`](../data/portal/projects.yaml), which CI holds complete.
+([ADR-0063](adr/0063-the-portal-every-project-and-tool-one-click-away.md),
+[ADR-0066](adr/0066-each-project-a-page-with-its-finding.md)). Every page has the same frame, with
+the operator's tools and the documentation as icons and the projects in a bar:
+
+- the **first page** has one finding for each project and whether the jobs are working;
+- a **project's page** answers its question. Endurance has its own; a project without one gets its
+  question, its reports and its gold tables;
+- the **platform page** shows how a number gets to a page: the jobs in plain words with their last
+  runs, the checks, and each gold table's rows and newest data, each linked to dbt's documentation.
+
+The pages are templates in [`data/portal/pages/`](../data/portal/pages/_desk.html.j2). Their charts and
+figures come from the boards of the same name, `index` and `endurance`, which the step draws as SVG
+and compares with gold as it does the reports. The jobs' state, the checks and the tables' sizes come
+from Dagster's records, as counts and times only. Every sentence with a number or a finding is
+computed from those when the page is built. The registries in `data/portal/`, which CI holds complete,
+name the projects, the jobs and the tools.
+
+The **Endurance page** reads `fct_endurance_study_profile`, `fct_endurance_study_reduction`,
+`fct_endurance_verdict_hourly` and `dim_endurance_city`. It shows how often an ordinary forecast (model
+A) approves an hour that every rule (model B) restricts; for each city its best hour, its best month
+and what holds it back; the 48 hours after the newest forecast; and what is left of the advice when
+the inputs are reduced (model C). How to read it:
+
+- the figures are for running, except the column that says cycling, and night hours count;
+- a city whose best hour is good on fewer than 5 % of days has no good hour, and shows the one that is
+  least often "better not";
+- an hour restricted by two causes counts for both;
+- the charts draw 24 cities of contrasting climates; the figures and the table use every city;
+- the levels are for a healthy, recreational adult who is not acclimatized. The wind limits are
+  Lagom's own mapping of the Beaufort scale, and NowCast, defined for observed series, is applied to
+  a forecast by assumption. An hour not judged is never counted as good.
 
 dbt's documentation is the job's second step: `dbt docs generate --static`
 writes one page, with the manifest and the catalog (each table's columns, read
@@ -455,7 +465,7 @@ reviewer looks for it.
 | 6 | Register the assets: each with a `lagom/stage` tag, and the ingest and gold ones reporting `rows` and `watermark` ([Observability contract](#observability-contract)). | `data/orchestration/` | `test_jobs_and_schedules` (tags) |
 | 7 | Define the job with its `lagom/project` tag and a run tag for the queue. Add it to `JOBS`, with its schedule and its resources (request, limit, deadline). | `lagom_orchestration/definitions.py` | `test_definitions.py` (resources, queue, schedules) |
 | 8 | Alerts and the daily summary need nothing more. A failed run messages Telegram, and the summary lists every job in `JOBS` ([ADR-0062](adr/0062-healthchecks-watches-the-platform-and-pipelines-report-to-telegram.md)). | — | `test_alarm.py` |
-| 9 | Add the project to the portal: id, title, question, its marts folder and its job tag. Its tables, reports and jobs then appear by themselves. A new operator tool also needs its entry in `tools.yaml`. | `data/portal/projects.yaml` | `test_every_project_job_and_tool_has_its_link` |
+| 9 | Add the project to the portal: id, title, question, its marts folder and its job tag, and each new job in plain words in `jobs.yaml`. Its tables, reports and jobs then appear by themselves. A page of its own, which opens with a finding, is a template and a board of the same name ([ADR-0066](adr/0066-each-project-a-page-with-its-finding.md)). A new operator tool also needs its entry in `tools.yaml`. | `data/portal/projects.yaml`, `jobs.yaml`, `pages/` | `test_every_project_job_and_tool_has_its_link` |
 | 10 | Measure a run's memory on real data in a local lake, then in prod's first runs, and record the peak. Update the budget if requests change. | [Memory of a run](#memory-of-a-run), [Platform](platform.md#resource-budget) | `resource budget` (CI) for requests; review for the measurement |
 | 11 | Prove a rerun gives the same rows and a backfill resumes, against fixtures, before the merge that reaches prod ([CONTRIBUTING](../CONTRIBUTING.md#local-development)). | the source's tests | review |
 | 12 | Document it in the same change: the source's README (contract, limits, how to run), this file's job table and sections, and the runbook's section for operating its jobs. | `data/sources/<source>/README.md`, here, `docs/runbook.md` | `doc links` (CI); review for content |

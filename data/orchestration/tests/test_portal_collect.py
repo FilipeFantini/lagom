@@ -71,6 +71,7 @@ def _manifest() -> dict[str, Any]:
 def _registry() -> Registry:
     return Registry(
         projects=(_project("a", "alpha", "ta"), _project("b", None, "tb")),
+        jobs=(),
         tools=(),
         documentation=(),
     )
@@ -92,6 +93,12 @@ def test_reports_only_the_exposures_on_the_projects_own_tables() -> None:
     # Project b has no marts folder, so its exposure list stays empty even
     # though the manifest holds two exposures.
     assert views[1].reports == ()
+
+
+def test_the_portals_own_pages_are_not_listed_as_reports() -> None:
+    manifest = _manifest()
+    manifest["exposures"]["exposure.lagom.quakes_report"]["url"] = "/portal/a.html"
+    assert collect(_registry(), manifest, {})[0].reports == ()
 
 
 def test_report_title_falls_back_to_the_name_when_the_label_is_missing() -> None:
@@ -125,7 +132,7 @@ def test_view_order_follows_the_registry() -> None:
 
 def test_a_report_without_a_url_fails() -> None:
     project = Project(id="a", title="A", question="Q?", marts="alpha", job_tag="ta")
-    registry = Registry(projects=(project,), tools=(), documentation=())
+    registry = Registry(projects=(project,), jobs=(), tools=(), documentation=())
     manifest = {
         "nodes": {
             "model.lagom.m": {

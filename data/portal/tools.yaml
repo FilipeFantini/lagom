@@ -1,28 +1,35 @@
-# The portal's tools and documentation (ADR-0063, decision 4). CI fails when a
-# path routed for ops.ofantini.com in infra/cloudflared/config.yaml has no tool
+# The portal's tools and documentation, the icons on its desk (ADR-0063, decision 4; ADR-0066).
+# CI fails when a path routed for ops.ofantini.com in infra/cloudflared/config.yaml has no tool
 # here, so a tool cannot be deployed without its link.
 tools:
   - title: Dagster
-    description: Runs, schedules, asset checks and the asset lineage.
+    icon: "▶"
+    description: Every run of every job, as it happens.
     href: https://ops.ofantini.com/dagster/
     login: true
   - title: Grafana
-    description: The node, the alerts and the Ops page of links.
+    icon: "∿"
+    description: The server's memory, disk and alerts.
     href: https://ops.ofantini.com/grafana/
     login: true
 documentation:
-  - title: Tables and lineage
-    description: dbt's documentation, from each source to the reports.
+  - title: Lineage
+    icon: "⑂"
+    description: Every table and column, and where each one comes from.
     href: /docs/index.html
-  - title: Source code
-    description: The repository, with every decision record and the runbook.
+  - title: Code
+    icon: "{}"
+    description: The repository, with everything that runs here.
     href: https://github.com/FilipeFantini/lagom
-  - title: Decision records
+  - title: Decisions
+    icon: "§"
     description: Why each part is the way it is.
     href: https://github.com/FilipeFantini/lagom/blob/main/docs/adr/README.md
   - title: Runbook
+    icon: "?"
     description: How to operate and recover each part.
     href: https://github.com/FilipeFantini/lagom/blob/main/docs/runbook.md
-  - title: ofantini.com
+  - title: ofantini
+    icon: "⌂"
     description: The site, with the articles about Lagom.
     href: https://ofantini.com/projects/lagom/

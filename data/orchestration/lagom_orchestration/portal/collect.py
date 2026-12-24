@@ -11,6 +11,7 @@ description for gold, but the portal must not crash on a bad entry.
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from lagom_orchestration.portal.registry import Project, Registry
@@ -23,6 +24,9 @@ class Table:
     name: str
     description: str
     href: str
+    # Measured by its last build, filled in when the page is rendered.
+    rows: int | None = None
+    newest: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -104,7 +108,9 @@ def _project_view(
         related = [
             _report(exposure)
             for exposure in exposures
-            if table_ids & set(exposure.get("depends_on", {}).get("nodes", []))
+            # The portal's own pages are exposures too, and are not reports to list on a page.
+            if not str(exposure.get("url")).startswith("/portal/")
+            and table_ids & set(exposure.get("depends_on", {}).get("nodes", []))
         ]
         related.sort(key=lambda report: report.title)
         reports = tuple(related)

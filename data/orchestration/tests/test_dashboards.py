@@ -38,10 +38,13 @@ from lagom_orchestration.dashboards import (
     PAGE_CONTENT_TYPE,
     REPORTS_PREFIX,
     WATERMARK,
+    board_files,
     build_render_trigger,
     check_no_secrets,
     check_watermark,
+    portal_boards,
     publish,
+    render_boards,
     render_pages,
     run_command,
     run_docs,
@@ -173,6 +176,24 @@ def test_the_step_validates_renders_then_checks_in_that_order(repo: Path, tmp_pa
         assert any(a.endswith("earthquakes.yml") for a in args)
         assert not any("_fragment" in a for a in args)
     assert calls[3]["args"][0].endswith("earthquakes.data")
+
+
+def test_a_board_with_a_page_is_drawn_as_svg_for_the_portal_and_is_not_a_report(
+    repo: Path, tmp_path: Path
+) -> None:
+    pages = repo / "data" / "portal" / "pages"
+    pages.mkdir(parents=True)
+    (pages / "index.html.j2").write_text("")
+    (repo / "data" / "dashboards" / "charts" / "index.yml").write_text("id: index\n")
+    reports, portal = tmp_path / "reports", tmp_path / "portal"
+    reports.mkdir()
+    portal.mkdir()
+    assert set(render_pages(repo, reports, _env(repo), lambda: NOW)) == {"earthquakes.html"}
+    assert not any("index" in arg for call in _calls(repo) for arg in call["args"])
+    drawn = render_boards(repo, portal, _env(repo), portal_boards(repo), "svg")
+    assert drawn == {"index": (portal / "svg" / "index.svg", portal / "data" / "index.data")}
+    # Checked against gold like a report, before the portal reads it.
+    assert _calls(repo)[-1]["args"] == [str(portal / "data" / "index.data")]
 
 
 def test_dct_and_the_check_get_the_lakes_variables_and_nothing_else(
@@ -331,12 +352,16 @@ def _timestamp_style(board: Path) -> dict[str, Any]:
 
 
 def test_the_boards_print_the_text_the_step_looks_for() -> None:
-    """The label is in two places, the board's format and WATERMARK: they must agree.
+    """The reports carry the time they were built; a portal board has the page around it say it.
+
+    The label is in two places, the board's format and WATERMARK: they must agree.
 
     The format is applied with strftime, as dbt Charts does, to a known time;
     the step's own pattern must then accept the result.
     """
-    boards = sorted((REPO / "data" / "dashboards" / "charts").glob("[!_]*.yml"))
+    portal = portal_boards(REPO)
+    assert [board.stem for board in portal] == ["endurance", "index"]
+    boards = [b for b in board_files(REPO / "data" / "dashboards" / "charts") if b not in portal]
     assert boards
     for board in boards:
         stamp = _timestamp_style(board)

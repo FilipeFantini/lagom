@@ -1,0 +1,15 @@
+{#---
+description: A hundred squares split in three, for one row of three whole numbers that add to 100.
+channels:
+  value: {description: "The good, the caution and the bad part, in that order.", multiple: true}
+---#}
+{% set r = rows[0] %}{% set step = width / 20 %}
+{% set good = r[channels.value[0]] %}{% set caution = r[channels.value[1]] %}{% set bad = r[channels.value[2]] %}
+{% for i in range(100) %}{% set kind = 'good' if i < good else 'caution' if i < good + caution else 'bad' %}
+<rect class="level-{{ kind }}" x="{{ (i % 20) * step }}" y="{{ (i // 20) * step }}" width="{{ step - 3 }}" height="{{ step - 3 }}"/>
+{% endfor %}
+{% for kind, number, words in [('good', good, 'good to go'), ('caution', caution, 'with caution'), ('bad', bad, 'better not')] %}
+{% set x = loop.index0 * width / 3 %}
+<rect class="level-{{ kind }}" x="{{ x }}" y="{{ 5 * step + 9 }}" width="12" height="12"/>
+<text class="mono" x="{{ x + 19 }}" y="{{ 5 * step + 20 }}" font-size="15">{{ number }} {{ words }}</text>
+{% endfor %}

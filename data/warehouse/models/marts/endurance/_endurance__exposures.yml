@@ -6,19 +6,19 @@ version: 2
 # refs (README, Metadata contract). The url is root-relative: the reports are served at the
 # root of their host.
 exposures:
-  - name: endurance_atlas
-    label: Global Endurance Atlas
+  - name: endurance
+    label: "Endurance: when to train"
     type: dashboard
     maturity: medium
     description: >
-      How the next 48 hours of each city's newest forecast look for running and for cycling:
-      a map and a table of the favourable hours, and how often the conventional model A and
-      the full model B agree.
-    url: /endurance_atlas.html
+      When and where a year of hours was good for running, what held the rest back, what an
+      ordinary forecast leaves out, the next 24 hours, and how far the measurements can be
+      squeezed before the advice changes.
+    url: /portal/endurance.html
     owner:
       name: FilipeFantini
     depends_on:
       - ref('dim_endurance_city')
-      - ref('dim_endurance_rule')
+      - ref('fct_endurance_study_profile')
+      - ref('fct_endurance_study_reduction')
       - ref('fct_endurance_verdict_hourly')
-      - ref('fct_endurance_window')

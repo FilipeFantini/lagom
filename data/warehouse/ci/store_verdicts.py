@@ -6,7 +6,7 @@ forecast's gold, stores the verdicts, and then builds those models. CI does the 
 this order (`.github/workflows/ci.yml`): `dbt build` for the forecast and the cities,
 this script, then `dbt build` for everything. The script is the real step, over the
 fixture's gold, with the committed rule seed, and a fixed clock: the same code that judges
-a real issue, so the gold models and the Atlas board are tested on what the engine writes
+a real issue, so the gold models and the Endurance page are tested on what the engine writes
 and not on rows made by hand.
 
 Reads the same LAGOM_LAKE_* and LAGOM_R2_* variables as the dbt `lake` target, and imports

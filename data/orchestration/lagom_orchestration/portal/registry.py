@@ -1,11 +1,12 @@
-"""Load and check the portal registries (ADR-0063).
+"""Load and check the portal registries (ADR-0063, ADR-0066).
 
-The registries are the two YAML files under ``data/portal/``: ``projects.yaml``
-lists every project and ``tools.yaml`` lists the tools and the documentation.
+The registries are the three YAML files under ``data/portal/``: ``projects.yaml``
+lists every project, ``jobs.yaml`` says what each job does in plain words, and
+``tools.yaml`` lists the tools and the documentation.
 Loading validates each entry strictly, so a malformed registry fails loudly
-instead of publishing a broken page. ``missing_projects`` and ``missing_tools``
-then report a marts folder, a job tag or an ops path that no entry names, so a
-project or a tool cannot exist without its portal page.
+instead of publishing a broken page. ``missing_projects``, ``missing_jobs``
+and ``missing_tools`` then report what no entry names, so a project, a job or a
+tool cannot exist without its place in the portal.
 """
 
 from collections.abc import Iterable
@@ -16,7 +17,8 @@ from typing import Any
 import yaml
 
 _PROJECT_KEYS = frozenset({"id", "title", "question", "marts", "job_tag"})
-_LINK_REQUIRED_KEYS = frozenset({"title", "description", "href"})
+_JOB_KEYS = frozenset({"name", "title", "description"})
+_LINK_REQUIRED_KEYS = frozenset({"title", "icon", "description", "href"})
 _LINK_ALLOWED_KEYS = _LINK_REQUIRED_KEYS | {"login"}
 OPS_HOST = "https://ops.ofantini.com"
 
@@ -33,10 +35,20 @@ class Project:
 
 
 @dataclass(frozen=True)
+class Job:
+    """One entry of ``data/portal/jobs.yaml``: a job in plain words."""
+
+    name: str
+    title: str
+    description: str
+
+
+@dataclass(frozen=True)
 class Link:
-    """One entry of the tools or the documentation list."""
+    """One entry of the tools or the documentation list: an icon of the desk."""
 
     title: str
+    icon: str
     description: str
     href: str
     login: bool
@@ -47,6 +59,7 @@ class Registry:
     """The validated portal registries."""
 
     projects: tuple[Project, ...]
+    jobs: tuple[Job, ...]
     tools: tuple[Link, ...]
     documentation: tuple[Link, ...]
 
@@ -136,6 +149,7 @@ def _parse_link(entry: Any, label: str, path: Path, index: int) -> Link:
         raise ValueError(f"{path.name}: {label} entry {index}: key 'login' must be a boolean")
     return Link(
         title=_require_str(entry, "title", label, path, index),
+        icon=_require_str(entry, "icon", label, path, index),
         description=_require_str(entry, "description", label, path, index),
         href=href,
         login=login,
@@ -149,12 +163,30 @@ def _parse_links(document: Any, key: str, path: Path) -> tuple[Link, ...]:
     )
 
 
-def load_registry(projects_path: Path, tools_path: Path) -> Registry:
-    """Load and validate both registries. Any malformed entry raises ValueError."""
+def _parse_jobs(document: Any, path: Path) -> tuple[Job, ...]:
+    jobs: list[Job] = []
+    for index, entry in enumerate(_require_section(document, "jobs", path)):
+        _check_keys(entry, _JOB_KEYS, _JOB_KEYS, "jobs", path, index)
+        name, title, description = (
+            _require_str(entry, key, "jobs", path, index)
+            for key in ("name", "title", "description")
+        )
+        if name in {job.name for job in jobs}:
+            raise ValueError(f"{path.name}: duplicate job '{name}' at entry {index}")
+        jobs.append(Job(name, title, description))
+    return tuple(jobs)
+
+
+def load_registry(folder: Path) -> Registry:
+    """Load and validate the registries in ``folder``. Any malformed entry raises ValueError."""
+    projects_path, jobs_path, tools_path = (
+        folder / f"{name}.yaml" for name in ("projects", "jobs", "tools")
+    )
     projects = _parse_projects(_load_yaml(projects_path), projects_path)
     tools_document = _load_yaml(tools_path)
     return Registry(
         projects=projects,
+        jobs=_parse_jobs(_load_yaml(jobs_path), jobs_path),
         tools=_parse_links(tools_document, "tools", tools_path),
         documentation=_parse_links(tools_document, "documentation", tools_path),
     )
@@ -182,6 +214,15 @@ def missing_projects(
         if project.marts is not None and project.marts not in folders
     ]
     return sorted(messages)
+
+
+def missing_jobs(registry: Registry, job_names: Iterable[str]) -> list[str]:
+    """Report jobs with no entry, and entries with no job."""
+    names, listed = set(job_names), {job.name for job in registry.jobs}
+    return [f"job '{name}' is not in data/portal/jobs.yaml" for name in sorted(names - listed)] + [
+        f"data/portal/jobs.yaml names '{name}', which is not a job"
+        for name in sorted(listed - names)
+    ]
 
 
 def missing_tools(registry: Registry, routed_paths: Iterable[str]) -> list[str]:
