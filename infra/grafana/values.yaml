@@ -54,14 +54,12 @@ envValueFrom:
   HEALTHCHECKS_URL:
     secretKeyRef: {name: grafana-healthchecks, key: url}
 
-# Above ADR-0059's starting 128 MiB: Grafana 13.3.2 with these files, run
-# locally on arm64 with the alert rules firing (2026-12-13), held 152 MB of
-# anonymous memory plus 125 MB of its mapped binary, and peaked at 340 MB
-# resident while starting. Replaced from `kubectl top` after 24 hours on the
-# node (decision 6).
+# Measured on the node, 2026-12-16 to 12-24: a peak working set of 425 MiB
+# (VictoriaMetrics, `container_memory_working_set_bytes`; ADR-0059, decision 6).
+# That was 95 % of the first limit, 448 MiB, so the limit rises too.
 resources:
-  requests: {cpu: 50m, memory: 192Mi}
-  limits: {memory: 448Mi}
+  requests: {cpu: 50m, memory: 432Mi}
+  limits: {memory: 576Mi}
 
 # Grafana serves under /grafana (server.serve_from_sub_path), so its health
 # endpoints are there too.

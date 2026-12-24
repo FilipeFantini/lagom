@@ -51,11 +51,11 @@ server:
     # Go runtime: return memory before the container limit is reached.
     - {name: GOMEMLIMIT, value: 300MiB}
 
-  # Not measured yet: ADR-0059's starting request, replaced from `kubectl top`
-  # after 24 hours (decision 6). VictoriaMetrics sizes its caches from the
+  # Measured on the node, 2026-12-16 to 12-24: a peak working set of 305 MiB
+  # (`container_memory_working_set_bytes`; ADR-0059, decision 6). VictoriaMetrics sizes its caches from the
   # cgroup limit (60 % of it by default).
   resources:
-    requests: {cpu: 50m, memory: 128Mi}
+    requests: {cpu: 50m, memory: 320Mi}
     limits: {memory: 384Mi}
 
   # What VictoriaMetrics scrapes. Every job keeps the `up` series it writes
