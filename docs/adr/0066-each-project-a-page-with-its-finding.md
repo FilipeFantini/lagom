@@ -33,8 +33,8 @@ history the project had loaded.
 
 1. **One frame, one page a project.** `data/portal/pages/_desk.html.j2` holds the desk: the tools as
    icons, the windows, the bar of projects. A project with a template of its own name gets that
-   page; another gets the common one (its question, reports and tables). Endurance is the first
-   with its own.
+   page; another gets the common one (its question, reports and tables). Endurance was the first
+   with its own, and Earthquakes the second.
 2. **`dct` draws, the page arranges.** A chart is a `type: custom` chart: an SVG template in
    `data/dashboards/templates/` that `dct` fills with a query's rows. The job renders the board as SVG
    and as rows, checks the rows against gold, cuts each chart out and puts it in its window. The
@@ -83,8 +83,8 @@ number is wrong only if gold is.
 ## Risks, cost, and reversal
 
 - **Cost:** the Endurance page is about 620 KB of HTML before compression, and the fonts
-  120 KB. One more render of two boards in the `dashboards` run; its time and memory on the node are
-  to be read from the first run.
+  120 KB. One more render in the `dashboards` run: the first in prod (2026-12-24, two boards)
+  took 48 seconds of the run's two minutes, and the run peaked at 737 MiB.
 - **Failure:** the portal is the job's last step. A failure leaves the last pages and has already
   published the reports and the documentation.
 - **Reversal:** revert the pull request; the next run publishes the earlier pages.

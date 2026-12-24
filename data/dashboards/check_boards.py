@@ -154,6 +154,20 @@ _CLOCK = f"""
     from hourly as h join cities as c using (city_id) where c.city_id in {SHOWN}
 """
 
+# The earthquakes of the window, with the strongest beside each. Distances are the angle between two
+# points of a sphere by its dot product, where the board uses the haversine formula.
+_QUAKES = f"""
+    with quakes as (
+        select *, exp(ln(10) * 1.5 * magnitude) as e,
+               case region when 'CA' then 'California' else region end as area
+        from {FCT}
+        where date_diff('day', (event_time at time zone 'UTC')::date,
+            (select max(event_time at time zone 'UTC')::date from {FCT})) < {WINDOW_DAYS}
+    ),
+    top as (select * from quakes order by magnitude desc, event_id limit 1),
+    ten as (select * from quakes order by magnitude desc, event_id limit 10)
+"""
+
 # For each board of the portal, every query it draws or a page reads, written another way.
 PORTAL_CHECKS: dict[str, dict[str, str]] = {
     "index": {
@@ -177,6 +191,95 @@ PORTAL_CHECKS: dict[str, dict[str, str]] = {
                    count(*) filter (magnitude >= 2.5 and latitude >= -66 and latitude <= 74)
                        as drawn
             from recent
+        """,
+    },
+    "seismic": {
+        "headline": f"""
+            {_QUAKES},
+            parts as (
+                select round(100 * (select e from top) / sum(e))::int as one,
+                       round(100 * ((select sum(e) from ten) - (select e from top)) / sum(e))::int
+                           as nine
+                from quakes
+            )
+            select (select count(event_id) from quakes) as events, one, nine,
+                   100 - (one + nine) as others, top.magnitude as largest,
+                   top.place as largest_place,
+                   strftime(timezone('UTC', top.event_time), '%-d %B, %H:%M') as largest_at,
+                   (select count(*) from quakes where not magnitude < 4) as four_or_more,
+                   (select count(*) from quakes where not magnitude < 6) as six_or_more,
+                   (select count(*) from quakes where not magnitude >= 2.5) as small,
+                   (select count(*) from quakes where depth_km > 300) as deep,
+                   (select strftime(timezone('UTC', event_time), '%-d %B') from quakes
+                    order by event_time limit 1) as first_day,
+                   (select strftime(timezone('UTC', event_time), '%-d %B %Y') from quakes
+                    order by event_time desc limit 1) as last_day
+            from parts, top
+        """,
+        "deepest": f"""
+            {_QUAKES}
+            select round(max(depth_km))::int as depth_km,
+                   min((-depth_km, event_id, place))[3] as place,
+                   min((-depth_km, event_id, magnitude))[3] as magnitude
+            from quakes
+        """,
+        "dots": f"""
+            {_QUAKES}
+            select round(longitude, 1) as longitude, round(latitude, 1) as latitude,
+                   if(depth_km < 0, 0, round(depth_km))::int as depth_km, magnitude, depth_class,
+                   ifnull(place, 'Place not given') as place,
+                   strftime(timezone('UTC', event_time), '%-d %b, %H:%M UTC') as happened
+            from quakes where magnitude >= 2.5 and latitude >= -66 and latitude <= 74
+            order by magnitude desc, event_id
+        """,
+        "sizes": f"""
+            {_QUAKES},
+            bands (low, high, size) as (values
+                (-99, 1, 'under 1'), (1, 2, '1 to 2'), (2, 3, '2 to 3'), (3, 4, '3 to 4'),
+                (4, 5, '4 to 5'), (5, 6, '5 to 6'), (6, 7, '6 to 7'), (7, 99, '7 or more'))
+            select size, count(*) as events
+            from bands join quakes on magnitude >= low and magnitude < high
+            group by size, low order by low desc
+        """,
+        "most_felt": f"""
+            {_QUAKES}
+            select magnitude, ifnull(place, 'Place not given') as place, felt_reports,
+                   event_id = (select event_id from top) as is_strongest,
+                   format('Magnitude {{:.1f}}, {{}}', magnitude, ifnull(place, 'place not given'))
+                       as label
+            from quakes where ifnull(felt_reports, 0) > 0
+            order by felt_reports desc, event_id limit 8
+        """,
+        "heard_in": f"""
+            {_QUAKES}
+            select ifnull(area, 'Place not given') as region, count(*) as events,
+                   count(*) / (select count(*) from quakes where magnitude < 2.5) as share
+            from quakes where magnitude < 2.5 group by area
+            order by events desc, region limit 12
+        """,
+        "after": f"""
+            {_QUAKES},
+            later as (
+                select (epoch(q.event_time) - epoch(top.event_time)) / 86400 as days,
+                       q.event_id <> top.event_id and 6371 * acos(least(1, greatest(-1,
+                           sin(radians(q.latitude)) * sin(radians(top.latitude))
+                           + cos(radians(q.latitude)) * cos(radians(top.latitude))
+                               * cos(radians(q.longitude) - radians(top.longitude))))) <= 200
+                           as near
+                from quakes as q, top where q.event_time >= top.event_time
+            )
+            select n::int as day,
+                   (select count(*) from later where near and days >= n - 1 and days < n) as events
+            from range(1, 15) as t (n)
+            where n = 1 or n <= (select max(days) from later)
+            order by n
+        """,
+        "largest": f"""
+            {_QUAKES}
+            select strftime(timezone('UTC', event_time), '%-d %b, %H:%M') as happened, magnitude,
+                   ifnull(place, 'Place not given') as place, round(depth_km)::int as depth_km,
+                   ifnull(felt_reports, 0) as felt_reports, url
+            from quakes order by magnitude desc, event_id limit 30
         """,
     },
     "endurance": {
@@ -526,6 +629,7 @@ BOARD_CHECKS: dict[str, Callable[[Queries, duckdb.DuckDBPyConnection], list[str]
     "earthquakes": check_earthquakes,
     "earthquakes_short": check_earthquakes_short,
     "index": check_portal("index"),
+    "seismic": check_portal("seismic"),
     "endurance": check_portal("endurance"),
 }
 

@@ -788,7 +788,7 @@ is now `/docs/index.html`, from the portal. Check the host:
 ```bash
 h=lagom.ofantini.com
 curl -sS -o /dev/null -w "$h/ %{http_code} %{redirect_url}\n" "https://$h/"
-for page in portal/index.html portal/endurance.html portal/platform.html docs/index.html earthquakes.html; do
+for page in portal/index.html portal/endurance.html portal/seismic.html portal/platform.html docs/index.html earthquakes.html; do
   curl -fsS -o /dev/null -w "$h/$page %{http_code}\n" "https://$h/$page"
 done
 curl -fsS "https://$h/portal/index.html" | grep -c 'aria-label="Tools and documentation"'

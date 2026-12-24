@@ -1,0 +1,12 @@
+{#---
+description: One column a day, with its number on top.
+channels:
+  x: {description: "The day, from 1."}
+  y: {description: How many.}
+---#}
+{% set top = [rows | map(attribute=channels.y) | max, 1] | max %}{% set cell = width / ([rows | length, 7] | max) %}
+{% for r in rows %}{% set v = r[channels.y] %}{% set tall = (height - 58) * v / top %}{% set x = loop.index0 * cell %}
+<rect class="bar-main" x="{{ x + 2 }}" y="{{ height - 26 - tall }}" width="{{ cell - 4 }}" height="{{ tall }}"/>
+<text class="mono" x="{{ x + cell / 2 }}" y="{{ height - 32 - tall }}" font-size="13" text-anchor="middle">{{ v }}</text>
+<text class="mono axis" x="{{ x + cell / 2 }}" y="{{ height - 8 }}" font-size="12" text-anchor="middle">{{ 'day ' if loop.first }}{{ r[channels.x] }}</text>
+{% endfor %}

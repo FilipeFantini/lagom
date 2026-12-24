@@ -6,6 +6,7 @@ import pytest
 from dagster import (
     AssetCheckKey,
     AssetCheckResult,
+    AssetCheckSeverity,
     AssetKey,
     DagsterInstance,
     MaterializeResult,
@@ -75,14 +76,20 @@ def bad() -> AssetCheckResult:
     return AssetCheckResult(passed=False)
 
 
+@asset_check(asset=AssetKey(["gold", "fct_a"]))
+def rare() -> AssetCheckResult:
+    return AssetCheckResult(passed=False, severity=AssetCheckSeverity.WARN)
+
+
 def test_a_tables_rows_and_watermark_and_the_checks_are_the_last_builds() -> None:
     instance = DagsterInstance.ephemeral()
-    materialize([fct_a, good, bad], instance=instance)
+    materialize([fct_a, good, bad, rare], instance=instance)
     states = table_states(instance, ["fct_a", "fct_never_built"])
     assert states["fct_a"] == TableState(1234, datetime(2026, 12, 1, tzinfo=UTC))
     assert states["fct_never_built"] == TableState()
-    keys = [AssetCheckKey(AssetKey(["gold", "fct_a"]), name) for name in ("good", "bad", "never")]
-    assert check_counts(instance, keys) == Checks(total=2, passed=1)
+    names = ("good", "bad", "rare", "never")
+    keys = [AssetCheckKey(AssetKey(["gold", "fct_a"]), name) for name in names]
+    assert check_counts(instance, keys) == Checks(total=3, passed=1, warned=1)
 
 
 @pytest.mark.parametrize(

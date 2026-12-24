@@ -20,7 +20,7 @@ The job runs in prod since 2026-11-15 (and in staging until it was retired, [ADR
 | `partials/earthquakes.yml` | What the earthquakes boards share: the look, the queries and the charts. Not a board: it is outside `charts/`, so nothing renders it on its own |
 | `charts/earthquakes.yml` | The first board: the earthquakes of the last 30 UTC days, the partial plus the table of the largest and the notes on the numbers |
 | `charts/earthquakes_short.yml` | The same board without the table and the notes, for an article on ofantini.com to frame; its own layout over the same partial, checked like the full one |
-| `charts/index.yml`, `charts/endurance.yml` | The boards of the portal's pages ([ADR-0066](../../docs/adr/0066-each-project-a-page-with-its-finding.md)): their charts and the figures of their sentences. The page of the same name in [`data/portal/pages/`](../portal/pages/_desk.html.j2) arranges them |
+| `charts/index.yml`, `charts/endurance.yml`, `charts/seismic.yml` | The boards of the portal's pages ([ADR-0066](../../docs/adr/0066-each-project-a-page-with-its-finding.md)): their charts and the figures of their sentences. The page of the same name in [`data/portal/pages/`](../portal/pages/_desk.html.j2) arranges them |
 | `templates/` | The portal's kinds of chart, one SVG template each, for `type: custom` charts. They carry class names; the page's stylesheet colours them |
 | `dbt_charts.yml` | The project: the source the boards read, `lake`, through the dbt `lake` target |
 | `profiles.yml` | The connection `dct` and the job's `dbt docs generate` use: the warehouse's `lake` target plus the secret's `scope` ([why](#known-limits)), attached read-only |
@@ -230,8 +230,8 @@ Does not prove:
   ([Platform resource budget](../../docs/platform.md#resource-budget)) has no
   line for it yet.
 - **The Endurance page on real data.** The fixture has two cities and the page is drawn for 24, with
-  203 in its table. It was built and reviewed on a year of 24 real cities on a Mac; the time and
-  memory of the step on the node are read from its first runs.
+  203 in its table. CI proves the numbers, not how 24 rows read on a page: that was reviewed on real
+  data.
 - **How the page looks** in a browser. CI draws no picture; the legend, the
   labels and the map are reviewed by eye.
 - **Publishing.** CI uploads nothing and uses no secret. The upload is tested
@@ -247,7 +247,7 @@ Does not prove:
 
 ## The portal's boards
 
-`index` and `endurance` are not pages. The portal's step renders them with `--format svg`, cuts each
+`index`, `endurance` and `seismic` are not pages. The portal's step renders them with `--format svg`, cuts each
 `type: custom` chart out of the drawing by its name, and puts it in a window of the page
 (`data/orchestration/lagom_orchestration/portal/`). A board with a page template of its own name is one of these;
 every other board is a report, published as `dct` draws it.

@@ -1,0 +1,20 @@
+{#---
+description: The same events seen from the side, the surface at the top, on the map's left to right.
+channels:
+  x: {description: Longitude.}
+  y: {description: "Depth in km, 0 to 700."}
+  size: {description: Magnitude.}
+  color: {description: "shallow, intermediate or deep."}
+options:
+  smallest: {type: number}
+  tips: {type: number, default: 0, description: "The magnitude from which a dot has a tooltip. 0: none."}
+  place: {type: string, default: place, description: "A column of the tooltip."}
+  happened: {type: string, default: happened, description: "A column of the tooltip."}
+---#}
+{% macro py(v) %}{{ (14 + (height - 28) * v / 700) | round(1) }}{% endmacro %}
+{% macro dot(r) %}<circle class="depth-{{ r[channels.color] }}" cx="{{ (58 + ((r[channels.x] + 365) % 360) / 360 * (width - 64)) | round(1) }}" cy="{{ py([r[channels.y], 700] | min) }}" r="{{ (0.8 + ([r[channels.size] - options.smallest, 0] | max) ** 1.6 * 0.8) | round(1) }}"/>{% endmacro %}
+{% for v in [0, 70, 300, 500, 700] %}<line class="grid" x1="58" x2="{{ width }}" y1="{{ py(v) }}" y2="{{ py(v) }}"/>
+<text class="mono axis" x="50" y="{{ py(v) | float + 4 }}" font-size="12" text-anchor="end">{{ v }} km</text>{% endfor %}
+{% for r in rows %}{% if options.tips and r[channels.size] >= options.tips %}<g class="tip"><title>{{ r[options.place] }}
+Magnitude {{ r[channels.size] | round(1) }}, {{ r[channels.y] }} km deep
+{{ r[options.happened] }}</title>{{ dot(r) }}</g>{% else %}{{ dot(r) }}{% endif %}{% endfor %}

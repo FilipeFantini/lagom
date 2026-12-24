@@ -275,6 +275,9 @@ charts:
     query: headline
     template: waffle
     value: [good, caution, bad]
+    options:
+      kinds: "level-good,level-caution,level-bad"
+      words: "good to go,with caution,better not"
     style: {aspect_ratio: 3.4}
   next_day:
     type: custom

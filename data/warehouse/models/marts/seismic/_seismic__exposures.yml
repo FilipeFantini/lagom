@@ -28,6 +28,19 @@ exposures:
     depends_on:
       - ref('fct_earthquakes')
 
+  - name: seismic
+    label: Earthquakes, what a month shows
+    type: dashboard
+    maturity: medium
+    description: >
+      The Earthquakes page of the portal: the energy of the strongest, the plates from above and
+      from the side, the days after the strongest, and what people felt.
+    url: /portal/seismic.html
+    owner:
+      name: FilipeFantini
+    depends_on:
+      - ref('fct_earthquakes')
+
   - name: index
     label: Lagom, the first page
     type: dashboard

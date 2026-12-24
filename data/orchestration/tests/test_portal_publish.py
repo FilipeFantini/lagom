@@ -68,15 +68,16 @@ def test_every_project_job_and_tool_has_its_link(monkeypatch: pytest.MonkeyPatch
 def repo(tmp_path: Path) -> Path:
     """The repository's registries, look and common pages, with a one-line first page.
 
-    Its own first and Endurance pages need the boards, which need a lake: CI builds those from
-    the fixture lake with `python -m lagom_orchestration.portal.publish`.
+    Its own first page and the projects' pages need the boards, which need a lake: CI builds
+    those from the fixture lake with `python -m lagom_orchestration.portal.publish`.
     """
     portal = tmp_path / "data/portal"
     shutil.copytree(REPO / "data/portal", portal)
     (portal / "pages/index.html.j2").write_text(
         "{% extends '_desk.html.j2' %}{% block windows %}{{ registry.jobs | length }}{% endblock %}"
     )
-    (portal / "pages/endurance.html.j2").unlink()
+    for project in ("endurance", "seismic"):
+        (portal / f"pages/{project}.html.j2").unlink()
     target = tmp_path / "data/warehouse/target"
     target.mkdir(parents=True)
     model = "model.lagom.fct_earthquakes"
