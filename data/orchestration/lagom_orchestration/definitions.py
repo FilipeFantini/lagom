@@ -109,8 +109,11 @@ PIPELINE_TAG = {"lagom/pipeline": "usgs"}
 # location's configuration: a resource figure replaces the code server's, a
 # list (the environment) is added to it. The request is also declared on
 # prod's Application (lagom.dev/ephemeral-memory-request) for the
-# budget check; tests/test_definitions.py fails if they differ.
-RUN_RESOURCES = {"requests": {"cpu": "50m", "memory": "768Mi"}, "limits": {"memory": "1Gi"}}
+# budget check; tests/test_definitions.py fails if they differ. The limit is a burst over
+# the request, for the one run the queue admits at a time: `open_meteo_live` peaked at
+# 980 MiB of a 1 GiB limit on 2026-12-24 and the maintenance at 957 MiB on 12-08, while the
+# node had about 3.2 GiB free.
+RUN_RESOURCES = {"requests": {"cpu": "50m", "memory": "768Mi"}, "limits": {"memory": "1536Mi"}}
 
 
 def _secret_env(name: str, secret: str, key: str) -> dict[str, Any]:

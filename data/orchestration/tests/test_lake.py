@@ -37,7 +37,9 @@ def test_literal_escapes_quotes() -> None:
 
 
 def test_maintenance_quotes_the_alias() -> None:
-    assert maintenance_statements("lake")[0] == "CALL ducklake_merge_adjacent_files('lake')"
+    assert maintenance_statements("lake")[0] == (
+        "CALL ducklake_merge_adjacent_files('lake', max_file_size => 64000000)"
+    )
     assert "o''lake" in maintenance_statements("o'lake")[0]
 
 
@@ -91,6 +93,37 @@ def test_maintenance_runs_on_a_real_ducklake(tmp_path, monkeypatch) -> None:  # 
     connection.close()
     # Each statement is named before it runs, so a failure's log says which one it was.
     assert logged == [f"running: {statement}" for statement in maintenance_statements("lake")]
+
+
+def test_the_merge_leaves_large_files_alone_and_joins_the_small_ones(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """A large file is not rewritten: the merge's work follows the day's files, not the history."""
+    import lagom_orchestration.lake as lake
+
+    monkeypatch.setattr(lake, "MERGE_MAX_FILE_SIZE_BYTES", 100_000)
+    connection = duckdb.connect()
+    connection.execute("INSTALL ducklake; LOAD ducklake")
+    connection.execute(
+        f"ATTACH 'ducklake:{tmp_path / 'catalog.ducklake'}' AS lake "
+        f"(DATA_PATH '{tmp_path / 'data'}/', DATA_INLINING_ROW_LIMIT 0)"
+    )
+    connection.execute("CREATE TABLE lake.t AS SELECT range AS v FROM range(200000)")
+    for _ in range(3):
+        connection.execute("INSERT INTO lake.t SELECT range FROM range(100)")
+
+    def files() -> dict[str, int]:
+        query = "SELECT data_file, data_file_size_bytes FROM ducklake_list_files('lake', 't')"
+        return dict(connection.execute(query).fetchall())
+
+    before = files()
+    large = max(before, key=lambda name: before[name])
+    assert len(before) == 4 and before[large] > 100_000
+    lake.run_maintenance(connection)
+    after = files()
+    assert len(after) == 2 and large in after
+    assert connection.execute("SELECT count(*) FROM lake.t").fetchone() == (200_300,)
+    size = lake.table_sizes(connection)
+    assert size.startswith("lake size: ") and "t " in size and size.endswith("MB in 2")
+    connection.close()
 
 
 def test_a_failed_attach_does_not_keep_the_catalog_password(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
