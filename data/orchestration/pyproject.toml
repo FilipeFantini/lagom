@@ -29,6 +29,9 @@ dependencies = [
     # et al. (2008) globe model, from ECMWF's thermofeel (Apache-2.0, numpy only, 35 KB).
     # Exact pin: the engine pins its output in tests (ADR-0058).
     "thermofeel==2.3.0",
+    # The portal's page templates (portal/render.py). Already in the image through dagster and
+    # dbt; declared because the code imports it.
+    "jinja2>=3.1",
     # What the engine's arrays are (endurance/): thermofeel's only dependency, declared
     # because the code imports it. The image did not carry it before ADR-0058.
     "numpy>=2",

@@ -178,6 +178,13 @@ def board_files(charts: Path) -> list[Path]:
     return boards
 
 
+def portal_boards(repo: Path) -> list[Path]:
+    """The boards drawn into a portal page: those with a page template of the same name."""
+    pages = repo / "data" / "portal" / "pages"
+    boards = board_files(repo / "data" / "dashboards" / "charts")
+    return [board for board in boards if (pages / f"{board.stem}.html.j2").is_file()]
+
+
 def check_watermark(page: str, html: str, now: datetime) -> None:
     """Fail unless `html` says, once, that it was built within the last minutes.
 
@@ -199,15 +206,16 @@ def check_watermark(page: str, html: str, now: datetime) -> None:
         )
 
 
-def render_pages(
-    repo: Path, work: Path, environ: Mapping[str, str], now: Callable[[], datetime]
-) -> dict[str, bytes]:
-    """Validate, render and check the boards against the lake; return `{file name: page}`.
+def render_boards(
+    repo: Path, work: Path, environ: Mapping[str, str], boards: list[Path], form: str
+) -> dict[str, tuple[Path, Path]]:
+    """Validate, render and check `boards` against the lake.
 
-    The dbt manifest `dct` resolves `ref()` against is the one the image's build
-    wrote (`dbt parse`, Dockerfile): the project is read-only at run time and
-    the manifest is of the same code. The lake is attached read-only by
-    data/dashboards/profiles.yml and by `check_boards.py`.
+    Returns, for each board, the file `dct` drew in `form` (html or svg) and the file of the rows
+    it was drawn from. The dbt manifest `dct` resolves `ref()` against is the one the image's build
+    wrote (`dbt parse`, Dockerfile): the project is read-only at run time and the manifest is of
+    the same code. The lake is attached read-only by data/dashboards/profiles.yml and by
+    `check_boards.py`.
     """
     dashboards = repo / "data" / "dashboards"
     manifest = repo / "data" / "warehouse" / "target" / "manifest.json"
@@ -215,28 +223,27 @@ def render_pages(
         raise RuntimeError(
             f"the dbt manifest {manifest} is missing: the image was built without it"
         )
-    boards = board_files(dashboards / "charts")
     env = subprocess_env(environ)
     base = ["--project-dir", str(dashboards)]
+    files = [str(board) for board in boards]
 
     def dct(name: str, args: list[str], timeout: int) -> str:
         return run_command(name, ["dct", *args], env=env, cwd=work, timeout=timeout)
 
     dct(
         "dct validate",
-        ["validate", "--strict", "--warehouse", str(dashboards / "charts"), *base],
+        ["validate", "--strict", "--warehouse", *files, *base],
         VALIDATE_TIMEOUT_SECONDS,
     )
-    out = {"html": work / "html", "data": work / "data"}
-    for form, directory in out.items():
-        directory.mkdir()
+    for output in (form, "data"):
+        (work / output).mkdir()
         # --no-cache: a cached result is not a render of this lake. A class
         # that no earthquake in the window belongs to is expected.
         dct(
-            f"dct render --format {form}",
+            f"dct render --format {output}",
             [
                 "render",
-                *[str(board) for board in boards],
+                *files,
                 *base,
                 "--no-cache",
                 "--max-workers",
@@ -244,13 +251,13 @@ def render_pages(
                 "--ignore-warning",
                 "WARN-CATEGORY-COLOR-PIN-UNSEEN",
                 "--format",
-                form,
+                output,
                 "--output",
-                f"{directory}/{{stem}}.{form}",
+                f"{work / output}/{{stem}}.{output}",
             ],
             RENDER_TIMEOUT_SECONDS,
         )
-    rendered = sorted(out["data"].glob("*.data"))
+    rendered = sorted((work / "data").glob("*.data"))
     if len(rendered) != len(boards):
         raise RuntimeError(f"{len(boards)} boards but {len(rendered)} renders of their data")
     run_command(
@@ -260,9 +267,24 @@ def render_pages(
         cwd=work,
         timeout=CHECK_TIMEOUT_SECONDS,
     )
+    return {
+        board.stem: (work / form / f"{board.stem}.{form}", work / "data" / f"{board.stem}.data")
+        for board in boards
+    }
+
+
+def render_pages(
+    repo: Path, work: Path, environ: Mapping[str, str], now: Callable[[], datetime]
+) -> dict[str, bytes]:
+    """The reports: every board with no portal page, as `{file name: page}`."""
+    portal = portal_boards(repo)
+    boards = [
+        board
+        for board in board_files(repo / "data" / "dashboards" / "charts")
+        if board not in portal
+    ]
     pages: dict[str, bytes] = {}
-    for board in boards:
-        page = out["html"] / f"{board.stem}.html"
+    for page, _ in render_boards(repo, work, environ, boards, "html").values():
         # No `errors=`: a page that is not UTF-8 is an error, not a replacement.
         body = page.read_bytes()
         check_watermark(page.name, body.decode("utf-8"), now())

@@ -1,0 +1,24 @@
+# What each job does, in plain words, for the portal (ADR-0066). CI fails when a job has no entry
+# here, or an entry has no job.
+jobs:
+  - name: usgs
+    title: Collect the earthquakes
+    description: Asks the US Geological Survey for new and corrected earthquakes, then rebuilds and tests their tables.
+  - name: open_meteo_live
+    title: Collect the forecast
+    description: Gets the newest weather and air forecast for every city and judges each hour ahead.
+  - name: open_meteo_history
+    title: Collect past weather
+    description: Adds the days that have just passed to the year of history.
+  - name: endurance_study
+    title: Study the year
+    description: Judges every hour of the last year again and counts what was good, what was not, and why.
+  - name: lake_maintenance
+    title: Tidy the storage
+    description: Joins small files, deletes old copies and keeps the storage small.
+  - name: dashboards
+    title: Publish these pages
+    description: Draws every chart, compares it with the tables, and replaces the pages only if all of it matches.
+  - name: source_freshness
+    title: Check the data is fresh
+    description: Looks at the newest record of every source and raises an alarm when one is late.

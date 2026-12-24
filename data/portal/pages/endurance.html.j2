@@ -1,0 +1,97 @@
+{% extends '_desk.html.j2' %}{% from '_desk.html.j2' import window, plot with context %}
+{% block windows %}
+{% set head = rows('endurance.headline')[0] %}{% set cities = rows('endurance.cities') %}{% set issue = rows('endurance.issue')[0] %}
+{% set lab = rows('endurance.reduction_at_95')[0] %}{% set curve = rows('endurance.reduction') %}{% set drawn = rows('endurance.promise') %}
+{% set tough = cities | rejectattr('has_good_hour') | list %}
+{% call window('endurance / the question') %}
+<div class="halves"><div><h1>The forecast says go. <em>{{ head.left_out }}% of the time it left something out.</em></h1></div>
+<div><p>An ordinary forecast looks at temperature, rain and wind. Add heat stress, air quality and sun, and out of every 100 hours it approves for a run:</p>
+{{ chart('endurance.of_a_hundred', head.good ~ ' of 100 hours are good, ' ~ head.caution ~ ' need caution and ' ~ head.bad ~ ' are better avoided') }}
+<p class="small">{{ head.cities }} cities, {{ head.first_day }} to {{ head.last_day }}.</p></div></div>
+{% endcall %}
+{% call window('now / the next hours', 'w7') %}
+<h2>When to go out next</h2>
+<div class="key"><span><i class="level-good"></i>good to go</span><span><i class="level-caution"></i>with caution</span><span><i class="level-bad"></i>better not</span></div>
+{{ plot('endurance.next_day', 'The level of each hour of the newest forecast, by city') }}
+<p class="small">Forecast of {{ issue.newest }} UTC. Point at an hour to see the local time and the reason.</p>
+{% endcall %}
+{% call window('1 / where the promise breaks', 'w5') %}
+<h2>Fewest good hours: {{ (drawn | reverse | list)[:3] | map(attribute='city_name') | words }}.</h2>
+<div class="key"><span><i class="ring"></i>ordinary forecast</span><span><i class="round level-good"></i>every rule</span></div>
+{{ plot('endurance.promise_kept', 'Good hours a day by city: the ordinary forecast against every rule') }}
+<p class="small">Good hours in an average day of the year.</p>
+{% endcall %}
+{% call window('2 / what time to go', 'w7') %}
+{% set early = cities | selectattr('has_good_hour') | selectattr('best_hour', 'ge', 3) | selectattr('best_hour', 'le', 7) | list | length %}
+<h2>The best hour falls between 3 and 8 am in {{ early }} of {{ cities | length }} cities.</h2>
+{{ plot('endurance.by_hour', 'How often each hour of the day is good for running, by city') }}
+<div class="key"><span>never good<i class="ramp"></i>every day</span><span><i class="round mark-best"></i>best hour</span><span><i class="ring" style="border-color:var(--falu)"></i>no good hour: the least bad</span></div>
+{% endcall %}
+{% call window('3 / what gets in the way', 'w5') %}
+{% set top = cities | selectattr('main_cause') | most_common('main_cause') %}
+<h2>{{ top[0] | capitalize }} holds back the most hours in {{ top[1] }} of {{ cities | length }} cities.</h2>
+<div class="key">{% for cause in ['heat', 'air', 'sun', 'wind', 'rain', 'cold'] %}<span><i class="cause-{{ cause }}"></i>{{ cause }}</span>{% endfor %}</div>
+{{ plot('endurance.held_back_by', 'What holds back the hours of each city, by cause') }}
+{% endcall %}
+{% call window('4 / when no hour is good', 'w7') %}
+<h2>{% if tough %}{{ tough | length }} {{ 'city has' if tough | length == 1 else 'cities have' }} almost no good hour. The clock still helps.{% else %}Every city has a good hour. Some have few.{% endif %}</h2>
+<div class="key"><span><i class="ring"></i>at the worst hour</span><span><i class="round level-caution"></i>at the least bad hour</span></div>
+{{ plot('endurance.least_bad', 'Share of days that are better avoided, at the worst and at the least bad hour') }}
+<p class="small">Share of days when the hour is "better not", in the cities with the fewest good hours. The limits are for a healthy adult who is not used to the heat; people who live there tolerate more.</p>
+{% endcall %}
+{% call window('5 / what month to go', 'w5') %}
+{% set swing = cities | sort(attribute='swing', reverse=true) | first %}
+<h2>{{ swing.city_name }}: {{ swing.best_month_hours | round | int }} good hours a day in {{ swing.best_month | month }}, {{ swing.worst_month_hours | round | int }} in {{ swing.worst_month | month }}.</h2>
+{{ plot('endurance.by_month', 'Good hours a day by city and month') }}
+<p class="small">Good hours in an average day of each month. Night hours count.</p>
+{% endcall %}
+{% call window('find your city') %}
+<h2>All {{ cities | length }} cities</h2>
+<input class="find" type="search" placeholder="Type a city" aria-label="Type a city" aria-controls="cities">
+<div class="tall"><table id="cities"><thead><tr><th>City</th><th class="n">Good hours a day, running</th><th class="n">Cycling</th><th>Best hour</th><th>Best month</th><th>Held back mostly by</th></tr></thead><tbody>
+{% for city in cities %}<tr><td>{{ city.city_name }} <small class="in">{{ city.country_code }}</small></td><td class="n">{{ city.good_hours }}</td><td class="n">{{ city.cycling_hours }}</td><td>{{ city.best_hour | hour }}{% if not city.has_good_hour %} <small class="in">the least bad</small>{% endif %}</td><td>{{ city.best_month | month }}</td><td>{{ city.main_cause or 'nothing' }}</td></tr>
+{% endfor %}</tbody></table></div>
+{% endcall %}
+{% call window('6 / the lab', 'w7', 'pine') %}
+<h2>Keep {{ (100 * lab.variance_kept) | round | int }}% of the information, keep {{ (100 * lab.same_share) | round | int }}% of the advice.</h2>
+<p>We squeezed 15 weather and air measurements into a few summary numbers, rebuilt them, and asked for advice again. Losing little information can still change the answer.</p>
+<div class="key"><span><i class="cause-air"></i>information kept</span><span><i class="cause-heat"></i>same advice as with everything</span></div>
+{{ plot('endurance.squeeze', 'Information kept and equal advice, by number of summaries') }}
+<p class="small">Principal component analysis over all cities, fitted on nine months and tested on March, July and November.</p>
+{% endcall %}
+{% call window('7 / what we measured', 'w5', 'pine') %}
+<h2>Five questions, in numbers</h2>
+<dl class="answers">
+<div><dt>{{ (100 * curve[0].same_share) | round | int }}%</dt><dd><b>Is an ordinary forecast enough?</b> This is how often it gives the same advice as every rule.</dd></div>
+<div><dt>{{ lab.components }}/{{ curve | length - 1 }}</dt><dd><b>Do the measurements repeat each other?</b> This many summaries hold {{ (100 * lab.variance_kept) | round | int }}% of the information.</dd></div>
+<div><dt>{{ (100 * lab.same_share) | round | int }}%</dt><dd><b>Can we simplify and keep the advice?</b> This much survives with those {{ lab.components }}.</dd></div>
+<div><dt>{{ (100 * (lab.highest_share - lab.lowest_share)) | round | int }} pts</dt><dd><b>Does it work the same everywhere?</b> From {{ (100 * lab.lowest_share) | round | int }}% in {{ lab.lowest_city }} to {{ (100 * lab.highest_share) | round | int }}% in {{ lab.highest_city }}.</dd></div>
+<div><dt>{{ (100 * (1 - lab.same_share)) | round | int }}%</dt><dd><b>Can small details decide?</b> The last {{ (100 * (1 - lab.variance_kept)) | round | int }}% of the information changes this much of the advice.</dd></div>
+</dl>
+{% endcall %}
+{% call window('how to read this') %}
+<div class="halves top-aligned"><div><p><b>Who it is for.</b> A healthy adult who runs for fun and is not used to the heat. It is a recommendation, not a guarantee of safety.</p>
+<p><b>Good, caution, better not.</b> Each hour gets the level of its worst rule. An hour with a missing measurement is never called good.</p></div>
+<div><p><b>Where the limits come from.</b> Sport medicine for heat, the US air quality index for air, and weather services for the rest. For wind no sport body publishes limits, so we chose them. <a href="https://github.com/FilipeFantini/lagom/blob/main/docs/adr/0058-the-endurance-rule-set.md">Every limit and its source</a>.</p>
+<p><b>What the data is.</b> Weather models by Open-Meteo and air quality by CAMS (CC BY 4.0), hour by hour. They are models, not a thermometer in your street.</p></div></div>
+{% endcall %}
+{% endblock %}
+{% block script %}
+<script>
+// The forecast is drawn whole when the page is built. Start it at the reader's hour: drop the hours
+// that have passed and stretch the rest. A forecast that is all past stays whole, faded.
+(function () {
+  var hours = Array.from(document.querySelectorAll('.hour')); if (!hours.length) return;
+  var at = function (e) { return +e.className.baseVal.split('at-')[1]; };
+  var svg = hours[0].closest('svg'), times = hours.map(at), start = Math.min.apply(0, times), end = Math.max.apply(0, times) + 3600;
+  var now = Math.floor(Date.now() / 3600000) * 3600;
+  if (now >= end) { svg.classList.add('past'); return; }
+  if (now <= start) return;
+  var xs = hours.map(function (h) { return +h.querySelector('rect').getAttribute('x'); }), left = Math.min.apply(0, xs), right = Math.max.apply(0, xs);
+  var cell = (right - left) / ((end - 3600 - start) / 3600), grow = (end - start) / (end - now);
+  var place = function (e) { var x = left + (at(e.closest('[class*="at-"]')) - now) / 3600 * cell * grow; e.setAttribute('x', x); return x; };
+  hours.forEach(function (h) { if (at(h) < now) return h.remove(); var r = h.querySelector('rect'); place(r); r.setAttribute('width', cell * grow - 1); });
+  svg.querySelectorAll('.axis').forEach(function (t, i) { if (!i) { t.textContent = 'now'; return; } if (place(t) < left + 40) t.remove(); });
+})();
+</script>
+{% endblock %}

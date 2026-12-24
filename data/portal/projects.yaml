@@ -8,12 +8,12 @@ projects:
     marts: seismic
     job_tag: usgs
   - id: endurance
-    title: Outdoor Endurance Monitor
+    title: Endurance
     question: When and where are conditions favourable for running and cycling outdoors?
     marts: endurance
     job_tag: endurance
   - id: platform
     title: Platform
-    question: Is the lake kept small and fresh?
+    question: How does a number get to a page, and is it working?
     marts: null
     job_tag: platform

@@ -1,0 +1,11 @@
+{#- A project with no page of its own yet: its question, reports and tables, in the same frame. -#}
+{% extends '_desk.html.j2' %}{% from '_desk.html.j2' import window with context %}
+{% block windows %}
+{% call window(view.project.id ~ ' / the question') %}
+<h1>{{ view.project.question }}</h1>
+{% for report in view.reports %}<a class="button" href="{{ report.href }}">{{ report.title }}</a>{% endfor %}
+{% endcall %}
+{% call window('the data behind it', 'w12', 'pine') %}
+{% include '_tables.html.j2' %}
+{% endcall %}
+{% endblock %}

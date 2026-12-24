@@ -55,7 +55,14 @@ from lagom_orchestration.observability import (
     off_step_checks,
     warehouse_events,
 )
-from lagom_orchestration.portal.publish import build_portal, job_health, read_manifest
+from lagom_orchestration.portal.publish import build_portal, draw_boards
+from lagom_orchestration.portal.status import (
+    Status,
+    check_counts,
+    cron_words,
+    job_health,
+    table_states,
+)
 from lagom_orchestration.verdicts import store_issue_verdicts
 
 REPO = Path(__file__).resolve().parents[3]
@@ -380,15 +387,27 @@ def docs(context: AssetExecutionContext) -> None:
 
 
 # Last, after the documentation it links to (ADR-0063): the index of every
-# project, report, table and tool. JOBS, defined below, is read when it runs.
+# project, report, table and tool. JOBS and SCHEDULES, defined below, are read when it runs.
 @asset(key_prefix="dashboards", group_name="dashboards", deps=[docs], tags={STAGE_TAG: "publish"})
 def portal(context: AssetExecutionContext) -> None:
-    """The portal, built from the manifest and the jobs' runs, and published under `portal/`."""
+    """The portal: its boards drawn and checked, the platform's state read, all published."""
+    specs = warehouse.specs
+    status = Status(
+        jobs=job_health(context.instance, [job.name for job in JOBS]),
+        tables=table_states(
+            context.instance, [spec.key.path[-1] for spec in specs if spec.key.path[0] == "gold"]
+        ),
+        checks=check_counts(context.instance, warehouse.check_keys),
+    )
+    schedules = {
+        schedule.job_name: cron_words(str(schedule.cron_schedule)) for schedule in SCHEDULES
+    }
     objects = build_portal(
         REPO,
-        read_manifest(warehouse_project.manifest_path),
         {job.name: (job.tags or {})[PROJECT_TAG] for job in JOBS},
-        job_health(context.instance, [job.name for job in JOBS]),
+        {job.name: schedules.get(job.name, "after new earthquakes arrive") for job in JOBS},
+        status,
+        draw_boards(REPO),
         datetime.now(UTC),
     )
     published = run_portal(objects)
@@ -468,6 +487,58 @@ JOBS: list[JobLike] = [
     source_freshness,
 ]
 
+SCHEDULES = [
+    # Twice a day: the dashboards show the last 30 days, which two loads a
+    # day keep current enough, and it leaves the single run slot free
+    # for other jobs. The Healthchecks.io check carries the same cron
+    # (docs/runbook.md, Pipeline heartbeat).
+    ScheduleDefinition(
+        job=usgs_job,
+        cron_schedule="0 6,18 * * *",
+        execution_timezone="UTC",
+        default_status=DefaultScheduleStatus.RUNNING,
+    ),
+    # Once a day, away from the usgs runs at 06:00 and 18:00.
+    ScheduleDefinition(
+        job=lake_maintenance,
+        cron_schedule="15 4 * * *",
+        execution_timezone="UTC",
+        default_status=DefaultScheduleStatus.RUNNING,
+    ),
+    # Every two hours, 20 minutes past: clear of usgs at 06:00 and 18:00 and of the
+    # maintenance at 04:15. The slot takes one run at a time, so a run that lasts past
+    # the next start queues it. Two hours is the operator's choice of coverage over
+    # refresh (ADR-0057, decision 3).
+    ScheduleDefinition(
+        job=open_meteo_live_job,
+        cron_schedule="20 */2 * * *",
+        execution_timezone="UTC",
+        default_status=DefaultScheduleStatus.RUNNING,
+    ),
+    # Once a day, between the live runs of 02:20 and 04:20. A run is stopped after an hour
+    # (HISTORY_DEADLINE_SECONDS); one that lasts past 04:15 or 04:20 queues the
+    # maintenance and the live run behind it, as the single run slot does.
+    ScheduleDefinition(
+        job=open_meteo_history_job,
+        cron_schedule="40 3 * * *",
+        execution_timezone="UTC",
+        default_status=DefaultScheduleStatus.RUNNING,
+    ),
+    # Once a day, after the history run and before the 06:00 usgs run, whose dashboards show it.
+    ScheduleDefinition(
+        job=endurance_study_job,
+        cron_schedule="5 5 * * *",
+        execution_timezone="UTC",
+        default_status=DefaultScheduleStatus.RUNNING,
+    ),
+    ScheduleDefinition(
+        job=source_freshness,
+        cron_schedule="50 * * * *",
+        execution_timezone="UTC",
+        default_status=DefaultScheduleStatus.RUNNING,
+    ),
+]
+
 defs = Definitions(
     assets=[
         usgs_events,
@@ -486,57 +557,7 @@ defs = Definitions(
     # anyway, so nothing is lost. dbt still runs as its own process.
     executor=in_process_executor,
     jobs=JOBS,
-    schedules=[
-        # Twice a day: the dashboards show the last 30 days, which two loads a
-        # day keep current enough, and it leaves the single run slot free
-        # for other jobs. The Healthchecks.io check carries the same cron
-        # (docs/runbook.md, Pipeline heartbeat).
-        ScheduleDefinition(
-            job=usgs_job,
-            cron_schedule="0 6,18 * * *",
-            execution_timezone="UTC",
-            default_status=DefaultScheduleStatus.RUNNING,
-        ),
-        # Once a day, away from the usgs runs at 06:00 and 18:00.
-        ScheduleDefinition(
-            job=lake_maintenance,
-            cron_schedule="15 4 * * *",
-            execution_timezone="UTC",
-            default_status=DefaultScheduleStatus.RUNNING,
-        ),
-        # Every two hours, 20 minutes past: clear of usgs at 06:00 and 18:00 and of the
-        # maintenance at 04:15. The slot takes one run at a time, so a run that lasts past
-        # the next start queues it. Two hours is the operator's choice of coverage over
-        # refresh (ADR-0057, decision 3).
-        ScheduleDefinition(
-            job=open_meteo_live_job,
-            cron_schedule="20 */2 * * *",
-            execution_timezone="UTC",
-            default_status=DefaultScheduleStatus.RUNNING,
-        ),
-        # Once a day, between the live runs of 02:20 and 04:20. A run is stopped after an hour
-        # (HISTORY_DEADLINE_SECONDS); one that lasts past 04:15 or 04:20 queues the
-        # maintenance and the live run behind it, as the single run slot does.
-        ScheduleDefinition(
-            job=open_meteo_history_job,
-            cron_schedule="40 3 * * *",
-            execution_timezone="UTC",
-            default_status=DefaultScheduleStatus.RUNNING,
-        ),
-        # Once a day, after the history run and before the 06:00 usgs run, whose dashboards show it.
-        ScheduleDefinition(
-            job=endurance_study_job,
-            cron_schedule="5 5 * * *",
-            execution_timezone="UTC",
-            default_status=DefaultScheduleStatus.RUNNING,
-        ),
-        ScheduleDefinition(
-            job=source_freshness,
-            cron_schedule="50 * * * *",
-            execution_timezone="UTC",
-            default_status=DefaultScheduleStatus.RUNNING,
-        ),
-    ],
+    schedules=SCHEDULES,
     # Reads TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID now: without them the code
     # location does not load (ADR-0062). They stay in the code server's
     # environment, which every run inherits: run Pods import this module too.

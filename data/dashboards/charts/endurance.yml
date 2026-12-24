@@ -1,0 +1,366 @@
+# The Endurance page's charts and figures (ADR-0066). The page itself, its words and its layout
+# are data/portal/pages/endurance.html.j2: it takes each chart drawn here by name, and each
+# sentence with a number or a finding takes it from a query below, so none can go stale.
+#
+# Gold only, through ref(). Running, except where a column says cycling. "Good" is model B's
+# favourable (every rule), "forecast" is model A (temperature, rain and wind only).
+# check_boards.py compares every query drawn or read with gold after every render.
+id: endurance
+title: Endurance
+source: lake
+style:
+  frame: {max_width: 620, margin: 0, card_padding: 0, card_gap: 0}
+  footer: {visible: false}
+
+queries:
+  # The cities the charts draw: contrasting climates on every continent. The figures and the
+  # table use every city the project follows.
+  shown:
+    sql: |
+      select unnest([
+          'bogota', 'buenos_aires', 'cape_town', 'cairo', 'delhi', 'dubai', 'beijing', 'berlin',
+          'lagos', 'london', 'madrid', 'mexico_city', 'moscow', 'nairobi', 'new_york_city',
+          'phoenix', 'reykjavik', 'rio_de_janeiro', 'san_francisco', 'sao_paulo', 'singapore',
+          'stockholm', 'sydney', 'tokyo'
+      ]) as city_id
+  names:
+    sql: |
+      select city_id, city_name, country_code, timezone from {{ ref('dim_endurance_city') }}
+  year:
+    sql: |
+      select city_id, sport, local_month, local_hour, hours, a_favourable, b_favourable,
+             b_unfavourable, a_favourable_b_caution, a_favourable_b_unfavourable, heat_hours,
+             air_hours, sun_hours, wind_hours, rain_hours, cold_hours, window_from, window_to
+      from {{ ref('fct_endurance_study_profile') }}
+
+  # Each city's year, running, in hours a day.
+  city_totals:
+    sql: |
+      select
+          city_id,
+          round(24.0 * sum(b_favourable) filter (where sport = 'running')
+              / sum(hours) filter (where sport = 'running'), 1) as good_hours,
+          round(24.0 * sum(a_favourable) filter (where sport = 'running')
+              / sum(hours) filter (where sport = 'running'), 1) as forecast_hours,
+          round(24.0 * sum(b_favourable) filter (where sport = 'cycling')
+              / sum(hours) filter (where sport = 'cycling'), 1) as cycling_hours
+      from {{ queries.year }}
+      group by city_id
+  # Each local hour of each city. A city has a good hour when one is good on 5 % of days or
+  # more; where none is, the city's hour is the one that is least often "better not".
+  city_hours:
+    sql: |
+      select
+          city_id, local_hour,
+          sum(b_favourable) * 1.0 / sum(hours) as good_share,
+          sum(b_unfavourable) * 1.0 / sum(hours) as bad_share,
+          max(sum(b_favourable) * 1.0 / sum(hours)) over (partition by city_id) >= 0.05
+              as has_good_hour
+      from {{ queries.year }}
+      where sport = 'running'
+      group by city_id, local_hour
+      having sum(hours) > 0
+  hours_ranked:
+    sql: |
+      select
+          *,
+          row_number() over (
+              partition by city_id
+              order by if(has_good_hour, -good_share, bad_share), bad_share, local_hour
+          ) as best_place,
+          row_number() over (
+              partition by city_id
+              order by if(has_good_hour, good_share, -bad_share), bad_share desc, local_hour
+          ) as worst_place
+      from {{ queries.city_hours }}
+  city_months:
+    sql: |
+      select
+          city_id, local_month,
+          round(24.0 * sum(b_favourable) / sum(hours), 1) as good_hours,
+          row_number() over (
+              partition by city_id
+              order by sum(b_favourable) * 1.0 / sum(hours) desc, local_month
+          ) as best_place,
+          row_number() over (
+              partition by city_id order by sum(b_favourable) * 1.0 / sum(hours), local_month
+          ) as worst_place
+      from {{ queries.year }}
+      where sport = 'running'
+      group by city_id, local_month
+      having sum(hours) > 0
+  # What holds the hours back. An hour with two causes counts for both, so the shares are of
+  # the causes and add up to one.
+  city_causes:
+    sql: |
+      select city_id, cause, hours, hours * 1.0 / sum(hours) over (partition by city_id) as share,
+             row_number() over (partition by city_id order by hours desc, cause) as place
+      from (
+          select city_id, unnest(['heat', 'air', 'sun', 'wind', 'rain', 'cold']) as cause,
+                 unnest([sum(heat_hours), sum(air_hours), sum(sun_hours), sum(wind_hours),
+                         sum(rain_hours), sum(cold_hours)]) as hours
+          from {{ queries.year }}
+          where sport = 'running'
+          group by city_id
+      ) as counted
+      where hours > 0
+
+  # Every city, one row: the table "Find your city", and what the sentences count.
+  cities:
+    sql: |
+      select
+          names.city_name, names.country_code,
+          city_totals.good_hours, city_totals.forecast_hours, city_totals.cycling_hours,
+          best.has_good_hour, best.local_hour as best_hour, best.good_share as best_good_share,
+          best.bad_share as best_bad_share,
+          worst.local_hour as worst_hour, worst.bad_share as worst_bad_share,
+          best_month.local_month as best_month, best_month.good_hours as best_month_hours,
+          worst_month.local_month as worst_month, worst_month.good_hours as worst_month_hours,
+          round(best_month.good_hours - worst_month.good_hours, 1) as swing,
+          causes.cause as main_cause,
+          names.city_id
+      from {{ queries.city_totals }}
+      inner join {{ queries.names }} on city_totals.city_id = names.city_id
+      inner join (select * from {{ queries.hours_ranked }} where best_place = 1) as best
+          on city_totals.city_id = best.city_id
+      inner join (select * from {{ queries.hours_ranked }} where worst_place = 1) as worst
+          on city_totals.city_id = worst.city_id
+      inner join (select * from {{ queries.city_months }} where best_place = 1) as best_month
+          on city_totals.city_id = best_month.city_id
+      inner join (select * from {{ queries.city_months }} where worst_place = 1) as worst_month
+          on city_totals.city_id = worst_month.city_id
+      left join (select * from {{ queries.city_causes }} where place = 1) as causes
+          on city_totals.city_id = causes.city_id
+      order by names.city_name, names.city_id
+
+  # Of a hundred hours an ordinary forecast approves, how many every rule approves too.
+  headline:
+    sql: |
+      select
+          100 - caution - bad as good, caution, bad, caution + bad as left_out,
+          cities, strftime(window_from at time zone 'UTC', '%-d %B %Y') as first_day,
+          strftime(window_to at time zone 'UTC', '%-d %B %Y') as last_day
+      from (
+          select
+              round(100.0 * sum(a_favourable_b_caution) / sum(a_favourable))::integer as caution,
+              round(100.0 * sum(a_favourable_b_unfavourable) / sum(a_favourable))::integer as bad,
+              count(distinct city_id) as cities,
+              min(window_from) as window_from, max(window_to) as window_to
+          from {{ queries.year }}
+          where sport = 'running'
+      ) as counted
+
+  # What the charts draw, city by city, from the most good hours to the fewest.
+  promise:
+    sql: |
+      select city_name, forecast_hours, good_hours
+      from {{ queries.cities }}
+      where city_id in (select city_id from {{ queries.shown }})
+      order by good_hours desc, city_name
+  clock:
+    sql: |
+      select
+          cities.city_name, hours_ranked.local_hour, hours_ranked.good_share,
+          hours_ranked.bad_share,
+          case when hours_ranked.best_place > 1 then null
+               when hours_ranked.has_good_hour then 'best' else 'least_bad' end as mark
+      from {{ queries.hours_ranked }}
+      inner join {{ queries.cities }} on hours_ranked.city_id = cities.city_id
+      where cities.city_id in (select city_id from {{ queries.shown }})
+      order by cities.good_hours desc, cities.city_name, hours_ranked.local_hour
+  # Nine of them for the first page.
+  clock_short:
+    sql: |
+      select * from {{ queries.clock }}
+      where city_name in ('San Francisco', 'London', 'Madrid', 'Nairobi', 'São Paulo', 'Cairo',
+                          'Rio de Janeiro', 'Singapore', 'Delhi')
+      order by list_position(['San Francisco', 'London', 'Madrid', 'Nairobi', 'São Paulo',
+                              'Cairo', 'Rio de Janeiro', 'Singapore', 'Delhi'], city_name),
+               local_hour
+  months:
+    sql: |
+      select cities.city_name, city_months.local_month, city_months.good_hours
+      from {{ queries.city_months }}
+      inner join {{ queries.cities }} on city_months.city_id = cities.city_id
+      where cities.city_id in (select city_id from {{ queries.shown }})
+      order by cities.good_hours desc, cities.city_name, city_months.local_month
+  causes_drawn:
+    sql: |
+      select cities.city_name, city_causes.cause, city_causes.share
+      from {{ queries.city_causes }}
+      inner join {{ queries.cities }} on city_causes.city_id = cities.city_id
+      where cities.city_id in (select city_id from {{ queries.shown }})
+      order by cities.good_hours desc, cities.city_name,
+               list_position(['heat', 'air', 'sun', 'wind', 'rain', 'cold'], city_causes.cause)
+  # The cities with the fewest good hours, by how much the least bad hour helps.
+  hardest:
+    sql: |
+      select city_name, worst_bad_share, best_bad_share, best_hour
+      from {{ queries.cities }}
+      order by good_hours, best_bad_share desc, city_name
+      limit 18
+
+  # The 48 hours after the newest forecast. The page is built twice a day, so a day would run out
+  # before the next build; its script drops the hours that have passed since.
+  verdicts:
+    sql: |
+      with newest as (
+          select max(issued_at) as starts_at from {{ ref('fct_endurance_verdict_hourly') }}
+      )
+      select v.city_id, v.valid_at, v.level, v.deciding_rules, newest.starts_at
+      from {{ ref('fct_endurance_verdict_hourly') }} as v, newest
+      where v.model = 'B' and v.sport = 'running' and v.valid_at >= newest.starts_at
+          and v.valid_at < newest.starts_at + interval 48 hour
+  next_hours:
+    sql: |
+      select
+          names.city_name,
+          date_diff('hour', verdicts.starts_at, verdicts.valid_at) as step,
+          cast(epoch(verdicts.valid_at) as bigint) as at,
+          strftime(verdicts.valid_at at time zone 'UTC', '%-d %b %H:%M') as utc,
+          strftime(timezone(names.timezone, verdicts.valid_at), '%a %-I %p') as local_time,
+          case verdicts.level when 'favourable' then 'good' when 'caution' then 'caution'
+                       when 'unfavourable' then 'bad' else 'unknown' end as level,
+          array_to_string(list_sort(list_distinct(list_transform(verdicts.deciding_rules, lambda rule:
+              case split_part(rule, '_', 1)
+                  when 'heat' then 'heat' when 'air' then 'air' when 'uv' then 'sun'
+                  when 'wind' then 'wind' when 'gust' then 'wind' when 'rain' then 'rain'
+                  when 'cold' then 'cold' else rule end))), ', ') as reasons
+      from {{ queries.verdicts }}
+      inner join {{ queries.names }} on verdicts.city_id = names.city_id
+      where verdicts.city_id in (select city_id from {{ queries.shown }})
+      order by names.city_name, verdicts.valid_at
+  issue:
+    sql: |
+      select strftime(max(issued_at) at time zone 'UTC', '%-d %B, %H:%M') as newest
+      from {{ ref('fct_endurance_verdict_hourly') }}
+
+  # The lab: how often the advice survives when the measurements are squeezed into a few
+  # principal components. The row at 0 is the ordinary forecast.
+  reduction:
+    sql: |
+      select components, max(variance_kept) as variance_kept,
+             sum(same_level) * 1.0 / sum(hours) as same_share
+      from {{ ref('fct_endurance_study_reduction') }}
+      group by components
+      order by components
+  # The smallest number of components that holds 95 % of the variance, and what it does to the
+  # advice, over all cities and in the cities it serves worst and best.
+  reduction_at_95:
+    sql: |
+      with chosen as (
+          select min(components) as components from {{ ref('fct_endurance_study_reduction') }}
+          where variance_kept >= 0.95
+      ),
+      by_city as (
+          select c.city_name, r.components, r.variance_kept, r.hours, r.same_level,
+                 r.same_level * 1.0 / r.hours as same_share
+          from {{ ref('fct_endurance_study_reduction') }} as r
+          inner join chosen on r.components = chosen.components
+          inner join {{ ref('dim_endurance_city') }} as c on r.city_id = c.city_id
+          where r.hours > 0
+      )
+      select
+          any_value(components) as components, max(variance_kept) as variance_kept,
+          sum(same_level) * 1.0 / sum(hours) as same_share,
+          first(city_name order by same_share, city_name) as lowest_city,
+          min(same_share) as lowest_share,
+          first(city_name order by same_share desc, city_name) as highest_city,
+          max(same_share) as highest_share
+      from by_city
+
+charts:
+  of_a_hundred:
+    type: custom
+    query: headline
+    template: waffle
+    value: [good, caution, bad]
+    style: {aspect_ratio: 3.4}
+  next_day:
+    type: custom
+    query: next_hours
+    template: levels
+    x: step
+    y: city_name
+    color: level
+    options: {when: local_time, why: reasons, at: at, utc: utc}
+    style: {aspect_ratio: 1.08, max_height: 600}
+  promise_kept:
+    type: custom
+    query: promise
+    template: gap
+    y: city_name
+    x: [forecast_hours, good_hours]
+    options: {top: 24, unit: " h", hollow: Ordinary forecast, filled: Every rule}
+    style: {aspect_ratio: 0.79, max_height: 600}
+  by_hour:
+    type: custom
+    query: clock
+    template: hours
+    x: local_hour
+    y: city_name
+    value: good_share
+    shape: mark
+    options: {bad: bad_share}
+    style: {aspect_ratio: 1.08, max_height: 600}
+  by_hour_short:
+    type: custom
+    query: clock_short
+    template: hours
+    x: local_hour
+    y: city_name
+    value: good_share
+    shape: mark
+    options: {bad: bad_share}
+    style: {aspect_ratio: 2.33}
+  least_bad:
+    type: custom
+    query: hardest
+    template: gap
+    y: city_name
+    x: [worst_bad_share, best_bad_share]
+    options: {top: 1, unit: "%", factor: 100, kind: caution, hollow: At the worst hour, filled: At the least bad hour}
+    style: {aspect_ratio: 1.47, max_height: 600}
+  held_back_by:
+    type: custom
+    query: causes_drawn
+    template: causes
+    y: city_name
+    color: cause
+    value: share
+    style: {aspect_ratio: 0.79, max_height: 600}
+  by_month:
+    type: custom
+    query: months
+    template: months
+    x: local_month
+    y: city_name
+    value: good_hours
+    style: {aspect_ratio: 0.79, max_height: 600}
+  squeeze:
+    type: custom
+    query: reduction
+    template: curve
+    x: components
+    y: [variance_kept, same_share]
+    options: {baseline: Ordinary forecast}
+    style: {aspect_ratio: 1.9}
+  # Not drawn on the page: it reads their rows for the sentences and the table.
+  every_city: {type: table, query: cities, warnings_ignore: [WARN-TABLE-HEADER-EXTRA-WRAP]}
+  newest_issue: {type: table, query: issue, warnings_ignore: [WARN-TABLE-HEADER-EXTRA-WRAP]}
+  at_95: {type: table, query: reduction_at_95, warnings_ignore: [WARN-TABLE-HEADER-EXTRA-WRAP]}
+
+rows:
+  - of_a_hundred
+  - next_day
+  - by_hour
+  - by_hour_short
+  - least_bad
+  - squeeze
+  # As wide as the windows that show them, so the type keeps its size.
+  - {width: 440px, rows: [promise_kept]}
+  - {width: 440px, rows: [held_back_by]}
+  - {width: 440px, rows: [by_month]}
+  - every_city
+  - newest_issue
+  - at_95

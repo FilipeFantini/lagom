@@ -1,0 +1,21 @@
+{#---
+description: One row a city, one cell for each of the 48 hours after the forecast, by level.
+channels:
+  x: {description: "Hours from the forecast's first, 0 to 47."}
+  y: {description: The city.}
+  color: {description: "good, caution, bad or unknown."}
+options:
+  when: {type: column, description: The hour in the city's own time.}
+  why: {type: column, description: What decided the level.}
+  at: {type: column, description: "The hour in epoch seconds: the page's script drops it once past."}
+  utc: {type: column, description: "The hour in UTC, for the axis."}
+---#}
+{% set left = 128 %}{% set cell = (width - left) / 48 %}{% set cities = rows | map(attribute=channels.y) | unique | list %}
+{% set line = (height - 20) / 24 if cities | length > 12 else 27 %}{% set words = {'good': 'Good to go', 'caution': 'With caution', 'bad': 'Better not', 'unknown': 'Not enough data to say'} %}
+{% for r in rows if r[channels.y] == cities[0] and r[channels.x] % 12 == 0 %}<text class="mono axis at-{{ r[options.at] }}" x="{{ left + r[channels.x] * cell + 1 }}" y="13" font-size="12">{{ r[options.utc] }}</text>{% endfor %}
+{% for city in cities %}{% set top = 20 + loop.index0 * line %}<text x="{{ left - 12 }}" y="{{ top + line * 0.66 }}" font-size="13.5" text-anchor="end">{{ city }}</text>
+{% for r in rows if r[channels.y] == city %}{% set level = r[channels.color] %}
+<g class="tip hour at-{{ r[options.at] }}"><title>{{ r[channels.y] }}, {{ r[options.when] }} local time
+{{ words[level] }}{% if r[options.why] %}: {{ r[options.why] }}{% endif %}</title>
+<rect class="level-{{ level }}" x="{{ left + r[channels.x] * cell + 0.5 }}" y="{{ top + 1 }}" width="{{ cell - 1 }}" height="{{ line - 2 }}"/></g>
+{% endfor %}{% endfor %}

@@ -1,0 +1,44 @@
+{#- The frame of every page (ADR-0066): the top line, the tools as desktop icons, the windows and
+   the bar of projects. A page extends it and fills `windows`. -#}
+{% macro window(title, size='w12', tone='') %}<section class="window {{ size }} {{ tone }}"><div class="bar">{{ title }}</div><div class="body">{{ caller() }}</div></section>{% endmacro -%}
+{% macro plot(name, label) %}<div class="plot">{{ chart(name, label) }}</div>{% endmacro -%}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }}</title>
+<meta name="description" content="{{ summary }}">
+<link rel="stylesheet" href="desk.css">
+</head>
+<body>
+<header class="top"><a href="index.html">Lagom<i>.</i>ofantini<i>.</i>com</a><span>Page built at {{ built_at.strftime('%Y-%m-%d %H:%M') }} UTC</span></header>
+<div class="desk">
+<nav class="icons" aria-label="Tools and documentation">{% for link in registry.tools + registry.documentation %}<a href="{{ link.href }}" title="{{ link.description }}{{ ' Needs a login.' if link.login }}"><b aria-hidden="true">{{ link.icon }}</b><span>{{ link.title }}</span></a>{% endfor %}</nav>
+<main class="windows">
+{% block windows %}{% endblock %}
+</main>
+</div>
+<nav class="bottom" aria-label="Projects"><a href="index.html"{{ ' aria-current=page' if page == 'index' }}>Desk</a>{% for project in registry.projects %}<a href="{{ project.id }}.html"{{ ' aria-current=page' if page == project.id }}>{{ project.title }}</a>{% endfor %}</nav>
+<script>
+(function () {
+  var box = document.createElement('div'); box.className = 'tooltip'; box.hidden = true; document.body.append(box);
+  document.querySelectorAll('.chart .tip > title').forEach(function (t) { t.parentNode.dataset.tip = t.textContent; t.remove(); });
+  function show(e) {
+    var mark = e.target.closest('.tip'); box.hidden = !mark; if (!mark) return;
+    box.textContent = mark.dataset.tip;
+    box.style.left = Math.max(8, Math.min(e.clientX + 14, innerWidth - box.offsetWidth - 8)) + 'px';
+    box.style.top = (e.clientY + 18 + box.offsetHeight > innerHeight ? e.clientY - box.offsetHeight - 12 : e.clientY + 18) + 'px';
+  }
+  document.addEventListener('pointermove', show); document.addEventListener('pointerdown', show);
+  document.addEventListener('scroll', function () { box.hidden = true; }, true);
+  document.querySelectorAll('.find').forEach(function (input) {
+    var rows = document.querySelectorAll('#' + input.getAttribute('aria-controls') + ' tbody tr');
+    var plain = function (s) { return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); };
+    input.addEventListener('input', function () { rows.forEach(function (r) { r.hidden = plain(r.cells[0].textContent).indexOf(plain(input.value)) < 0; }); });
+  });
+})();
+</script>
+{% block script %}{% endblock %}
+</body>
+</html>

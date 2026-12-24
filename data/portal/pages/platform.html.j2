@@ -1,0 +1,30 @@
+{% extends '_desk.html.j2' %}{% from '_desk.html.j2' import window with context %}
+{% block windows %}
+{% set tables = views | map(attribute='tables') | sum(start=()) %}
+{% call window('platform / how it works') %}
+<h1>How a number <em>gets to a page.</em></h1>
+<ol class="steps">
+<li><b>Fetch</b>Programs ask public services for new data and store it exactly as it came.<small>layer: bronze</small></li>
+<li><b>Clean</b>Names, units and time zones are made equal. Repeated records are merged.<small>layer: silver</small></li>
+<li><b>Combine and test</b>The clean data answers questions in {{ tables | length }} tables. {% if checks.total %}{{ '{:,}'.format(checks.total) }} automatic checks look for missing, repeated or impossible values.{% else %}Automatic checks look for missing, repeated or impossible values.{% endif %}<small>layer: gold</small></li>
+<li><b>Draw</b>Each chart is compared with its table. If one number differs, the old page stays.<small>pages</small></li>
+</ol>
+{% endcall %}
+{% call window('is it working?', 'w12', 'pine') %}
+{% set failing = jobs | selectattr('failed') | list %}
+<h2>{% if failing %}{{ failing | map(attribute='title') | words }} <em>failed the last time {{ 'it' if failing | length == 1 else 'they' }} ran.</em>{% else %}No job failed the last time it ran.{% endif %}</h2>
+<p>{% if checks.total %}{{ '{:,}'.format(checks.passed) }} of {{ '{:,}'.format(checks.total) }} automatic checks passed when they last ran.{% endif %} A failure sends a message to the operator's phone at once.</p>
+<div class="scroll"><table><thead><tr><th>What it does</th><th>When</th><th>Last runs, newest right</th><th>Last success</th><th class="n">Took</th></tr></thead><tbody>
+{% for job in jobs %}<tr><td><b class="state {{ job.state }}">{{ job.title }}</b><small>{{ job.description }}</small></td><td>{{ job.schedule }}</td><td><span class="runs" role="img" aria-label="{{ job.recent | select('equalto', 'SUCCESS') | list | length }} of the last {{ job.recent | length }} runs worked">{% for run in job.recent %}<i class="{{ 'worked' if run == 'SUCCESS' else 'failed' }}"></i>{% endfor %}</span></td><td class="t">{{ job.last_success | when }}</td><td class="n t">{{ job.seconds | duration }}</td></tr>
+{% endfor %}</tbody></table></div>
+{% endcall %}
+{% for view in views if view.tables %}
+{% call window(view.project.title | lower ~ ' / its tables') %}
+{% include '_tables.html.j2' %}
+{% endcall %}
+{% endfor %}
+{% call window('look closer') %}
+<h2>Every part is open</h2>
+<p>{% for link in registry.tools + registry.documentation %}<a class="button" href="{{ link.href }}">{{ link.title }}{% if link.login %} <span class="tag">login</span>{% endif %}</a>{% endfor %}</p>
+{% endcall %}
+{% endblock %}

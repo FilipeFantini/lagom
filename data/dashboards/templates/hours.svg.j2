@@ -1,0 +1,25 @@
+{#---
+description: One row a city, one cell an hour of the day, darker the more often the hour is good.
+channels:
+  x: {description: "The local hour, 0 to 23."}
+  y: {description: The city.}
+  value: {description: "The share of days the hour is good, 0 to 1."}
+  shape: {description: "best, least_bad or null: the hour that gets the city's dot."}
+options:
+  bad: {type: column}
+---#}
+{% set left = 128 %}{% set cell = (width - left) / 24 %}{% set cities = rows | map(attribute=channels.y) | unique | list %}
+{% set line = (height - 20) / 24 if cities | length > 12 else 27 %}
+{% macro clock(h) %}{{ 12 if h % 12 == 0 else h % 12 }} {{ 'am' if h < 12 else 'pm' }}{% endmacro %}
+{% for h in range(0, 24, 3) %}<text class="mono axis" x="{{ left + (h + 0.5) * cell }}" y="13" font-size="12" text-anchor="middle">{{ clock(h) }}</text>{% endfor %}
+{% for city in cities %}{% set top = 20 + loop.index0 * line %}<text x="{{ left - 12 }}" y="{{ top + line * 0.66 }}" font-size="13.5" text-anchor="end">{{ city }}</text>
+{% for r in rows if r[channels.y] == city %}{% set x = left + r[channels.x] * cell %}{% set y = top %}
+<g class="tip"><title>{{ r[channels.y] }}, {{ clock(r[channels.x]) }}
+Good on {{ (100 * r[channels.value]) | round | int }}% of days
+Better not on {{ (100 * r[options.bad]) | round | int }}%{% if r[channels.shape] == 'best' %}
+The city's best hour{% elif r[channels.shape] == 'least_bad' %}
+No good hour here: this is the least bad{% endif %}</title>
+<rect class="tile" x="{{ x + 1 }}" y="{{ y + 1 }}" width="{{ cell - 2 }}" height="{{ line - 2 }}"/>
+<rect class="heat" x="{{ x + 1 }}" y="{{ y + 1 }}" width="{{ cell - 2 }}" height="{{ line - 2 }}" fill-opacity="{{ r[channels.value] | round(3) }}"/>
+{% if r[channels.shape] %}<circle class="mark-{{ r[channels.shape] }}" cx="{{ x + cell / 2 }}" cy="{{ y + line / 2 }}" r="4.2"/>{% endif %}</g>
+{% endfor %}{% endfor %}

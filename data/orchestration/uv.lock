@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = "==3.13.*"
 
 [[package]]
@@ -1195,6 +1195,7 @@ dependencies = [
     { name = "dbt-duckdb" },
     { name = "dlt", extra = ["ducklake", "postgres", "s3"] },
     { name = "duckdb" },
+    { name = "jinja2" },
     { name = "numpy" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pyyaml" },
@@ -1226,6 +1227,7 @@ requires-dist = [
     { name = "dbt-duckdb", specifier = "==1.11.1" },
     { name = "dlt", extras = ["ducklake", "s3", "postgres"], specifier = "==1.31.0" },
     { name = "duckdb", specifier = ">=1.5.5,<2" },
+    { name = "jinja2", specifier = ">=3.1" },
     { name = "numpy", specifier = ">=2" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
     { name = "pyyaml", specifier = ">=6" },

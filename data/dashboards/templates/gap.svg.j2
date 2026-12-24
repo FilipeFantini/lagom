@@ -1,0 +1,29 @@
+{#---
+description: Two dots a row on one scale, joined, for a before and an after or a best and a worst.
+channels:
+  y: {description: The row's name.}
+  x: {description: "The hollow dot's value, then the filled dot's.", multiple: true}
+options:
+  top: {type: number}
+  ticks: {type: integer, default: 4}
+  unit: {type: string}
+  factor: {type: number, default: 1}
+  hollow: {type: string}
+  filled: {type: string}
+  kind: {type: string, default: good}
+---#}
+{% set left = 128 %}{% set right = width - 34 %}{% set line = 22 %}
+{% macro at(v) %}{{ left + (right - left) * v / options.top }}{% endmacro %}
+{% for i in range(options.ticks + 1) %}{% set v = options.top * i / options.ticks %}
+<line class="grid" x1="{{ at(v) }}" x2="{{ at(v) }}" y1="20" y2="{{ 24 + rows | length * line }}"/>
+<text class="mono axis" x="{{ at(v) }}" y="13" font-size="12" text-anchor="middle">{{ (v * options.factor) | round | int }}{{ options.unit }}</text>
+{% endfor %}
+{% for r in rows %}{% set y = 24 + loop.index0 * line + line / 2 %}{% set a = r[channels.x[0]] %}{% set b = r[channels.x[1]] %}
+<g class="tip"><title>{{ r[channels.y] }}
+{{ options.hollow }}: {{ (a * options.factor) | round(1) }}{{ options.unit }}
+{{ options.filled }}: {{ (b * options.factor) | round(1) }}{{ options.unit }}</title>
+<rect class="hit" x="0" y="{{ y - line / 2 }}" width="{{ width }}" height="{{ line }}"/>
+<text x="{{ left - 12 }}" y="{{ y + 4.5 }}" font-size="13.5" text-anchor="end">{{ r[channels.y] }}</text>
+<line class="join" x1="{{ at(a) }}" x2="{{ at(b) }}" y1="{{ y }}" y2="{{ y }}"/>
+<circle class="hollow" cx="{{ at(a) }}" cy="{{ y }}" r="5"/><circle class="level-{{ options.kind }}" cx="{{ at(b) }}" cy="{{ y }}" r="6"/></g>
+{% endfor %}

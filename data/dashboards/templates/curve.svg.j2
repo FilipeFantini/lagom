@@ -1,0 +1,22 @@
+{#---
+description: Two shares against the number of components kept, with a dashed baseline from the row at 0.
+channels:
+  x: {description: "Components kept. The row at 0 is the baseline."}
+  y: {description: "The variance kept, then the share of equal decisions.", multiple: true}
+options:
+  baseline: {type: string}
+---#}
+{% set points = rows | selectattr(channels.x, 'gt', 0) | list %}{% set base = (rows | selectattr(channels.x, 'equalto', 0) | list)[0] %}
+{% set last = points | length %}{% set right = width - 34 %}
+{% macro px(k) %}{{ 46 + (right - 46) * (k - 1) / (last - 1) }}{% endmacro %}{% macro py(v) %}{{ height - 40 - (height - 60) * v }}{% endmacro %}
+{% for v in [0, 0.25, 0.5, 0.75, 1] %}<line class="grid" x1="46" x2="{{ right }}" y1="{{ py(v) }}" y2="{{ py(v) }}"/>
+<text class="mono axis" x="38" y="{{ py(v) | float + 4 }}" font-size="12" text-anchor="end">{{ (100 * v) | int }}%</text>{% endfor %}
+{% for k in [1, 5, 10, last] | unique %}<text class="mono axis" x="{{ px(k) }}" y="{{ height - 20 }}" font-size="12" text-anchor="middle">{{ k }}</text>{% endfor %}
+<text class="mono axis" x="{{ (46 + right) / 2 }}" y="{{ height - 3 }}" font-size="12" text-anchor="middle">summaries kept, out of {{ last }}</text>
+{% set b = base[channels.y[1]] %}<line class="baseline" x1="46" x2="{{ right }}" y1="{{ py(b) }}" y2="{{ py(b) }}"/>
+<text class="mono" x="{{ right }}" y="{{ py(b) | float + 16 }}" font-size="12" text-anchor="end">{{ options.baseline }} {{ (100 * b) | round | int }}%</text>
+{% for column in channels.y %}{% set line = loop.index %}<polyline class="curve-{{ loop.index }}" points="{% for r in points %}{{ px(r[channels.x]) }},{{ py(r[column]) }} {% endfor %}"/>
+{% for r in points %}<circle class="dot-{{ line }}" cx="{{ px(r[channels.x]) }}" cy="{{ py(r[column]) }}" r="4"/>{% endfor %}{% endfor %}
+{% for r in points %}<g class="tip"><title>{{ r[channels.x] }} of {{ last }} summaries
+Information kept: {{ (100 * r[channels.y[0]]) | round | int }}%
+Same advice: {{ (100 * r[channels.y[1]]) | round | int }}%</title><rect class="hit" x="{{ px(r[channels.x]) | float - 12 }}" y="16" width="24" height="{{ height - 56 }}"/></g>{% endfor %}
