@@ -52,7 +52,7 @@ VERDICT_ISSUED_COLUMN = "issued_at"
 READER_ROLE = "lake_reader"
 
 # DuckDB's settings in a run Pod, the same as the dbt `lake` target's
-# (data/warehouse/profiles.yml). Without them DuckDB takes 80 % of the 1 GiB
+# (data/warehouse/profiles.yml). Without them DuckDB takes 80 % of the memory
 # the Dagster process shares, and a compaction that grew with the Open-Meteo
 # history was OOM-killed (2026-12-04 and 12-05). It spills to /tmp, the Pod's
 # writable emptyDir, instead of `.tmp` in the read-only working directory.
@@ -67,13 +67,18 @@ DEFAULT_DUCKDB_MEMORY_LIMIT = "256MB"
 # reach 50 GB, far beyond any file of this lake.
 S3_UPLOADER_MAX_FILESIZE = "50GB"
 
+# The merge leaves files of this size or more alone. Up to DuckLake's own target, 512 MB, it
+# read and rewrote each large table whole every night with the day's new files, so its
+# memory grew with the history (957 MiB of 1 GiB on 2026-12-08, #216).
+MERGE_MAX_FILE_SIZE_BYTES = 64_000_000
+
 
 def maintenance_statements(alias: str = "lake") -> list[str]:
     """The SQL run against an attached DuckLake, in order."""
     name = _literal(alias)
     retention = _literal(SNAPSHOT_RETENTION)
     return [
-        f"CALL ducklake_merge_adjacent_files({name})",
+        f"CALL ducklake_merge_adjacent_files({name}, max_file_size => {MERGE_MAX_FILE_SIZE_BYTES})",
         f"CALL ducklake_expire_snapshots({name}, older_than => now() - INTERVAL {retention})",
         f"CALL ducklake_cleanup_old_files({name}, cleanup_all => true)",
     ]
@@ -229,6 +234,19 @@ def run_maintenance(
         _execute(connection, statement)
 
 
+def table_sizes(connection: duckdb.DuckDBPyConnection, alias: str = "lake") -> str:
+    """The live data files of each table that has any, the largest first, as one log line."""
+    rows = _execute(
+        connection,
+        "SELECT table_name, file_count, file_size_bytes "
+        f"FROM ducklake_table_info({_literal(alias)}) WHERE file_count > 0 "
+        "ORDER BY file_size_bytes DESC, table_name",
+    ).fetchall()
+    total = sum(size for _, _, size in rows) / 1e6
+    tables = ", ".join(f"{name} {size / 1e6:.1f} MB in {files}" for name, files, size in rows)
+    return f"lake size: {total:.1f} MB; by table, with its files: {tables}"
+
+
 class Deleted(NamedTuple):
     """The rows the retention deleted from each table; None where no run has made it yet."""
 
@@ -262,6 +280,8 @@ def retain_and_compact(
         ),
     )
     run_maintenance(connection, alias, log)
+    if log is not None:
+        log(table_sizes(connection, alias))
     return deleted
 
 
