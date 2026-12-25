@@ -165,14 +165,18 @@ jobs:
             Return the structured output: your verdict, whether the change is
             guarded, a short summary in plain words, and
             each finding as one string in the format of reviewer.md.
-          # Read is scoped to the workspace: a bare `Read` reaches any file on
-          # the runner, /proc included, and what the reviewer writes is
-          # published. pr-head/ and review-input/ are inside the workspace.
+          # The reviewer reads the workspace and nothing else: a wider rule
+          # reaches any file on the runner, /proc included, and what the
+          # reviewer writes is published. --tools offers the three tools, and
+          # "Read(./**)" limits all of them; naming Grep or Glob in
+          # --allowedTools would let them search any path.
+          # pr-head/ and review-input/ are inside the workspace.
           # .git/ is denied: git configuration may hold the job's token.
           claude_args: >-
             --model sonnet
             --max-turns 20
-            --allowedTools "Read(./**)" Grep Glob
+            --tools "Read,Grep,Glob"
+            --allowedTools "Read(./**)"
             --disallowedTools "Read(./.git/**)" "Read(./pr-head/.git/**)"
             --json-schema '{"type":"object","properties":{"verdict":{"type":"string","enum":["APPROVE","REQUEST_CHANGES"]},"guarded":{"type":"boolean"},"summary":{"type":"string"},"findings":{"type":"array","items":{"type":"string"}}},"required":["verdict","guarded","summary","findings"],"additionalProperties":false}'
 

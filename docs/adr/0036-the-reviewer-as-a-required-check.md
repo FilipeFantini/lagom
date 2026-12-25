@@ -82,6 +82,11 @@ its reviewer. The reviewer reads its role and `AGENTS.md` explicitly. The
 other required checks, on `pull_request` with no secret, run the code,
 linters and tests.
 
+*Amended 2026-12-25:* until this date the workflow named `Grep` and `Glob` in
+`--allowedTools`, which let both search outside the workspace, so the limit
+above held only for `Read`. The three tools are now offered with `--tools`, and
+the one rule `Read(./**)` limits them all.
+
 **3. A pull request from a fork fails the check** rather than skipping it — a
 skipped required check counts as passed. The operator decides on those.
 
