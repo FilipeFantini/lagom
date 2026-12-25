@@ -87,9 +87,10 @@ def maintenance_statements(alias: str = "lake") -> list[str]:
 def _execute(connection: duckdb.DuckDBPyConnection, statement: str) -> duckdb.DuckDBPyConnection:
     """Run `statement`. An error that contains a credential is rewritten without it.
 
-    DuckDB includes the catalog URI in an attach failure. Re-raising that
-    exception would keep the password in Dagster's event log and, from there,
-    in the alarm body. The rewritten error is not chained to the original.
+    DuckDB repeats the catalog string in an attach failure, and an error is kept in
+    Dagster's event log and sent in the alarm. The strings the jobs pass hold no
+    password (definitions.py); this is the second defence, for one that does. The
+    rewritten error is not chained to the original.
     """
     try:
         return connection.execute(statement)
@@ -306,7 +307,7 @@ def grant_reader_access() -> None:
     """Give the read-only role its privileges on the catalog, as the catalog's owner.
 
     Runs against Postgres directly, not through DuckDB's attach, as the owner
-    in PG_URI (libpq reads PGSSLMODE from the environment). One transaction:
+    in PG_URI (libpq reads PGPASSWORD and PGSSLMODE from the environment). One transaction:
     all three grants or none. A role that does not exist stops the job with a
     message that says so, because the cluster has not been given it yet (the
     sealed Secret `lake-reader-credentials` is missing) and the operator must
@@ -367,14 +368,13 @@ def attach_lake(alias: str = "lake", *, read_only: bool = False) -> duckdb.DuckD
 
     `read_only` adds DuckDB's READ_ONLY attach option: the session writes
     nothing to the catalog or the data path, whatever the credentials allow.
-    The catalog string is whatever LAGOM_LAKE_CATALOG says, so a reader can
-    leave the password out of it and let libpq read PGPASSWORD (ADR-0044).
+    The catalog string is LAGOM_LAKE_CATALOG as it is. In the cluster it holds no
+    password: libpq reads PGPASSWORD (ADR-0044).
 
     Reads the same variables as the dbt `lake` target (data/warehouse/
     profiles.yml), so maintenance and transformation see the same catalog.
-    The statements hold the R2 key and the catalog's password. DuckDB echoes
-    the catalog URI when attach fails; `_execute` redacts that before the
-    exception can reach a log or the alarm.
+    One statement holds the R2 key. `_execute` redacts a credential from an error
+    before the exception can reach a log or the alarm.
     """
     connection = duckdb.connect(config=duckdb_config())
     for extension in ("ducklake", "httpfs", "postgres"):

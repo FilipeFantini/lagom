@@ -13,8 +13,8 @@ Grafana's Watchdog rule (ADR-0062, decision 1).
 The bot's token is a secret, read with the chat's ID when the code location
 loads (telegram.credentials): a code location without them does not load.
 The failure text is the job, the run and the error, with credentials removed.
-DuckDB repeats the catalog URI, password included, when the lake fails to
-attach; that text would otherwise be stored by Telegram.
+DuckDB repeats the catalog string when the lake fails to attach. The jobs keep
+the password out of it (definitions.py); the removal here is the second defence.
 """
 
 from collections.abc import Sequence

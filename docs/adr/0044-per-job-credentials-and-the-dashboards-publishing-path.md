@@ -24,6 +24,17 @@ other producers will share the dashboards bucket, so the step that removes
 stale pages will delete only under its own prefix. Until that change is
 built, the step still deletes every `.html` key it did not write.
 
+**2026-12-25 amendment.** Decision 1 (#143): the writing jobs no longer get the
+catalog owner's connection string. As the readers since decision 7, they get the
+password alone, in `PGPASSWORD`, from the key `password` of `postgres-app`, and a
+string without it, `postgresql://lagom@postgres-rw:5432/lagom`, from which the
+variables of dlt, dbt and the maintenance are composed. DuckDB and dlt repeat the
+string they could not attach; removing it from the message (`redact.py`) was the only
+defence, and is now the second one. The trade-off: the owner's name, the Service's
+and the database's are written in the code, so changing one of them in
+`infra/postgres-prod/cluster.yaml` changes the code too, as it already did for the
+readers.
+
 ## Context and problem
 
 The code server's `env` in each environment's `values.yaml` held the catalog

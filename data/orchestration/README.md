@@ -187,9 +187,10 @@ its own tag, and a run's Pod gets the two lists together
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | prod's values, from the Secret `dagster-telegram` | the bot and chat the alarm messages (the token is a secret): required by the code location, so every run Pod holds them (ADR-0033 decision 5) |
 | `LAGOM_DASHBOARDS_BUCKET` | the environment's values | the bucket the pages are published to (`lagom-prod-dashboards`) |
 | `DLT_USE_JSON` | the image (`simplejson`) | dlt's JSON library: `orjson`, its default, has open advisories and no fixed release ([#241](https://github.com/FilipeFantini/lagom/issues/241)). The two load the same rows |
-| `PG_URI` | each job's tag (`WRITER_ENV`), from `postgres-app` | the catalog owner's connection string |
+| `PG_URI` | the writing jobs' tags (`WRITER_ENV`) | the catalog as its owner, `lagom`, host `postgres-rw`, no password |
+| `PGPASSWORD` | the writing jobs' tags, from `postgres-app` | the owner's password, read by libpq: no connection string has it, so an error that repeats one does not show it |
 | `LAGOM_R2_ACCESS_KEY_ID`, `LAGOM_R2_SECRET_ACCESS_KEY`, `LAGOM_R2_ENDPOINT` | each job's tag, from `r2-lake` | the environment's R2 write token |
-| `DESTINATION__DUCKLAKE__CREDENTIALS__CATALOG` and `…__STORAGE__CREDENTIALS__*`, `LAGOM_LAKE_CATALOG` | each job's tag | composed from the Secrets above with `$(NAME)`, so they sit below them in the tag |
+| `DESTINATION__DUCKLAKE__CREDENTIALS__CATALOG` and `…__STORAGE__CREDENTIALS__*`, `LAGOM_LAKE_CATALOG` | each job's tag | composed from the variables above with `$(NAME)`, so they sit below them in the tag |
 
 | `PGPASSWORD` | the dashboards and freshness job tags (`READER_ENV`), from `lake-reader-credentials` | the read-only role's password, read by libpq: the catalog string has none |
 | `LAGOM_LAKE_CATALOG` | the dashboards and freshness job tags | the catalog as `lake_reader`, host `postgres-rw`, no password |
@@ -197,9 +198,7 @@ its own tag, and a run's Pod gets the two lists together
 | `LAGOM_DASHBOARDS_ACCESS_KEY_ID`, `…_SECRET_ACCESS_KEY`, `…_ENDPOINT` | the `dashboards` job's tag, from `r2-dashboards` | a token for the dashboards bucket only; `dct` never sees it |
 
 A run that belongs to no job of ours (the implicit asset job, from the asset
-catalog) has no tag and so no credentials. `attach_lake(read_only=True)` is for
-a reader: its catalog string may leave the password out and let libpq read
-`PGPASSWORD`.
+catalog) has no tag and so no credentials.
 
 **Run it locally** against a DuckLake on disk, with no R2 and no secret. dlt
 honours a metadata schema only for a SQL catalog, so a local file uses

@@ -192,14 +192,14 @@ class _Postgres:
 def postgres(monkeypatch) -> _Postgres:  # type: ignore[no-untyped-def]
     fake = _Postgres()
     monkeypatch.setattr("lagom_orchestration.lake.psycopg.connect", fake.connect)
-    monkeypatch.setenv("PG_URI", "postgresql://lagom:s3cret-password@postgres-rw:5432/lagom")
+    monkeypatch.setenv("PG_URI", "postgresql://lagom@postgres-rw:5432/lagom")
     monkeypatch.setenv("LAGOM_LAKE_METADATA_SCHEMA", "ducklake")
     return fake
 
 
 def test_grant_reader_access_runs_the_grants_as_the_owner(postgres: _Postgres) -> None:
     grant_reader_access()
-    assert postgres.uri.startswith("postgresql://lagom:")
+    assert postgres.uri == "postgresql://lagom@postgres-rw:5432/lagom"
     assert postgres.statements == reader_grant_statements("ducklake")
 
 
@@ -269,7 +269,7 @@ def test_attach_adds_the_read_only_option_only_when_asked(  # type: ignore[no-un
 ) -> None:
     recorder = _Recorder()
     monkeypatch.setattr("lagom_orchestration.lake.duckdb.connect", lambda config: recorder)
-    # No password in the string: libpq reads PGPASSWORD (ADR-0044).
+    # The cluster's string: libpq reads the password from PGPASSWORD (ADR-0044).
     _lake_env(monkeypatch, "ducklake:postgres:host=postgres-rw dbname=lagom user=lake_reader")
     from lagom_orchestration.lake import attach_lake
 

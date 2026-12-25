@@ -728,7 +728,7 @@ After merge, verify each SealedSecret is `SYNCED True`, and
 1. The `dashboards` run succeeds and logs `earthquakes.html`
    and `earthquakes_short.html` as published.
    Also check the job's configuration in the Launchpad. It names the reader
-   and dashboards credentials and has no `PG_URI`.
+   and dashboards credentials and nothing from `postgres-app`.
 2. `curl -fsSI https://lagom.ofantini.com/earthquakes.html` returns
    200 with HTML and `cache-control: public, max-age=300`.
    Open the page and confirm its UTC build timestamp is near the run time.
@@ -1236,7 +1236,7 @@ DuckDB's, which is why it is this long
 (`tests/test_definitions.py` checks it against the code):
 
 ```json
-{"container_config": {"resources": {"requests": {"cpu": "50m", "memory": "768Mi"}, "limits": {"memory": "2Gi"}}, "env": [{"name": "PG_URI", "valueFrom": {"secretKeyRef": {"name": "postgres-app", "key": "uri"}}}, {"name": "LAGOM_R2_ACCESS_KEY_ID", "valueFrom": {"secretKeyRef": {"name": "r2-lake", "key": "ACCESS_KEY_ID"}}}, {"name": "LAGOM_R2_SECRET_ACCESS_KEY", "valueFrom": {"secretKeyRef": {"name": "r2-lake", "key": "ACCESS_SECRET_KEY"}}}, {"name": "LAGOM_R2_ENDPOINT", "valueFrom": {"secretKeyRef": {"name": "r2-lake", "key": "ENDPOINT"}}}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__CATALOG", "value": "$(PG_URI)"}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__STORAGE__CREDENTIALS__AWS_ACCESS_KEY_ID", "value": "$(LAGOM_R2_ACCESS_KEY_ID)"}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__STORAGE__CREDENTIALS__AWS_SECRET_ACCESS_KEY", "value": "$(LAGOM_R2_SECRET_ACCESS_KEY)"}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__STORAGE__CREDENTIALS__ENDPOINT_URL", "value": "$(LAGOM_R2_ENDPOINT)"}, {"name": "LAGOM_LAKE_CATALOG", "value": "ducklake:postgres:$(PG_URI)?sslmode=require"}, {"name": "LAGOM_DUCKDB_MEMORY_LIMIT", "value": "1000MB"}]}, "job_spec_config": {"activeDeadlineSeconds": 3600}}
+{"container_config": {"resources": {"requests": {"cpu": "50m", "memory": "768Mi"}, "limits": {"memory": "2Gi"}}, "env": [{"name": "PGPASSWORD", "valueFrom": {"secretKeyRef": {"name": "postgres-app", "key": "password"}}}, {"name": "PG_URI", "value": "postgresql://lagom@postgres-rw:5432/lagom"}, {"name": "LAGOM_R2_ACCESS_KEY_ID", "valueFrom": {"secretKeyRef": {"name": "r2-lake", "key": "ACCESS_KEY_ID"}}}, {"name": "LAGOM_R2_SECRET_ACCESS_KEY", "valueFrom": {"secretKeyRef": {"name": "r2-lake", "key": "ACCESS_SECRET_KEY"}}}, {"name": "LAGOM_R2_ENDPOINT", "valueFrom": {"secretKeyRef": {"name": "r2-lake", "key": "ENDPOINT"}}}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__CATALOG", "value": "$(PG_URI)"}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__STORAGE__CREDENTIALS__AWS_ACCESS_KEY_ID", "value": "$(LAGOM_R2_ACCESS_KEY_ID)"}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__STORAGE__CREDENTIALS__AWS_SECRET_ACCESS_KEY", "value": "$(LAGOM_R2_SECRET_ACCESS_KEY)"}, {"name": "DESTINATION__DUCKLAKE__CREDENTIALS__STORAGE__CREDENTIALS__ENDPOINT_URL", "value": "$(LAGOM_R2_ENDPOINT)"}, {"name": "LAGOM_LAKE_CATALOG", "value": "ducklake:postgres:$(PG_URI)?sslmode=require"}, {"name": "LAGOM_DUCKDB_MEMORY_LIMIT", "value": "1000MB"}]}, "job_spec_config": {"activeDeadlineSeconds": 3600}}
 ```
 
 In a local dev lake, with 5 cities, the table is small, and a full refresh is
