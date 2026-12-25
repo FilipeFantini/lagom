@@ -27,8 +27,13 @@
   5 apply to prod only.
 - **Built:** 2026-12-13, decisions 4, 5 and 9 (the metrics stack, Grafana,
   and the *Node* and *Overview* dashboards), with ADR-0061's alerts.
-  Decisions 1, 2, 7 and 8, and the *Pipelines* dashboard, are not built;
-  decision 6's measurement follows the deploy.
+  Decision 6's measurement followed the deploy. Decisions 1 and 2 (the stage
+  tags and the hourly freshness run) came next, and on 2026-12-25 decision 7
+  and the *Pipelines* dashboard, with two changes. The outcome is a sample's
+  value (`lagom_run_success`, 1 or 0), not a `status` label: with a label, each
+  status is a series of its own and the last one of each looks current. And a
+  failed push is not lost: the sensor keeps a cursor of its own, which moves only
+  once the samples are stored. Decision 8 is not built.
 - **Amended by:** [ADR-0061](0061-alerts-from-grafana-to-telegram.md) (2026-12-13):
   alerts go to Telegram, sent by Grafana; the requirement "Alerts by e-mail,
   no notification token in the cluster" and decisions 3, 5 and 8 are amended

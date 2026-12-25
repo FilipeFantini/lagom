@@ -1014,6 +1014,23 @@ covers the whole hostname, so it opens nothing. To undo it, delete the rule.
    namespace* panel, set each request from it in the component's values, and
    update [Platform](platform.md#resource-budget).
 
+### The pipelines' metrics
+
+*Overview* shows each stage's and each job's last run, and *Pipelines* their
+history, the rows and the checks that did not pass
+([the metrics](data.md#metrics-in-victoriametrics)). When they show nothing new
+although runs finish, open *Automation → Sensors → `stage_metrics`* in Dagster:
+
+- **a failed tick** names the reason. `HTTP 5xx` or `ConnectionError`:
+  VictoriaMetrics is down or full. `ConnectTimeout`: a NetworkPolicy. The runs
+  are sent when it answers again; nothing is to be done by hand;
+- **a tick that says `sent N samples`** while the panel is empty: read
+  `vm_rows_invalid_total` in Grafana's *Explore*, or over the port-forward above.
+
+To send runs again, up to the 30 days VictoriaMetrics keeps, set the sensor's
+cursor in the same page to a UTC time such as `2026-12-20T00:00:00+00:00`. A
+sample sent twice counts once.
+
 ### When an alert arrives
 
 A message names the rule, the severity, the object and the value, and links

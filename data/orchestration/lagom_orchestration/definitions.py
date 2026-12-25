@@ -63,6 +63,7 @@ from lagom_orchestration.portal.status import (
     job_health,
     table_states,
 )
+from lagom_orchestration.stage_metrics import build_stage_metrics_sensor
 from lagom_orchestration.verdicts import store_issue_verdicts
 
 REPO = Path(__file__).resolve().parents[3]
@@ -562,7 +563,11 @@ defs = Definitions(
     # Reads TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID now: without them the code
     # location does not load (ADR-0062). They stay in the code server's
     # environment, which every run inherits: run Pods import this module too.
-    sensors=[*build_alarm_sensors(JOBS), build_render_trigger(usgs_job, dashboards_job)],
+    sensors=[
+        *build_alarm_sensors(JOBS),
+        build_render_trigger(usgs_job, dashboards_job),
+        build_stage_metrics_sensor(),
+    ],
     resources={
         "dbt": DbtCliResource(project_dir=warehouse_project),
         "freshness_dbt": DbtCliResource(
