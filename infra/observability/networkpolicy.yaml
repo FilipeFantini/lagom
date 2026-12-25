@@ -9,8 +9,8 @@
 # 2. Grafana admits only cloudflared, by cloudflared/networkpolicy.yaml (the
 #    policy is with its client, like the one for prod's Dagster webserver).
 # 3. VictoriaMetrics admits Grafana, which queries it, and the namespace prod,
-#    where the code location will push the pipeline's results (ADR-0059,
-#    decision 7; not built yet).
+#    where the code location's sensor pushes the pipelines' results (ADR-0059,
+#    decision 7).
 # 4. node-exporter and kube-state-metrics admit only VictoriaMetrics.
 #
 # In other namespaces, each policy opening one port to VictoriaMetrics' scrape:

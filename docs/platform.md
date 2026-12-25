@@ -220,14 +220,14 @@ a project is added (ADR-0062).
 verifies the same token (its signature against the team's keys, its issuer
 and audience) and signs the user in by the e-mail in it, as a Viewer. There
 is no admin user, no login form and no anonymous access. Grafana's database
-is an `emptyDir`: the data source, the dashboards (*Node*, *Overview*) and
+is an `emptyDir`: the data source, the dashboards (*Node*, *Overview*, *Pipelines*) and
 everything about alerting are files from Git, and nothing changed in the UI
 survives a restart. A Viewer cannot silence an alert; a rule is paused by a
 commit.
 
 **Isolation.** The namespace admits nothing by default. Grafana admits
-`cloudflared`; VictoriaMetrics admits Grafana and `prod` (ready for the
-pipeline's pushes); the two exporters admit VictoriaMetrics. Two policies
+`cloudflared`; VictoriaMetrics admits Grafana and `prod` (for the
+[pipelines' pushes](data.md#metrics-in-victoriametrics)); the two exporters admit VictoriaMetrics. Two policies
 open one port each to VictoriaMetrics: `cloudflared`'s metrics and prod
 Postgres' metrics ([`networkpolicy.yaml`](../infra/observability/networkpolicy.yaml)).
 

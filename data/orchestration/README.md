@@ -10,6 +10,7 @@ One image, `lagom-orchestration`, runs both the code server and every run Pod.
 | `lagom_orchestration/alarm.py` | The two sensors that report to the operator's Telegram chat: a failed run at once, a daily summary ([ADR-0062](../../docs/adr/0062-healthchecks-watches-the-platform-and-pipelines-report-to-telegram.md)) |
 | `lagom_orchestration/freshness.py` | The hourly read-only `dbt source freshness` run and its operator-facing failure message |
 | `lagom_orchestration/observability.py` | The stage and project tags and the gold table measurements emitted by dbt assets |
+| `lagom_orchestration/stage_metrics.py` | The sensor that pushes each finished run's results to VictoriaMetrics ([ADR-0059](../../docs/adr/0059-observability-every-stage-and-the-node.md), decision 7) |
 | `lagom_orchestration/dashboards.py` | The `dashboards` job's step (render, check, watermark, upload to R2) and the sensor that starts it after each `usgs` run ([ADR-0044](../../docs/adr/0044-per-job-credentials-and-the-dashboards-publishing-path.md)) |
 | `lagom_orchestration/portal/` | The `dashboards` job's last step: the portal, a page for each project and one for the platform, published under `portal/` ([ADR-0063](../../docs/adr/0063-the-portal-every-project-and-tool-one-click-away.md), [ADR-0066](../../docs/adr/0066-each-project-a-page-with-its-finding.md)) |
 | `lagom_orchestration/dbt_docs.py` | The `dashboards` job's second step: dbt's documentation as one checked page, published as `docs/index.html` ([ADR-0056](../../docs/adr/0056-the-data-console.md)) |
@@ -139,7 +140,7 @@ restart tag, `lagom/open-meteo-restart: true`, makes the build a `--full-refresh
 restart drops bronze's earlier hours, which an incremental build would keep in gold.
 
 **The alarm** ([ADR-0062](../../docs/adr/0062-healthchecks-watches-the-platform-and-pipelines-report-to-telegram.md)).
-Two sensors run in the code server, both `RUNNING` from the start (a test
+Two sensors for the alarm run in the code server, both `RUNNING` from the start (a test
 asserts it: a sensor that is off sends nothing), and they message the
 operator's Telegram chat through the bot Grafana uses (`telegram.py`):
 
@@ -172,6 +173,12 @@ Run Pods import this same module, so they too refuse to load without the
 variable. They receive it with the rest of the code server's environment, as
 ADR-0033 decision 5 records.
 
+A third sensor, `stage_metrics`, sends nothing to a person. Every minute it reads the
+runs that finished since its cursor and pushes what they measured to VictoriaMetrics
+([the metrics](../../docs/data.md#metrics-in-victoriametrics)). Its cursor moves only once
+the samples are stored, so a push that fails fails the tick and is sent again on the next
+one. The first ticks send the last 7 days, ten runs at a time.
+
 **Configuration** comes from the environment. The code server's, which every
 run Pod inherits, holds what is not secret and differs by environment, plus the
 ping URL. The credentials are not there: each job names the Secrets it needs in
@@ -184,6 +191,7 @@ its own tag, and a run's Pod gets the two lists together
 | `LAGOM_LAKE_DATA_PATH`, `LAGOM_LAKE_METADATA_SCHEMA`, `PGSSLMODE` | the environment's values | the lake's bucket and schema, for dbt and maintenance |
 | `LAGOM_DUCKDB_MEMORY_LIMIT` | the `open_meteo_history` job's `dagster-k8s/config` tag (512MB), and a run's tag for a full refresh | DuckDB's memory limit in dbt's builds and in the lake maintenance; 256MB when unset ([warehouse](../warehouse/README.md#the-open-meteo-models)) |
 | `LAGOM_ENVIRONMENT` | prod's values (`prod`); `dev` for a local run | the environment's name, which no other variable gives: the Open-Meteo asset and the maintenance step read it, and fail naming it if it is missing or unknown. The code location loads without it, so `usgs` is unaffected |
+| `VICTORIAMETRICS_URL` | prod's values | where the sensor `stage_metrics` pushes, inside the cluster and with no credential; its ticks fail, naming the variable, if it is missing |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | prod's values, from the Secret `dagster-telegram` | the bot and chat the alarm messages (the token is a secret): required by the code location, so every run Pod holds them (ADR-0033 decision 5) |
 | `LAGOM_DASHBOARDS_BUCKET` | the environment's values | the bucket the pages are published to (`lagom-prod-dashboards`) |
 | `DLT_USE_JSON` | the image (`simplejson`) | dlt's JSON library: `orjson`, its default, has open advisories and no fixed release ([#241](https://github.com/FilipeFantini/lagom/issues/241)). The two load the same rows |

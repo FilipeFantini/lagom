@@ -176,6 +176,11 @@ dagster-user-deployments:
         # location's load.
         - name: LAGOM_ENVIRONMENT
           value: prod
+        # Where the sensor `stage_metrics` pushes each finished run's results
+        # (ADR-0059, decision 7). Inside the cluster, with no credential: the
+        # NetworkPolicy of `observability` admits this namespace to this port.
+        - name: VICTORIAMETRICS_URL
+          value: http://victoria-metrics.observability.svc:8428
         # dlt's DuckLake destination, without its credentials.
         - name: DESTINATION__DUCKLAKE__CREDENTIALS__DUCKLAKE_NAME
           value: lagom

@@ -251,6 +251,35 @@ the [pipeline heartbeat](runbook.md#pipeline-heartbeat). The run compares
 results with the dbt manifest, so the alert names a source even when dbt
 omits it from the results file.
 
+### Metrics in VictoriaMetrics
+
+After each finished run of any job, a sensor in the code server
+(`stage_metrics`) reads what Dagster recorded and pushes it to VictoriaMetrics,
+the time-series database Grafana reads
+([ADR-0059](adr/0059-observability-every-stage-and-the-node.md), decision 7).
+Grafana's *Overview* and *Pipelines* draw it. Every sample has the run's end as
+its time.
+
+| Metric | Value | Labels besides `env`, `project`, `job` |
+|---|---|---|
+| `lagom_run_success` | 1 succeeded, 0 failed or cancelled | |
+| `lagom_run_duration_seconds` | start to end, without the wait for the run slot | |
+| `lagom_step_success`, `lagom_step_duration_seconds` | as for the run; a step cut short with its run is 0 and has no duration | `step`, `stage` |
+| `lagom_asset_rows` | the materialization's `rows` | `asset`, `stage` |
+| `lagom_asset_watermark_timestamp_seconds` | its `watermark`, in seconds since 1970 | `asset`, `stage` |
+| `lagom_asset_materialized_timestamp_seconds` | when it was materialized | `asset`, `stage` |
+| `lagom_check_result` | 0 passed, 1 only warned, 2 failed | `asset`, `check` |
+
+What a run did not measure has no sample. The run's ID is never a label, since
+each run would add series that never end; Dagster has the run. The names come
+from the tags and events, so a new project appears with no change here or in
+the dashboards.
+
+A run leaves one sample, hours from the next, so a query needs a window:
+`last_over_time(lagom_run_success[7d])` is each job's last result. VictoriaMetrics
+answers a push with 204 even for a line it cannot read, and counts it in
+`vm_rows_invalid_total{type="prometheus"}`.
+
 ## Dashboards and publication
 
 [dbt Charts](../data/dashboards/README.md) defines boards in YAML over gold.

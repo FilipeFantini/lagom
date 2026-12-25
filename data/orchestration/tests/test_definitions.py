@@ -135,8 +135,18 @@ def test_the_alarm_sensors_are_registered_and_running(defs) -> None:  # type: ig
         "daily_run_summary",
         "run_failure_alarm",
         "render_dashboards_after_usgs",
+        "stage_metrics",
     }
     assert all(s.default_status == DefaultSensorStatus.RUNNING for s in defs.sensors)
+
+
+def test_every_step_of_every_job_has_the_stage_its_metrics_carry(defs) -> None:  # type: ignore[no-untyped-def]
+    """A step with no stage, or assets of two, would be missing from the panel's stages."""
+    from lagom_orchestration.stage_metrics import _step_stage
+
+    for job in defs.resolve_all_job_defs():
+        for node in job.graph.nodes:
+            assert _step_stage(job, node.name), (job.name, node.name)
 
 
 def test_the_code_location_does_not_load_without_the_bot_token(defs) -> None:  # type: ignore[no-untyped-def]
@@ -399,6 +409,10 @@ def test_the_code_server_holds_no_credential_but_the_ping_url(defs, environment)
         "TELEGRAM_CHAT_ID": "dagster-telegram",
     }
     assert not any("$(" in e.get("value", "") for e in code_server)
+    # What the sensor `stage_metrics` reads, both set here: without one its ticks fail.
+    plain = {e["name"]: e.get("value") for e in code_server}
+    assert plain["VICTORIAMETRICS_URL"] == "http://victoria-metrics.observability.svc:8428"
+    assert plain["LAGOM_ENVIRONMENT"] == environment
 
     # A Pod from the code server's environment alone: no owner, no R2 token.
     only_the_code_server = [e["name"] for e in code_server]

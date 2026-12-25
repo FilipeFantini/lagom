@@ -1,10 +1,11 @@
 # Grafana's dashboards, provisioned from Git (ADR-0059, decision 9): Node,
-# built for a phone first, and Overview, the alert list with the node's
-# headline figures. Pipelines waits for the pipeline's results in
-# VictoriaMetrics (ADR-0061, decision 5). Mounted where the file provider in
-# values.yaml reads them; Grafana rereads them every 60 seconds and refuses
-# edits in the UI. Grafana lays panels out one under another on a phone, in
-# the order of their position here, so the most urgent come first.
+# built for a phone first; Overview, the alert list, each stage's last run and
+# the node's headline figures; and Pipelines, the results the code location
+# pushes to VictoriaMetrics (the metrics are in docs/data.md, Observability
+# contract). Mounted where the file provider in values.yaml reads them; Grafana
+# rereads them every 60 seconds and refuses edits in the UI. Grafana lays panels
+# out one under another on a phone, in the order of their position here, so the
+# most urgent come first.
 # Ops is the home page: links to every operator tool, so none has to be
 # remembered.
 #
@@ -32,7 +33,7 @@ data:
           "gridPos": {"x": 0, "y": 0, "w": 24, "h": 14},
           "options": {
             "mode": "markdown",
-            "content": "**Pipelines**\n\n- [Dagster](/dagster/): runs, schedules, asset checks\n\n**Monitoring**\n\n- [Overview](/grafana/d/lagom-overview): firing alerts and the node's headline figures\n- [Node](/grafana/d/lagom-node): the node's history\n- [Healthchecks.io](https://healthchecks.io/): the dead-man's switch, outside the node\n\n**Published**\n\n- [Dashboards](https://lagom.ofantini.com/): the public reports\n- [Site](https://ofantini.com/)\n\n**Code and plans**\n\n- [Repository](https://github.com/FilipeFantini/lagom)\n- [Project board](https://github.com/users/FilipeFantini/projects/2)\n\n**Access and network**\n\n- [Cloudflare Zero Trust](https://one.dash.cloudflare.com/): who can log in to these tools"
+            "content": "**Pipelines**\n\n- [Dagster](/dagster/): runs, schedules, asset checks\n- [Pipelines](/grafana/d/lagom-pipelines): results, durations, rows and checks over time\n\n**Monitoring**\n\n- [Overview](/grafana/d/lagom-overview): firing alerts, each stage's last run and the node's headline figures\n- [Node](/grafana/d/lagom-node): the node's history\n- [Healthchecks.io](https://healthchecks.io/): the dead-man's switch, outside the node\n\n**Published**\n\n- [Dashboards](https://lagom.ofantini.com/): the public reports\n- [Site](https://ofantini.com/)\n\n**Code and plans**\n\n- [Repository](https://github.com/FilipeFantini/lagom)\n- [Project board](https://github.com/users/FilipeFantini/projects/2)\n\n**Access and network**\n\n- [Cloudflare Zero Trust](https://one.dash.cloudflare.com/): who can log in to these tools"
           }
         }
       ]
@@ -403,7 +404,10 @@ data:
       "refresh": "1m",
       "timezone": "utc",
       "graphTooltip": 1,
-      "links": [{"title": "Node", "type": "link", "url": "/grafana/d/lagom-node"}],
+      "links": [
+        {"title": "Node", "type": "link", "url": "/grafana/d/lagom-node"},
+        {"title": "Pipelines", "type": "link", "url": "/grafana/d/lagom-pipelines"}
+      ],
       "panels": [
         {
           "id": 1,
@@ -420,22 +424,230 @@ data:
             "alertName": "",
             "alertInstanceLabelFilter": "{severity!=\"none\"}",
             "showInstances": true,
-            "stateFilter": {
-              "firing": true,
-              "pending": true,
-              "noData": true,
-              "normal": false,
-              "error": true
-            }
+            "stateFilter": {"firing": true, "pending": true, "noData": true, "normal": false, "error": true}
           },
           "description": "Firing and pending alerts, by rule. Normal rules are not listed."
+        },
+        {
+          "id": 8,
+          "type": "stat",
+          "title": "Failed runs, 24 h",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 0, "y": 8, "w": 12, "h": 4},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(count_eq_over_time(lagom_run_success[24h], 0))",
+              "legendFormat": "__auto",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "noValue": "no run",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]
+              }
+            }
+          },
+          "options": {"graphMode": "none"},
+          "description": "Failed or cancelled. No run at all in 24 hours says so, and is not a zero."
+        },
+        {
+          "id": 9,
+          "type": "stat",
+          "title": "Data checks failing",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 12, "y": 8, "w": 12, "h": 4},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(last_over_time(lagom_check_result[7d]) == bool 2)",
+              "legendFormat": "__auto",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "noValue": "no check",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]
+              }
+            }
+          },
+          "options": {"graphMode": "none"},
+          "description": "Checks whose last result is a failure. Warnings are on Pipelines."
+        },
+        {
+          "id": 10,
+          "type": "table",
+          "title": "Last run of each stage",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 0, "y": 12, "w": 24, "h": 7},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "min by (project, stage) (last_over_time(lagom_step_success{stage!=\"\"}[7d]))",
+              "legendFormat": "__auto",
+              "instant": true,
+              "range": false,
+              "format": "table"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "1": {"text": "OK", "color": "green", "index": 0},
+                    "0": {"text": "Failed", "color": "red", "index": 1}
+                  }
+                },
+                {
+                  "type": "special",
+                  "options": {"match": "null+nan", "result": {"text": "–", "color": "transparent", "index": 2}}
+                }
+              ],
+              "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]},
+              "custom": {
+                "cellOptions": {"type": "color-background", "mode": "basic"},
+                "align": "center",
+                "minWidth": 80
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {"id": "byName", "options": "project\\stage"},
+                "properties": [
+                  {"id": "custom.cellOptions", "value": {"type": "auto"}},
+                  {"id": "custom.align", "value": "left"},
+                  {"id": "displayName", "value": "Project"}
+                ]
+              }
+            ]
+          },
+          "options": {"showHeader": true, "cellHeight": "md"},
+          "transformations": [
+            {
+              "id": "groupingToMatrix",
+              "options": {
+                "rowField": "project",
+                "columnField": "stage",
+                "valueField": "Value",
+                "emptyValue": "null"
+              }
+            }
+          ],
+          "description": "Failed: a step of that stage failed in the last run of at least one job. A dash: the project has no such stage. A job with no run in 7 days is not shown."
+        },
+        {
+          "id": 11,
+          "type": "table",
+          "title": "Last run of each job",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 0, "y": 19, "w": 24, "h": 11},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max by (job) (last_over_time(lagom_run_success[7d]))",
+              "legendFormat": "__auto",
+              "instant": true,
+              "range": false,
+              "format": "table"
+            },
+            {
+              "refId": "B",
+              "expr": "time() - max by (job) (tlast_over_time(lagom_run_success[7d]))",
+              "legendFormat": "__auto",
+              "instant": true,
+              "range": false,
+              "format": "table"
+            },
+            {
+              "refId": "C",
+              "expr": "max by (job) (last_over_time(lagom_run_duration_seconds[7d]))",
+              "legendFormat": "__auto",
+              "instant": true,
+              "range": false,
+              "format": "table"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]},
+              "custom": {"align": "left", "minWidth": 80}
+            },
+            "overrides": [
+              {
+                "matcher": {"id": "byName", "options": "Job"},
+                "properties": [{"id": "custom.minWidth", "value": 150}]
+              },
+              {
+                "matcher": {"id": "byName", "options": "Result"},
+                "properties": [
+                  {
+                    "id": "mappings",
+                    "value": [
+                      {
+                        "type": "value",
+                        "options": {
+                          "1": {"text": "OK", "color": "green", "index": 0},
+                          "0": {"text": "Failed", "color": "red", "index": 1}
+                        }
+                      },
+                      {
+                        "type": "special",
+                        "options": {
+                          "match": "null+nan",
+                          "result": {"text": "–", "color": "transparent", "index": 2}
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {"type": "color-background", "mode": "basic"}
+                  }
+                ]
+              },
+              {
+                "matcher": {"id": "byName", "options": "Finished ago"},
+                "properties": [{"id": "unit", "value": "s"}, {"id": "decimals", "value": 1}]
+              },
+              {
+                "matcher": {"id": "byName", "options": "Took"},
+                "properties": [{"id": "unit", "value": "s"}, {"id": "decimals", "value": 1}]
+              }
+            ]
+          },
+          "options": {"showHeader": true, "cellHeight": "sm"},
+          "transformations": [
+            {"id": "merge", "options": {}},
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {"Time": true},
+                "indexByName": {"job": 0, "Value #A": 1, "Value #B": 2, "Value #C": 3},
+                "renameByName": {"job": "Job", "Value #A": "Result", "Value #B": "Finished ago", "Value #C": "Took"}
+              }
+            },
+            {"id": "sortBy", "options": {"sort": [{"field": "Job"}]}}
+          ],
+          "description": "A job with no run in 7 days is not shown; Telegram's daily summary names it."
         },
         {
           "id": 2,
           "type": "stat",
           "title": "Memory available",
           "datasource": {"type": "prometheus", "uid": "victoriametrics"},
-          "gridPos": {"x": 0, "y": 8, "w": 12, "h": 4},
+          "gridPos": {"x": 0, "y": 30, "w": 12, "h": 4},
           "targets": [
             {
               "refId": "A",
@@ -466,7 +678,7 @@ data:
           "type": "stat",
           "title": "Root disk used",
           "datasource": {"type": "prometheus", "uid": "victoriametrics"},
-          "gridPos": {"x": 12, "y": 8, "w": 12, "h": 4},
+          "gridPos": {"x": 12, "y": 30, "w": 12, "h": 4},
           "targets": [
             {
               "refId": "A",
@@ -497,7 +709,7 @@ data:
           "type": "stat",
           "title": "CPU used",
           "datasource": {"type": "prometheus", "uid": "victoriametrics"},
-          "gridPos": {"x": 0, "y": 12, "w": 12, "h": 4},
+          "gridPos": {"x": 0, "y": 34, "w": 12, "h": 4},
           "targets": [
             {
               "refId": "A",
@@ -521,7 +733,7 @@ data:
           "type": "stat",
           "title": "Uptime",
           "datasource": {"type": "prometheus", "uid": "victoriametrics"},
-          "gridPos": {"x": 12, "y": 12, "w": 12, "h": 4},
+          "gridPos": {"x": 12, "y": 34, "w": 12, "h": 4},
           "targets": [
             {
               "refId": "A",
@@ -545,7 +757,7 @@ data:
           "type": "stat",
           "title": "Targets down",
           "datasource": {"type": "prometheus", "uid": "victoriametrics"},
-          "gridPos": {"x": 0, "y": 16, "w": 12, "h": 4},
+          "gridPos": {"x": 0, "y": 38, "w": 12, "h": 4},
           "targets": [
             {
               "refId": "A",
@@ -572,7 +784,7 @@ data:
           "type": "stat",
           "title": "Pods not running",
           "datasource": {"type": "prometheus", "uid": "victoriametrics"},
-          "gridPos": {"x": 12, "y": 16, "w": 12, "h": 4},
+          "gridPos": {"x": 12, "y": 38, "w": 12, "h": 4},
           "targets": [
             {
               "refId": "A",
@@ -593,6 +805,485 @@ data:
           },
           "options": {"graphMode": "none"},
           "description": "Pending, Failed or Unknown. Finished runs (Succeeded) are not counted."
+        }
+      ]
+    }
+  pipelines.json: |
+    {
+      "uid": "lagom-pipelines",
+      "title": "Pipelines",
+      "tags": ["lagom"],
+      "editable": false,
+      "schemaVersion": 41,
+      "time": {"from": "now-7d", "to": "now"},
+      "refresh": "5m",
+      "timezone": "utc",
+      "graphTooltip": 1,
+      "links": [
+        {"title": "Overview", "type": "link", "url": "/grafana/d/lagom-overview"},
+        {"title": "Runs in Dagster", "type": "link", "url": "/dagster/runs"}
+      ],
+      "templating": {
+        "list": [
+          {
+            "name": "project",
+            "label": "Project",
+            "type": "query",
+            "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+            "query": {"query": "label_values(lagom_run_success, project)", "refId": "V"},
+            "definition": "label_values(lagom_run_success, project)",
+            "refresh": 2,
+            "includeAll": true,
+            "multi": true,
+            "allValue": ".*",
+            "current": {"text": ["All"], "value": ["$__all"]},
+            "sort": 1
+          },
+          {
+            "name": "job",
+            "label": "Job",
+            "type": "query",
+            "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+            "query": {"query": "label_values(lagom_run_success{project=~\"$project\"}, job)", "refId": "V"},
+            "definition": "label_values(lagom_run_success{project=~\"$project\"}, job)",
+            "refresh": 2,
+            "includeAll": true,
+            "multi": true,
+            "allValue": ".*",
+            "current": {"text": ["All"], "value": ["$__all"]},
+            "sort": 1
+          }
+        ]
+      },
+      "panels": [
+        {
+          "id": 1,
+          "type": "table",
+          "title": "Last run of each job",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 0, "y": 0, "w": 24, "h": 11},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max by (job) (last_over_time(lagom_run_success{project=~\"$project\", job=~\"$job\"}[7d]))",
+              "legendFormat": "__auto",
+              "instant": true,
+              "range": false,
+              "format": "table"
+            },
+            {
+              "refId": "B",
+              "expr": "time() - max by (job) (tlast_over_time(lagom_run_success{project=~\"$project\", job=~\"$job\"}[7d]))",
+              "legendFormat": "__auto",
+              "instant": true,
+              "range": false,
+              "format": "table"
+            },
+            {
+              "refId": "C",
+              "expr": "max by (job) (last_over_time(lagom_run_duration_seconds{project=~\"$project\", job=~\"$job\"}[7d]))",
+              "legendFormat": "__auto",
+              "instant": true,
+              "range": false,
+              "format": "table"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]},
+              "custom": {"align": "left", "minWidth": 80}
+            },
+            "overrides": [
+              {
+                "matcher": {"id": "byName", "options": "Job"},
+                "properties": [{"id": "custom.minWidth", "value": 150}]
+              },
+              {
+                "matcher": {"id": "byName", "options": "Result"},
+                "properties": [
+                  {
+                    "id": "mappings",
+                    "value": [
+                      {
+                        "type": "value",
+                        "options": {
+                          "1": {"text": "OK", "color": "green", "index": 0},
+                          "0": {"text": "Failed", "color": "red", "index": 1}
+                        }
+                      },
+                      {
+                        "type": "special",
+                        "options": {
+                          "match": "null+nan",
+                          "result": {"text": "–", "color": "transparent", "index": 2}
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {"type": "color-background", "mode": "basic"}
+                  }
+                ]
+              },
+              {
+                "matcher": {"id": "byName", "options": "Finished ago"},
+                "properties": [{"id": "unit", "value": "s"}, {"id": "decimals", "value": 1}]
+              },
+              {
+                "matcher": {"id": "byName", "options": "Took"},
+                "properties": [{"id": "unit", "value": "s"}, {"id": "decimals", "value": 1}]
+              }
+            ]
+          },
+          "options": {"showHeader": true, "cellHeight": "sm"},
+          "transformations": [
+            {"id": "merge", "options": {}},
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {"Time": true},
+                "indexByName": {"job": 0, "Value #A": 1, "Value #B": 2, "Value #C": 3},
+                "renameByName": {"job": "Job", "Value #A": "Result", "Value #B": "Finished ago", "Value #C": "Took"}
+              }
+            },
+            {"id": "sortBy", "options": {"sort": [{"field": "Job"}]}}
+          ],
+          "description": "A job with no run in 7 days is not shown; Telegram's daily summary names it."
+        },
+        {
+          "id": 2,
+          "type": "table",
+          "title": "Last run of each stage",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 0, "y": 11, "w": 24, "h": 7},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "min by (project, stage) (last_over_time(lagom_step_success{project=~\"$project\", job=~\"$job\", stage!=\"\"}[7d]))",
+              "legendFormat": "__auto",
+              "instant": true,
+              "range": false,
+              "format": "table"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "1": {"text": "OK", "color": "green", "index": 0},
+                    "0": {"text": "Failed", "color": "red", "index": 1}
+                  }
+                },
+                {
+                  "type": "special",
+                  "options": {"match": "null+nan", "result": {"text": "–", "color": "transparent", "index": 2}}
+                }
+              ],
+              "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]},
+              "custom": {
+                "cellOptions": {"type": "color-background", "mode": "basic"},
+                "align": "center",
+                "minWidth": 80
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {"id": "byName", "options": "project\\stage"},
+                "properties": [
+                  {"id": "custom.cellOptions", "value": {"type": "auto"}},
+                  {"id": "custom.align", "value": "left"},
+                  {"id": "displayName", "value": "Project"}
+                ]
+              }
+            ]
+          },
+          "options": {"showHeader": true, "cellHeight": "md"},
+          "transformations": [
+            {
+              "id": "groupingToMatrix",
+              "options": {
+                "rowField": "project",
+                "columnField": "stage",
+                "valueField": "Value",
+                "emptyValue": "null"
+              }
+            }
+          ],
+          "description": "Failed: a step of that stage failed in the last run of at least one job. A dash: the project has no such stage. A job with no run in 7 days is not shown."
+        },
+        {
+          "id": 3,
+          "type": "state-timeline",
+          "title": "Results over time",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 0, "y": 18, "w": 24, "h": 9},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "lagom_run_success{project=~\"$project\", job=~\"$job\"}",
+              "legendFormat": "{{job}}",
+              "instant": false,
+              "range": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "mappings": [
+                {
+                  "type": "value",
+                  "options": {
+                    "1": {"text": "OK", "color": "green", "index": 0},
+                    "0": {"text": "Failed", "color": "red", "index": 1}
+                  }
+                },
+                {
+                  "type": "special",
+                  "options": {"match": "null+nan", "result": {"text": "–", "color": "transparent", "index": 2}}
+                }
+              ],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]
+              },
+              "custom": {"fillOpacity": 80, "lineWidth": 0}
+            }
+          },
+          "options": {
+            "showValue": "never",
+            "mergeValues": true,
+            "rowHeight": 0.8,
+            "legend": {"showLegend": false}
+          },
+          "description": "Each run's result, until the next run of the same job."
+        },
+        {
+          "id": 4,
+          "type": "timeseries",
+          "title": "Run duration",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 0, "y": 27, "w": 24, "h": 9},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "lagom_run_duration_seconds{project=~\"$project\", job=~\"$job\"}",
+              "legendFormat": "{{job}}",
+              "instant": false,
+              "range": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "min": 0,
+              "custom": {
+                "lineWidth": 2,
+                "showPoints": "never",
+                "lineInterpolation": "stepAfter",
+                "spanNulls": true
+              }
+            }
+          },
+          "options": {
+            "legend": {"displayMode": "list", "placement": "bottom"},
+            "tooltip": {"mode": "multi", "sort": "desc"}
+          },
+          "description": "From the start of the run to its end. The wait for the run slot is not counted."
+        },
+        {
+          "id": 5,
+          "type": "timeseries",
+          "title": "Step duration",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 0, "y": 36, "w": 24, "h": 11},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "lagom_step_duration_seconds{project=~\"$project\", job=~\"$job\"}",
+              "legendFormat": "{{job}} · {{step}}",
+              "instant": false,
+              "range": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "min": 0,
+              "custom": {
+                "lineWidth": 2,
+                "showPoints": "never",
+                "lineInterpolation": "stepAfter",
+                "spanNulls": true
+              }
+            }
+          },
+          "options": {
+            "legend": {"displayMode": "list", "placement": "bottom"},
+            "tooltip": {"mode": "multi", "sort": "desc"}
+          }
+        },
+        {
+          "id": 6,
+          "type": "timeseries",
+          "title": "Rows in each table",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 0, "y": 47, "w": 24, "h": 11},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "lagom_asset_rows{project=~\"$project\", job=~\"$job\", stage=~\"transform|verdict\"}",
+              "legendFormat": "{{asset}} ({{job}})",
+              "instant": false,
+              "range": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "custom": {
+                "lineWidth": 2,
+                "showPoints": "never",
+                "lineInterpolation": "stepAfter",
+                "spanNulls": true,
+                "scaleDistribution": {"type": "log", "log": 10}
+              }
+            }
+          },
+          "options": {
+            "legend": {"displayMode": "list", "placement": "bottom"},
+            "tooltip": {"mode": "multi", "sort": "desc"}
+          },
+          "description": "Counted after each build, on a logarithmic scale. The verdicts are the hours judged in the run."
+        },
+        {
+          "id": 9,
+          "type": "timeseries",
+          "title": "Rows loaded",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 0, "y": 58, "w": 24, "h": 9},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "lagom_asset_rows{project=~\"$project\", job=~\"$job\", stage=\"ingest\"}",
+              "legendFormat": "{{asset}} ({{job}})",
+              "instant": false,
+              "range": true
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "min": 0,
+              "custom": {
+                "lineWidth": 2,
+                "showPoints": "never",
+                "lineInterpolation": "stepAfter",
+                "spanNulls": true
+              }
+            }
+          },
+          "options": {
+            "legend": {"displayMode": "list", "placement": "bottom"},
+            "tooltip": {"mode": "multi", "sort": "desc"}
+          },
+          "description": "What each run took from the source. Zero is normal where a source has nothing new."
+        },
+        {
+          "id": 7,
+          "type": "bargauge",
+          "title": "Age of the newest data",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 0, "y": 67, "w": 24, "h": 15},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sort_desc(time() - max by (asset) (last_over_time(lagom_asset_watermark_timestamp_seconds{project=~\"$project\", job=~\"$job\"}[7d])))",
+              "legendFormat": "{{asset}}",
+              "instant": true,
+              "range": false
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "min": 0,
+              "decimals": 1,
+              "thresholds": {"mode": "absolute", "steps": [{"color": "blue", "value": null}]}
+            }
+          },
+          "options": {
+            "orientation": "horizontal",
+            "displayMode": "basic",
+            "showUnfilled": false,
+            "reduceOptions": {"calcs": ["lastNotNull"]}
+          },
+          "description": "Now minus the newest time in the table. Some sources publish days late: the hourly freshness run judges each one."
+        },
+        {
+          "id": 8,
+          "type": "table",
+          "title": "Checks that did not pass",
+          "datasource": {"type": "prometheus", "uid": "victoriametrics"},
+          "gridPos": {"x": 0, "y": 82, "w": 24, "h": 9},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "max by (asset, check, job) (last_over_time(lagom_check_result{project=~\"$project\", job=~\"$job\"}[7d])) > 0",
+              "legendFormat": "__auto",
+              "instant": true,
+              "range": false,
+              "format": "table"
+            }
+          ],
+          "fieldConfig": {
+            "defaults": {
+              "noValue": "every check passed",
+              "thresholds": {"mode": "absolute", "steps": [{"color": "text", "value": null}]},
+              "custom": {"align": "left", "minWidth": 110}
+            },
+            "overrides": [
+              {
+                "matcher": {"id": "byName", "options": "Result"},
+                "properties": [
+                  {
+                    "id": "mappings",
+                    "value": [
+                      {
+                        "type": "value",
+                        "options": {
+                          "1": {"text": "Warning", "color": "orange", "index": 0},
+                          "2": {"text": "Failed", "color": "red", "index": 1}
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "id": "custom.cellOptions",
+                    "value": {"type": "color-background", "mode": "basic"}
+                  },
+                  {"id": "custom.width", "value": 110}
+                ]
+              },
+              {
+                "matcher": {"id": "byName", "options": "Check"},
+                "properties": [{"id": "custom.minWidth", "value": 420}]
+              }
+            ]
+          },
+          "options": {"showHeader": true, "cellHeight": "sm"},
+          "transformations": [
+            {
+              "id": "organize",
+              "options": {
+                "excludeByName": {"Time": true},
+                "indexByName": {"Value": 0, "asset": 1, "check": 2, "job": 3},
+                "renameByName": {"Value": "Result", "asset": "Table", "check": "Check", "job": "Job"}
+              }
+            }
+          ],
+          "description": "The last result of each check, per job."
         }
       ]
     }
