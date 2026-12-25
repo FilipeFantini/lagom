@@ -56,12 +56,17 @@ COPY data/portal/ data/portal/
 # The root filesystem is read-only at run time; every writer goes to /tmp
 # (an emptyDir): dlt's working files, dbt's logs and target, DuckDB's
 # extensions (installed per run, under HOME).
+# DLT_USE_JSON: dlt reads and writes JSON with simplejson, not orjson, whose
+# releases up to 3.13.0 have open advisories and no fix (#241). dagster-dbt still
+# reads dbt's own logs and manifest with orjson. Remove the variable once the
+# lockfiles hold a fixed orjson.
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONPATH=/app:/app/data/orchestration \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     HOME=/tmp \
     DLT_DATA_DIR=/tmp/dlt \
+    DLT_USE_JSON=simplejson \
     DBT_LOG_PATH=/tmp/dbt-logs \
     DO_NOT_TRACK=1 \
     RUNTIME__DLTHUB_TELEMETRY=false
