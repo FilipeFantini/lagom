@@ -122,7 +122,7 @@ dagster-user-deployments:
         # .github/workflows/images.yml, as `<commit sha>@<digest>` (ADR-0060):
         # tools/pin_image.py rewrites the tag line below and nothing else.
         # The code location needs TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID, set below.
-        tag: "54fcc5b84381194a89f29a28a7e9962c675f792b@sha256:58339cd1d62c4d401f2a2941f9b88eb2bf360612948ac78cbcfb591332baa78f"
+        tag: "ec766dc99a416d61f2eabefcf5f3c0f00d231dfa@sha256:3a51ccf6d3f97829aa3c9f15b94798a93cb17e9a7d4e9bb5bf7231c9dc065d50"
         pullPolicy: IfNotPresent
       dagsterApiGrpcArgs: ["-m", "lagom_orchestration.definitions"]
       port: 3030
