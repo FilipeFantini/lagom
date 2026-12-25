@@ -96,7 +96,14 @@ meaningful. Measure the denominator and inspect assertions. Declarative
 manifests, source config and models use schema checks, renders, dry runs
 and data tests (§16), as applicable.
 
-Review per-function complexity above 10 and justify or refactor above 15.
+CI does not measure coverage. Measure it when a change adds logic, with
+`uv run --project <project> --locked --with pytest-cov pytest <project> --cov=<project> --cov-branch`.
+[Issue 242](https://github.com/FilipeFantini/lagom/issues/242) holds the last
+measurement and why it is not a gate.
+
+Review per-function complexity above 10. Ruff fails a function above 15
+(`C901`, in each `pyproject.toml` that configures it): refactor it, or
+justify a `noqa: C901` in the pull request.
 Justify significant duplication and resolve new severe static findings.
 Run applicable dependency, license, image, secret and infrastructure scans.
 Investigate gate failures before changing checks. Preserve the protection
