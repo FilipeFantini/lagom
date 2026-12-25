@@ -256,7 +256,7 @@ LOADING_ENV = [
     },
 ]
 WRITER_SECRETS = {
-    "PG_URI": ("postgres-app", "uri"),
+    "PGPASSWORD": ("postgres-app", "password"),
     "LAGOM_R2_ACCESS_KEY_ID": ("r2-lake", "ACCESS_KEY_ID"),
     "LAGOM_R2_SECRET_ACCESS_KEY": ("r2-lake", "ACCESS_SECRET_KEY"),
     "LAGOM_R2_ENDPOINT": ("r2-lake", "ENDPOINT"),
@@ -280,6 +280,26 @@ def test_the_writing_jobs_pods_get_the_owner_and_write_credentials(defs) -> None
         for name, value in {k: v.value for k, v in env.items() if v.value}.items():
             for reference in re.findall(r"\$\((\w+)\)", value):
                 assert names.index(reference) < names.index(name), (job.name, name)
+
+
+def test_no_jobs_connection_string_holds_a_password(defs) -> None:  # type: ignore[no-untyped-def]
+    """DuckDB and psycopg repeat the string they could not connect to (#143)."""
+    from sqlalchemy.engine import make_url
+
+    for job in defs.resolve_all_job_defs():
+        env = {e.name: e for e in _run_pod_env(job, LOADING_ENV)}
+        # A Secret's `uri` key is a string with the password already inside.
+        keys = {e.value_from.secret_key_ref.key for e in env.values() if e.value_from}
+        assert not {key for key in keys if "uri" in key.lower()}, job.name
+        # Only the variables libpq and the R2 clients read come from a Secret, so a string
+        # that composes one from another variable shows it by name.
+        for name in ("PG_URI", "DESTINATION__DUCKLAKE__CREDENTIALS__CATALOG", "LAGOM_LAKE_CATALOG"):
+            if name in env:
+                assert env[name].value_from is None, (job.name, name)
+                assert "PASSWORD" not in env[name].value.upper(), (job.name, name)
+        if "PG_URI" in env:
+            uri = make_url(env["PG_URI"].value)
+            assert (uri.username, uri.password, uri.host) == ("lagom", None, "postgres-rw")
 
 
 def test_a_code_server_that_still_holds_the_credentials_adds_no_duplicates(defs) -> None:  # type: ignore[no-untyped-def]
@@ -314,6 +334,7 @@ INFRA = Path(__file__).resolve().parents[3] / "infra"
 # Every variable a pipeline Pod had before the credentials moved to the jobs.
 PIPELINE_ENV_NAMES = {
     "PG_URI",
+    "PGPASSWORD",
     "PGSSLMODE",
     "LAGOM_R2_ACCESS_KEY_ID",
     "LAGOM_R2_SECRET_ACCESS_KEY",
@@ -358,7 +379,7 @@ def test_the_code_server_holds_no_credential_but_the_ping_url(defs, environment)
 
     # A Pod from the code server's environment alone: no owner, no R2 token.
     only_the_code_server = [e["name"] for e in code_server]
-    assert not {"PG_URI", "LAGOM_LAKE_CATALOG"} & set(only_the_code_server)
+    assert not {"PGPASSWORD", "PG_URI", "LAGOM_LAKE_CATALOG"} & set(only_the_code_server)
     assert not any("R2" in name or "AWS" in name for name in only_the_code_server)
     from dagster import define_asset_job
 
@@ -366,7 +387,12 @@ def test_the_code_server_holds_no_credential_but_the_ping_url(defs, environment)
         asset_graph=defs.resolve_asset_graph()
     )
     alone = {e.name for e in _run_pod_env(untagged, code_server)}
-    assert not alone & {"PG_URI", "LAGOM_R2_ACCESS_KEY_ID", "LAGOM_R2_SECRET_ACCESS_KEY"}
+    assert not alone & {
+        "PGPASSWORD",
+        "PG_URI",
+        "LAGOM_R2_ACCESS_KEY_ID",
+        "LAGOM_R2_SECRET_ACCESS_KEY",
+    }
     assert not any(name.endswith(("CATALOG", "AWS_SECRET_ACCESS_KEY")) for name in alone)
 
     bucket = f"lagom-{environment}-lake"

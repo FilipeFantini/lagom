@@ -1,8 +1,9 @@
 """Remove credentials from text that may be stored or sent onward.
 
-DuckDB 1.5.6 repeats the catalog URI, password included, when attaching the
-lake fails. Dagster records that text on the run, and the failure sensor posts
-it to Healthchecks.io. The host and the error stay; the secret does not.
+DuckDB 1.5.6 repeats the catalog string when attaching the lake fails. Dagster
+records that text on the run, and the failure sensor sends it to Telegram. The jobs'
+strings hold no password (definitions.py), so this is the second defence. The host
+and the error stay; the secret does not.
 """
 
 import re

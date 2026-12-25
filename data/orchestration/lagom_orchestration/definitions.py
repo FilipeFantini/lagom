@@ -140,8 +140,12 @@ def _secret_env(name: str, secret: str, key: str) -> dict[str, Any]:
 # variables defined earlier in the same list, and dagster-k8s puts these after
 # the code server's, so every reference below is to a variable above it.
 WRITER_ENV = [
-    # The catalog's owner, from the Secret CloudNativePG generates.
-    _secret_env("PG_URI", "postgres-app", "uri"),
+    # The catalog's owner. Its password, from the Secret CloudNativePG generates, stays in a
+    # variable of its own that libpq reads, so no connection string below holds it and no
+    # error that repeats one can show it (#143). `postgres-rw` is CloudNativePG's read-write
+    # Service of the cluster `postgres`, in the Pod's own namespace.
+    _secret_env("PGPASSWORD", "postgres-app", "password"),
+    {"name": "PG_URI", "value": "postgresql://lagom@postgres-rw:5432/lagom"},
     _secret_env("LAGOM_R2_ACCESS_KEY_ID", "r2-lake", "ACCESS_KEY_ID"),
     _secret_env("LAGOM_R2_SECRET_ACCESS_KEY", "r2-lake", "ACCESS_SECRET_KEY"),
     _secret_env("LAGOM_R2_ENDPOINT", "r2-lake", "ENDPOINT"),
@@ -328,15 +332,12 @@ endurance_study_job = define_asset_job(
 
 # What the dashboards' render holds (ADR-0044, decisions 7 to 9): read-only
 # credentials for the lake, and a write token for the dashboards bucket alone.
-# No owner's connection string, no write token for the lake, nothing from
+# No owner's password, no write token for the lake, nothing from
 # `postgres-app` or `r2-lake`: tests/test_definitions.py reads the Pod's
 # environment and fails if one appears. Same variable names as the writers',
-# so `attach_lake` and the dbt `lake` target read them unchanged. The catalog
-# string has no password: libpq reads PGPASSWORD, so a failed attach cannot
-# repeat it. `postgres-rw` is CloudNativePG's read-write Service of the
-# cluster `postgres`, in the Pod's own namespace (the Dagster values name it
-# the same way). The dashboards bucket's name is not secret, so it is
-# LAGOM_DASHBOARDS_BUCKET in the environment's values.
+# so `attach_lake` and the dbt `lake` target read them unchanged, and the password
+# is in PGPASSWORD, as the writers'. The dashboards bucket's name is not secret, so
+# it is LAGOM_DASHBOARDS_BUCKET in the environment's values.
 READER_ENV = [
     _secret_env("PGPASSWORD", "lake-reader-credentials", "password"),
     {
