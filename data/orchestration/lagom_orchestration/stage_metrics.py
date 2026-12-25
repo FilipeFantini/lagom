@@ -110,7 +110,9 @@ def run_samples(
         "project": run.tags.get(PROJECT_TAG, ""),
     }
 
-    def outcome(name: str, succeeded: bool, start: float | None, stop: float | None, **more: str):  # type: ignore[no-untyped-def]
+    def outcome(
+        name: str, succeeded: bool, start: float | None, stop: float | None, **more: str
+    ) -> Iterator[Sample]:
         yield Sample(f"{name}_success", {**labels, **more}, float(succeeded), end)
         if start is not None and stop is not None:
             yield Sample(f"{name}_duration_seconds", {**labels, **more}, stop - start, end)
