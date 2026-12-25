@@ -7,7 +7,14 @@ import sys
 from pathlib import Path
 
 import pytest
-from dagster import AssetKey, DagsterRun, DefaultScheduleStatus, DefaultSensorStatus
+from dagster import (
+    AssetKey,
+    AssetsDefinition,
+    DagsterRun,
+    DefaultScheduleStatus,
+    DefaultSensorStatus,
+    JobDefinition,
+)
 
 WAREHOUSE = Path(__file__).resolve().parents[2] / "warehouse"
 # The jobs that write the lake, with the credentials of `WRITER_ENV`.
@@ -63,6 +70,22 @@ def test_silver_reads_the_dlt_asset(defs) -> None:  # type: ignore[no-untyped-de
     graph = defs.resolve_asset_graph()
     silver = AssetKey(["silver", "stg_usgs__events"])
     assert AssetKey(["usgs", "events"]) in graph.get(silver).parent_keys
+
+
+def test_every_asset_and_job_of_the_module_is_registered(defs) -> None:  # type: ignore[no-untyped-def]
+    """Dagster says nothing about an asset that `Definitions` leaves out: the portal was, and
+    its job succeeded without building it (#230). A job left out of `JOBS` still runs by its
+    schedule, but the failure alarm does not watch it."""
+    from lagom_orchestration import definitions
+
+    members = vars(definitions).values()
+    assets = {key for a in members if isinstance(a, AssetsDefinition) for key in a.keys}
+    # `define_asset_job` returns a type of its own, which dagster does not export.
+    job_types = (JobDefinition, type(definitions.usgs_job))
+    jobs = {j.name for j in members if isinstance(j, job_types)}
+
+    assert assets and assets <= defs.resolve_asset_graph().get_all_asset_keys()
+    assert jobs == {j.name for j in definitions.JOBS}
 
 
 def test_jobs_and_schedules(defs) -> None:  # type: ignore[no-untyped-def]
