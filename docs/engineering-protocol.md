@@ -285,7 +285,7 @@ bring them back. Re-introducing one requires an ADR.
 
 | Practice | Why excluded now | Trigger to revisit |
 |---|---|---|
-| Mutation testing | High setup and runtime cost to protect thin glue code around dlt. §16.4 reconciliation protects the real risk better. | Substantial hand-written business logic appears |
+| Mutation testing in CI | The hand-written logic is the endurance rule engine. One manual run on part of it found gaps that now have tests ([issue 242](https://github.com/FilipeFantini/lagom/issues/242)). Repeating it when the engine changes gives that value without a permanent job. Worked examples from the published methods and §16.4 reconciliation cover the rest. | A wrong verdict reaches `main`, or other business logic of that size appears |
 | Consumer-driven contract testing (e.g. Pact) | No independent producer/consumer services. The contract that matters is the data schema — §16.3. | A separate service consumes an internal API |
 | Load, stress, and soak testing | Data volume is megabytes; no concurrency pressure. | A paying client, or a source two orders of magnitude larger |
 | Accessibility testing | No UI served to third parties yet. | The dashboard is shared outside the operators |

@@ -76,8 +76,30 @@ def test_the_breakpoints_of_table_6(pollutant, concentration: float, expected: i
     assert not lower_bound
 
 
+def test_the_engines_table_is_table_6() -> None:
+    # The lookup above cannot see a limit that is off by one step: it gives the right index at
+    # the limit itself and a slightly wrong one inside the category. So the limits are compared.
+    pollutants = (
+        PM2_5,
+        PM10,
+        OZONE_8H,
+        CARBON_MONOXIDE_8H,
+        SULPHUR_DIOXIDE_1H,
+        NITROGEN_DIOXIDE_1H,
+    )
+    limits = [
+        (pollutant, concentration, index)
+        for pollutant in pollutants
+        for low, high, low_index, high_index in pollutant.bands
+        for concentration, index in ((low, low_index), (high, high_index))
+    ]
+
+    assert limits == TABLE_6
+
+
 def test_a_concentration_is_truncated_not_rounded_before_the_lookup() -> None:
     assert index_of(PM2_5, 35.49) == 100  # 35.4, not 35.5
+    assert index_of(PM2_5, 35.79) == 101  # 35.7 gives 101.49; uncut it would give 102
     assert index_of(PM10, 54.9) == 50  # 54, not 55
     assert index_of(OZONE_8H, 0.0709) == 100  # 0.070, not 0.071
     assert index_of(CARBON_MONOXIDE_8H, 4.49) == 50
@@ -99,7 +121,8 @@ def test_above_the_tables_that_end_the_sub_index_is_a_flagged_lower_bound() -> N
     value, flag = sub_index(OZONE_8H, 0.45)
     assert (float(value), bool(flag)) == (301, True)
     # 1-hour SO2 above 304 ppb: footnote 3, AQI 200 or more, from 24-hour SO2.
-    assert index_of(SULPHUR_DIOXIDE_1H, 304.9) == 200
+    value, flag = sub_index(SULPHUR_DIOXIDE_1H, 304.9)  # truncated to 304: still in the table
+    assert (float(value), bool(flag)) == (200, False)
     value, flag = sub_index(SULPHUR_DIOXIDE_1H, 305)
     assert (float(value), bool(flag)) == (200, True)
 
@@ -152,6 +175,21 @@ def test_nowcast_with_two_valid_hours_by_hand() -> None:
     series[0, -2:] = [20.0, 10.0]
 
     assert pm_nowcast(series)[0, -1] == pytest.approx(20 / 1.5)
+
+
+def test_nowcast_weighs_by_the_smallest_over_the_largest_above_one_half() -> None:
+    # 20 an hour ago and 16 now: range 4 over 20 gives weight 0.8, above the floor of 0.5, so
+    # (16 x 1 + 20 x 0.8) / (1 + 0.8) = 17.78. At the floor it would be 17.33.
+    series = np.full((1, 12), NAN)
+    series[0, -2:] = [20.0, 16.0]
+
+    assert pm_nowcast(series)[0, -1] == pytest.approx(32 / 1.8)
+
+
+def test_nowcast_does_not_see_the_hour_before_its_twelve() -> None:
+    series = np.array([[500.0] + [20.0] * 12])
+
+    assert pm_nowcast(series)[0, -1] == pytest.approx(20.0)
 
 
 def test_nowcast_needs_two_of_the_last_three_hours() -> None:
