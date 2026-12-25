@@ -183,7 +183,7 @@ def check(repo: Path) -> tuple[list[str], list[str], int, int]:
         if not docs:
             # An emptied directory or a mistyped path would otherwise pass
             # with nothing checked.
-            problems.append(f"{name}: renders no manifests")
+            problems.append(f"{name}: renders no manifests; check its source path and values")
         for doc in docs:
             found, count = manifest_violations(f"{name}/{doc.get('kind')}/{_name(doc)}", doc)
             problems += found

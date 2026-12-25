@@ -337,3 +337,31 @@ def test_run_queue_refuses_a_run_slot_with_no_instance() -> None:
     assert run_queue_violations("x", [other]) == [
         "x declares a run slot but renders no Dagster instance to limit it"
     ]
+
+
+@pytest.mark.parametrize(("ceiling_mib", "code"), [(166, 0), (100, 1)])
+def test_a_total_over_the_ceiling_fails_and_says_by_how_much(
+    ceiling_mib: int,
+    code: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import resource_budget
+
+    deployment = {
+        "kind": "Deployment",
+        "metadata": {"name": "web"},
+        "spec": {"template": {"spec": {"containers": [container("web", "96Mi")]}}},
+    }
+    monkeypatch.setattr(
+        resource_budget, "load_applications", lambda repo: [{"metadata": {"name": "app"}}]
+    )
+    monkeypatch.setattr(resource_budget, "render_application", lambda repo, app: [deployment])
+    monkeypatch.setattr(resource_budget, "read_ceiling_bytes", lambda doc: ceiling_mib * MI)
+    monkeypatch.setattr("sys.argv", ["resource_budget.py", "--repo", str(tmp_path)])
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+
+    # 96 MiB of the Deployment and the 70 MiB of the k3s built-ins.
+    assert resource_budget.main() == code
+    assert ("Over by 66 MiB: lower a request" in capsys.readouterr().out) == (code == 1)

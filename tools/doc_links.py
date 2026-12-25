@@ -18,6 +18,7 @@ as code, links in HTML elements other than `<a id>`, and anchors on files that
 are not Markdown.
 """
 
+import difflib
 import re
 import subprocess
 import sys
@@ -91,7 +92,7 @@ def links(text: str) -> Iterator[tuple[int, str]]:
 
 
 def check_file(root: Path, path: Path, cache: dict[Path, set[str]]) -> list[str]:
-    """The broken links of one file, as `path:line: target: reason`."""
+    """The broken links of one file, as `path:line: target: reason; how to fix it`."""
     problems: list[str] = []
     rel = path.relative_to(root)
     for number, target in links(path.read_text(encoding="utf-8")):
@@ -104,14 +105,24 @@ def check_file(root: Path, path: Path, cache: dict[Path, set[str]]) -> list[str]
             resolved = path.parent / file_part if file_part else path
         resolved = resolved.resolve()
         if not resolved.exists():
-            problems.append(f"{rel}:{number}: {target}: no such file")
+            problems.append(
+                f"{rel}:{number}: {target}: no such file; "
+                "point the link at where it moved, or remove it"
+            )
             continue
         if fragment and resolved.suffix == ".md" and resolved.is_file():
             if resolved not in cache:
                 cache[resolved] = anchors(resolved.read_text(encoding="utf-8"))
             # GitHub matches a fragment case-insensitively, after percent-decoding.
-            if unquote(fragment).lower() not in cache[resolved]:
-                problems.append(f"{rel}:{number}: {target}: no such anchor")
+            wanted = unquote(fragment).lower()
+            if wanted not in cache[resolved]:
+                close = difflib.get_close_matches(wanted, sorted(cache[resolved]))
+                fix = (
+                    "closest: " + ", ".join(f"#{anchor}" for anchor in close)
+                    if close
+                    else f"no heading of {resolved.name} is close to it"
+                )
+                problems.append(f"{rel}:{number}: {target}: no such anchor; {fix}")
     return problems
 
 

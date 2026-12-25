@@ -430,6 +430,11 @@ def main() -> int:
     report = "\n".join(
         ["## Resource budget", "", *lines, "", f"**{status} budget**: {total / MI:.0f} MiB"]
     )
+    if total > ceiling:
+        report += (
+            f"\n\nOver by {(total - ceiling) / MI:.0f} MiB: lower a request in the table. Raising "
+            "the ceiling in docs/platform.md (Resource budget) is the operator's decision."
+        )
     if problems:
         report += "\n\n### Violations\n\n" + "\n".join(f"- {p}" for p in problems)
     print(report)

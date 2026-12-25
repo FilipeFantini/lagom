@@ -60,12 +60,15 @@ def test_check_file_reports_missing_file_and_anchor(tmp_path: Path) -> None:
         "[ok, case](data.md#Add-a-Source)\n"
         "[ok, encoded](data.md#add%2Da-source)\n"
         "[gone](roadmap.md)\n"
-        "[bad anchor](data.md#trigger-table)\n",
+        "[bad anchor](data.md#trigger-table)\n"
+        "[renamed anchor](data.md#add-source)\n",
     )
     problems = check_file(tmp_path, page, {})
     assert problems == [
-        "docs/page.md:8: roadmap.md: no such file",
-        "docs/page.md:9: data.md#trigger-table: no such anchor",
+        "docs/page.md:8: roadmap.md: no such file; point the link at where it moved, or remove it",
+        "docs/page.md:9: data.md#trigger-table: no such anchor; "
+        "no heading of data.md is close to it",
+        "docs/page.md:10: data.md#add-source: no such anchor; closest: #add-a-source",
     ]
 
 
