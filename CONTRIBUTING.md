@@ -223,7 +223,9 @@ record the setup and exceptions.
 Write the description in English. Include what changes and why, affected
 paths, evidence from actual commands, the documentation updated or why none
 applies, security, residual risks and pending checks. For a defect that
-reached `main`, describe the gate that now catches it or why none can.
+reached `main`, describe the gate that now catches it or why none can, and
+link the pull request that introduced it with the reviewer's verdict on it.
+Those links are the record of what the reviewer misses.
 
 For guarded paths, add a section titled **For the operator**, in plain words.
 Say what changes, what it touches, what could go wrong and how to reverse
