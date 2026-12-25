@@ -348,4 +348,4 @@ def test_check_fails_an_application_that_renders_nothing(tmp_path: Path) -> None
     (tmp_path / "infra/demo/deployment.yaml").unlink()
     problems, unrendered, apps, images = check(tmp_path)
     assert (unrendered, apps, images) == ([], 1, 0)
-    assert problems == ["demo: renders no manifests"]
+    assert problems == ["demo: renders no manifests; check its source path and values"]

@@ -450,6 +450,14 @@ def parse_hourly(
     consecutive, a number of hours or a first hour other than expected, a value that
     is not a number or null, and a window in which `required_variable` is never set.
     """
+    hourly = _hourly_arrays(body, variables, where=where)
+    times = _hourly_times(hourly["time"], where=where, hours=hours, first=first)
+    _check_values(hourly, variables, where=where, required_variable=required_variable)
+    return Hourly(times=times, values={name: hourly[name] for name in variables})
+
+
+def _hourly_arrays(body: Any, variables: Sequence[str], *, where: str) -> dict[str, Any]:
+    """The `hourly` object of a UTC response: exactly the requested arrays, one length."""
     if not isinstance(body, dict):
         raise OpenMeteoError(f"{where}: the response is not a JSON object")
     if body.get("error"):
@@ -476,6 +484,13 @@ def parse_hourly(
             raise OpenMeteoError(
                 f"{where}: '{name}' has length {length}, but 'time' has {len(raw_times)}"
             )
+    return hourly
+
+
+def _hourly_times(
+    raw_times: list[Any], *, where: str, hours: int | None, first: datetime | None
+) -> list[datetime]:
+    """The hours as UTC datetimes, consecutive, and as many and from where expected."""
     try:
         times = [datetime.strptime(str(t), "%Y-%m-%dT%H:%M").replace(tzinfo=UTC) for t in raw_times]
     except ValueError as err:
@@ -491,6 +506,14 @@ def parse_hourly(
         raise OpenMeteoError(
             f"{where}: first hour is {raw_times[0]}, expected {first:%Y-%m-%dT%H:%M}"
         )
+    return times
+
+
+def _check_values(
+    hourly: dict[str, Any], variables: Sequence[str], *, where: str, required_variable: str
+) -> None:
+    """Every value is a finite number or null, and `required_variable` is set at least once."""
+    raw_times = hourly["time"]
     for name in variables:
         for index, value in enumerate(hourly[name]):
             if value is None:
@@ -505,7 +528,6 @@ def parse_hourly(
                 )
     if all(value is None for value in hourly[required_variable]):
         raise OpenMeteoError(f"{where}: '{required_variable}' is null for the whole window")
-    return Hourly(times=times, values={name: hourly[name] for name in variables})
 
 
 def _rows(

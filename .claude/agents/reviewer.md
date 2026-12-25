@@ -36,7 +36,10 @@ Only defects that would make the platform wrong, unsafe, fragile, or misleading:
    limit, or CPU request; a resident Go process without `GOMEMLIMIT`; a budget
    number in the docs that does not match the manifests.
 5. **Tests** — logic without a test that would fail if the logic broke; a test
-   that cannot fail; a test that calls a live API. Declarative files need
+   that cannot fail; a test that calls a live API; a weakened check whose reason
+   the description does not give (a test deleted or skipped, a `noqa` or
+   `type: ignore` outside tests, a looser ruff, mypy, pytest, sqlfluff or dbt
+   test setting). Declarative files need
    validation (render, dry run), not unit tests.
 6. **Documentation as fact** — a doc that states something false or stale after
    this change, or a change that `AGENTS.md` §5 requires documenting and the
